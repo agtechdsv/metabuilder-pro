@@ -1,0 +1,168 @@
+# Automação de processos (BPM): plano de evolução — para decidirmos juntos
+
+Rascunho de 28/11/2026 (decisões do dono registradas na seção 6). **Nada daqui está implementado** além do que a seção 2 diz que já existe. Os esforços são **estimativas minhas**, em "sessões de trabalho" (uma sessão = uma rodada de implementação, testes e commit, como as que fizemos nesta semana), e servem para comparar itens entre si, não como prazo.
+
+Legenda de esforço: **P** = 1 a 2 sessões · **M** = 3 a 5 · **G** = 6 a 10 · **XG** = mais de 10.
+
+---
+
+## 1. Compromissos já decididos ("Em breve")
+
+O dono decidiu (28/11/2026):
+
+1. **Automação em Oracle.** O dono tem a estrutura no Oracle e um projeto que usa o Oracle real.
+2. **Aprovação no app exportado**, para **Node e Java**.
+
+Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais se pode fazer, para decidirmos o que entra e quando.
+
+---
+
+## 2. Onde estamos (fatos conferidos no código)
+
+| Tema | Situação |
+|---|---|
+| Motor | `cli/bpmCore.js`: JavaScript puro, com "portas" (banco, modelos, HTTP, e-mail, destinatários, agendador, execuções, downloads, ids). É o **mesmo** código no Agente CLI e no app Node exportado (`npm run gen:bpm` copia para `src/lib/generator/bpmRuntimeFiles.generated.ts`) |
+| Percurso do fluxo | Fila em memória (`traverseGraph`, no máximo `MAX_STEPS`). Não existe "estado de processo" persistido, **exceto** a tarefa de aprovação (pausa e retomada) |
+| Tarefa humana | Bloco "Aguardar aprovação": pessoa ou perfil, comentário, lembretes por prazo, cancelamento, histórico, tela **Minhas tarefas** |
+| Banco do cliente | O Agente conversa com o banco **somente pelo túnel assinado**. Tabelas próprias: `mb_approval_*`, `mb_help_feedback`, `mb_logs` (script único em `scripts/cliente-tabelas-metabuilder.sql`) |
+| **Oracle no Agente** | `cli/index.js` só liga o motor com `if (dbType === 'postgres')`. **Todo o motor de automação** (não só as aprovações) fica desligado nos projetos Oracle. O núcleo e a casca (`cli/bpmEngine.js`) **já têm** o caminho Oracle (placeholders `:n`, `FETCH FIRST`, `ORA-00955`, CLOB, DDL de aprovação em Oracle), mas ele nunca foi ligado nem validado contra um Oracle real |
+| App Node exportado | Leva os **fluxos automáticos** (eventos, agendamento, webhook, botões, e-mail), em PostgreSQL e Oracle. **Não leva** a aprovação (a exportação avisa que o bloco não é suportado) |
+| App Java exportado | **Não leva nenhum fluxo.** `docs/bpm-exportacao-desenho.md` previa um porte do motor para Java com as mesmas fixtures de conformidade (`src/lib/bpm/conformance/fixtures.json`); esse porte **não foi começado** |
+| Arquitetura | Os fluxos rodam no Agente, dentro da rede do cliente. Isso é decisão de produto (o banco do cliente nunca fica exposto) e **não muda** |
+
+---
+
+## 3. Compromissos: escopo, dependências e riscos
+
+### 3.1 Automação em Oracle  ·  esforço **M a G** (o feedback da Ajuda e o log de banco em Oracle somam um pouco)
+
+**Objetivo:** projetos Oracle passam a executar fluxos e aprovações pelo Agente, como os de PostgreSQL.
+
+**O que fazer**
+1. Tirar a trava `dbType === 'postgres'` de `cli/index.js` (e conferir o que mais pressupõe PostgreSQL em `cli/bpmEngine.js`).
+2. Revisar o caminho Oracle de **toda** ação do núcleo: gravar, atualizar, excluir, consultar dados, e-mail por tabela, download, aprovação (tarefas, histórico, lembretes, contador).
+3. Pontos de atenção próprios do Oracle (já identificados):
+   - texto vazio é `NULL` (colunas `NOT NULL` com `''` falham);
+   - nomes de coluna em maiúsculas (a normalização `normRow` existe; conferir em todos os caminhos);
+   - `CLOB` lido como texto; datas e fusos; limite de 30 caracteres em nomes de índice (já há teste);
+   - uma única conexão (`oracleConnection`) usada pelo túnel e pelo motor: avaliar se o varredor de lembretes e as ações simultâneas precisam de um pool.
+4. Testes: ampliar `bpmCore.test.ts` e `bpmApproval.test.ts` nos dois dialetos, e um roteiro de teste no projeto Oracle real do dono.
+5. **`mb_help_feedback` e `mb_logs` também em Oracle (decidido).** Hoje `cli/helpFeedback.js` e `cli/cliDbLogger.js` só falam com PostgreSQL (`pgClient`, `BIGSERIAL`, `JSONB`, `TIMESTAMPTZ`). Cada um precisa de uma versão Oracle (DDL com `IDENTITY`, `CLOB`/`VARCHAR2`, `TIMESTAMP`, o "confere antes de criar" sem `IF NOT EXISTS`) e de ser ligado ao projeto Oracle. O script do cliente (`scripts/cliente-tabelas-metabuilder.sql`) ganha o bloco Oracle dessas duas tabelas, e o teste que impede o script de divergir do código passa a cobrir os dois dialetos.
+
+**Dependências:** nenhuma de código. **Precisa do projeto Oracle do dono** para validar (eu não tenho Oracle aqui).
+**Ordem de release:** IDE (CLI) primeiro; o site já aceita.
+**Riscos:** comportamentos do Oracle que só aparecem com dados reais; regressão no PostgreSQL (mitigada pelos testes nos dois dialetos).
+**Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono.
+
+### 3.2 Aprovação no app exportado Node  ·  esforço **G**
+
+**Objetivo:** o app Node exportado executa o bloco "Aguardar aprovação" e tem a tela Minhas tarefas, sem depender do MetaBuilder.
+
+**O que fazer**
+1. **Núcleo:** ligar `features.approvals` no runtime do app (`src/lib/generator/layers/bpm.ts`) e as portas que faltam (`ids`, `recipients.resolveIds`, ator vindo da sessão do app com perfis).
+2. **Tabelas:** `mb_approval_tasks` e `mb_approval_history` entram no plano do `npm run db:setup` (`db/automacoes.json` e `db/automacoes.sql`, que acabamos de criar) e na checagem "existe antes de criar".
+3. **Rotas do app:** listar, decidir, histórico, cancelar e contar, com a sessão do app (o mesmo cuidado de segurança da rota `/api/v1/approvals` do MetaBuilder: quem age vem da sessão, nunca do corpo).
+4. **Telas geradas:** Minhas tarefas (versão do app exportado da tela renovada), botão com a bolinha no cabeçalho e o botão "Histórico de aprovações" no registro. É o maior pedaço: o app exportado tem os próprios componentes, então é preciso **gerar** as telas, como a gestão de acesso faz.
+5. **Lembretes e e-mail:** o agendador do app executa o varredor; o aviso sai pelo SMTP do cliente (`.env`).
+6. **Exportação:** remover o aviso "aprovação não é suportada" (`src/lib/bpm/exportSupport.ts`) e acrescentar à entrega e ao manual o que o cliente precisa criar.
+7. **Testes:** os testes do núcleo (`bpmApproval.test.ts`) já cobrem a lógica; falta testar a geração, a sintaxe do código gerado e o `db:setup`.
+
+**Dependências:** para o app exportado em **Oracle**, depende do 3.1 (o núcleo precisa estar validado em Oracle). O mecanismo de tabelas do app (`db:setup`) já existe.
+**Riscos:** as telas geradas divergirem da tela do MetaBuilder; aumentar o app exportado; segurança da rota (mesmo rigor, testes específicos).
+**Pronto quando:** um app exportado, subido do zero, cria um pedido, o aprovador decide na tela do app e o fluxo continua.
+
+### 3.3 Aprovação no app exportado Java  ·  esforço **XG**
+
+**Objetivo:** o mesmo comportamento no backend Spring.
+
+**Por que é muito maior:** o Java **não tem nenhum fluxo** hoje. Antes da aprovação é preciso fazer o **porte do motor** (previsto em `docs/bpm-exportacao-desenho.md`, etapa "3. Java Spring", marcada como grande).
+
+**O que fazer**
+1. **Porte do núcleo para Java** (`JdbcTemplate`, JavaMail, cliente HTTP, `@Scheduled`), passando nas **mesmas fixtures** de conformidade do JavaScript. É o que impede os dois de divergirem.
+2. Ganchos nos serviços e controladores de criar, editar e excluir.
+3. Só então a aprovação: tabelas (o Java já roda `db/access-control.sql`; ganharia o equivalente), serviço de tarefas, endpoints, lembretes e a tela Minhas tarefas no frontend gerado.
+
+**Dependências:** o porte do motor (3.3.1) é pré-requisito de tudo; as fixtures de conformidade precisam estar maduras. Conveniente fazer **depois** do 3.2, para o comportamento já ter sido validado em Node.
+**Riscos:** divergência entre Node e Java (o maior); manutenção em dois motores a cada recurso novo (cada item do catálogo passa a custar quase o dobro). **O dono aceitou essa manutenção dupla (decisão "sempre juntos", seção 6).**
+**Pronto quando:** as fixtures de conformidade passam nos dois motores e o teste de ponta a ponta do Java repete o do Node.
+
+---
+
+## 4. Catálogo: o que mais se pode fazer
+
+Cada item diz o que muda no motor, o esforço e de que depende. "Banco do cliente" indica novas tabelas, que somam ao script único do cliente.
+
+| # | Item | Esforço | Depende de | Observação |
+|---|---|---|---|---|
+| A | **Painel de processos em andamento** | M | — | Mostra em que etapa cada processo está e há quanto tempo. Hoje só as tarefas pausadas têm "estado"; o painel começa por elas e pode registrar mais andamento. É o que mais parece BPM para quem avalia. **Quem vê é o owner quem decide**: entra na matriz de permissões por perfil (como a tela de Automações), com padrão "negado" |
+| B | **Indicadores** (tempo médio, gargalos, prazos cumpridos) | M | A | Calculados a partir das tarefas e do histórico de execuções |
+| C | **Aprovação em sequência ou por maioria** | P a M | — | Estende o modelo de tarefa: várias etapas e regra "todos", "qualquer um" ou "N de M". Banco do cliente: colunas novas |
+| D | **Delegação e reatribuição** | P a M | — | Troca o aprovador de uma tarefa e registra no histórico |
+| E | **Espera e temporizador** ("aguarde 3 dias") | M | — | Novo bloco que pausa o fluxo e o varredor retoma. Reaproveita a pausa da aprovação. Banco do cliente: tabela de esperas |
+| F | **Escalonamento** (sem decisão no prazo: sobe ou avisa outro) | M | E, lembretes | Usa o varredor |
+| G | **Formulário próprio na tarefa** (além de aprovar e rejeitar) | M a G | — | Reaproveitar o construtor de formulários; campos preenchidos viram variáveis do fluxo |
+| H | **Versionamento das instâncias em andamento** | M | — | Guardar uma cópia do desenho em cada instância, para mudar o fluxo sem quebrar o que está pendente |
+| I | **Ramos paralelos e junção** | G | E (estado persistido) | Muda o percurso de "fila em memória" para "fichas" com estado. Mexe no coração do motor, que também vai nos apps exportados: **maior risco de regressão** |
+| J | **Sub-processos e tratamento de erro** | G | I | Novos tipos de bloco e semântica de falha |
+| K | **BPMN** (importar e exportar um subconjunto) | G a XG | I, J | Subconjunto simples é viável; **cumprir a norma BPMN 2.0 inteira, com a semântica de execução, é outro produto**. Eu não prometeria "compatível com BPMN 2.0" |
+
+Pela **definição de pronto** (seção 6), cada item novo precisa existir em **PostgreSQL e Oracle** e em **Agente, app Node e app Java**. Os esforços acima são do motor JavaScript em PostgreSQL: some o Java e o Oracle.
+
+---
+
+## 5. Ordem sugerida
+
+Os critérios: o que o dono já decidiu primeiro, depois o que mais valor dá por esforço, e as dependências.
+
+| Onda | Itens | Por quê |
+|---|---|---|
+| **1** | 3.1 Oracle | Já decidido, independente, e o dono tem o ambiente. Também destrava o 3.2 em Oracle |
+| **2** | 3.2 Aprovação no app Node exportado | Já decidido. O mecanismo de tabelas do app já existe |
+| **3** | A (painel) e B (indicadores), C (sequência) e D (delegação): **a onda inteira antes de passar à 4** | O que mais pesa na percepção de "BPM" e no pedido dos clientes depois da aprovação simples. Compartilham a base de tarefas |
+| **4** | E (espera) e F (escalonamento), **feitos em partes, evoluindo aos poucos** | Compartilham a base de pausa e do varredor |
+| **5** | 3.3 Aprovação no app Java (com o porte do motor) | Já decidido, mas é o maior bloco e é mais seguro depois de o comportamento estar consolidado em Node |
+| **sob demanda** | G, H, I, J, K | Só com cliente real pedindo; I e J mudam o motor |
+
+Com a decisão "sempre juntos" (seção 6), esta ordem precisa ser revista: veja "Consequência para a ordem" na seção 6. A recomendação é subir o porte do motor Java (base) para antes da onda 3.
+
+Com as ondas 1 a 4 concluídas, eu me sentiria à vontade para chamar o produto de **"BPM leve"**. Até lá, o nome certo continua sendo **"Automação de processos com aprovações"**.
+
+---
+
+## 6. Decisões
+
+Respostas do dono em 28/11/2026:
+
+| # | Pergunta | Decisão |
+|---|---|---|
+| 1 | `mb_help_feedback` e `mb_logs` também em Oracle? | **Sim, também em Oracle.** Entra no escopo do 3.1 |
+| 2 | Manter dois motores (Node e Java) a cada recurso novo, ou o Java acompanha com defasagem? | **A) Sempre juntos.** O dono não quer separar Node de Java, nem PostgreSQL de Oracle: **uma funcionalidade só é dada como pronta quando está feita em todas as combinações** (ver "Definição de pronto" abaixo) |
+| 3 | O Java espera as ondas 3 e 4? | **A onda 3 é feita inteira e só depois vem a 4.** A onda 4 pode ser feita **em partes**, evoluindo aos poucos. O Java (onda 5) continua depois delas |
+| 4 | O projeto Oracle do dono pode ser usado nos roteiros? | **Sim.** O projeto PostgreSQL está mais completo, e o dono **faz o Oracle acompanhar** (mesmas tabelas, usuários e pedidos de teste) |
+| 5 | Quem vê o painel de processos? | **O dono do projeto (owner) decide.** O painel entra na **matriz de permissões por perfil**, como já acontece com a tela de Automações: ele configura quais perfis enxergam. Padrão: **negado** (sem permissão explícita, ninguém vê) |
+| 6 | Posicionamento | **Mantemos "Automação de processos com aprovações"** por enquanto. Depois de finalizar a onda 4, conversamos sobre "BPM leve" |
+
+### Decisão 2: sempre juntos — definição de pronto
+
+Hoje existe **um motor** em JavaScript, que roda no Agente e no app Node exportado. O app Java exportado precisará de um **segundo motor**, em Java (item 3.3). Entre "A) sempre juntos" e "B) Java com defasagem declarada", o dono escolheu **A**, com o mesmo raciocínio para PostgreSQL e Oracle.
+
+**Definição de pronto** (vale para todo recurso novo, inclusive os do catálogo da seção 4):
+
+| Eixo | Combinações que precisam funcionar |
+|---|---|
+| Banco | **PostgreSQL e Oracle** |
+| Onde roda | **Agente CLI**, **app Node exportado** e **app Java exportado** |
+
+- Enquanto uma combinação aplicável faltar, o recurso **não é anunciado como pronto** (nem entra nos release notes como entregue).
+- Se uma combinação **não puder** existir por natureza (exemplo atual: a ação "Download" depende da pasta do Agente e não funciona no app exportado), isso é uma **exceção declarada**: fica registrada numa tabela de exceções neste documento, decidida pelo dono, e o selo "Vai no app exportado" a mostra ao desenvolvedor. Hoje as exceções são: Download (não vai no app exportado); aprovação (ainda não vai no app exportado; sai do rol de exceções quando os itens 3.2 e 3.3 forem concluídos).
+- O custo dos itens do catálogo (seção 4) **passa a incluir o Java e o Oracle**: cada item custa quase o dobro do que está na tabela se ele precisar existir nos dois motores. Os esforços da seção 4 são estimados para o motor JavaScript em PostgreSQL; some o Java e o Oracle ao planejar.
+
+**Consequência para a ordem (a confirmar com o dono):** como a definição de pronto exige o Java, os recursos das ondas 3 e 4 só poderiam ser dados como prontos **depois** do porte do motor para Java. Há dois caminhos coerentes:
+
+1. **Subir o porte do motor Java (item 3.3, base) para antes da onda 3.** Assim, cada recurso novo das ondas 3 e 4 é construído **uma vez em cada motor**, sem retrabalho. É o que eu recomendo.
+2. **Manter a ordem atual** (ondas 3 e 4 antes do Java) e só declarar os recursos como prontos quando o Java os receber. Funciona, mas o porte do Java depois precisa cobrir de uma vez tudo o que as ondas 3 e 4 criaram, e os recursos ficam "quase prontos" por muito tempo.
+
+## 7. O que não faremos (limites de arquitetura)
+
+- **Executar fluxos na nuvem do MetaBuilder** contra o banco do cliente. Exigiria acesso direto ao banco, o que contradiz a arquitetura do produto. Consequência aceita: o **Agente precisa estar ligado** para os fluxos agendados rodarem.
+- **Prometer BPMN 2.0 completo.** Só um subconjunto, se houver demanda (item K).
