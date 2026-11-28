@@ -39,6 +39,8 @@ export function EndUserMenu({ user, projectId }: EndUserMenuProps) {
   const handleSignOut = async () => {
     // Apaga a sessão assinada (no servidor) e o cookie de exibição
     await logoutEndUser(projectId)
+    // saída explícita: o login seguinte NÃO deve voltar à tela em que este usuário estava (o redirecionamento ao login não leva o ?next=)
+    try { sessionStorage.setItem('mb:explicit-logout', '1') } catch { /* sem sessionStorage: segue como antes */ }
 
     // Atualiza a página para o middleware ou cliente redirecionar para login
     window.location.reload()

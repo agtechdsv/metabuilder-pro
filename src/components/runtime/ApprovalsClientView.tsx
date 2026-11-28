@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, Clock, Ban, Loader2, UserCheck, ArrowLeft, RefreshCw, Inbox, Send, History, ListChecks, MousePointerClick, X, CalendarClock, Bell } from 'lucide-react'
 import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
+import { askDialog } from '@/utils/askDialog'
 import { localeOf } from '@/lib/billing/localeFormat'
 import { announceApprovalsCount, approvalsCall, requestApprovalsRecheck, type ApprovalEvent, type ApprovalTask } from '@/lib/approvalsClient'
 import { formatRecordValue, initials, isOverdue, prettyKey, relativeTime } from '@/lib/approvalsView'
@@ -137,10 +138,17 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   }
 
   const cancel = async () => {
-    if (!detail || !window.confirm(t('approvals.cancel_confirm', 'Cancelar esta tarefa? O fluxo não continuará.'))) return
+    if (!detail) return
+    const ok = await askDialog(t('approvals.cancel_confirm', 'Cancelar esta tarefa? O fluxo não continuará.'), {
+      title: t('approvals.cancel_task', 'Cancelar tarefa'),
+      kind: 'warning',
+      okLabel: t('approvals.cancel_yes', 'Cancelar tarefa'),
+      cancelLabel: t('approvals.cancel_no', 'Voltar'),
+    })
+    if (!ok) return
     setBusy(true)
     try {
-      await approvalsCall(projectId, { op: 'cancel', taskId: detail.id })
+      await approvalsCall(projectId, { op: 'cancel', taskId: detail.id, ...(tab === 'requested' ? { asRequester: true } : {}) })
       toast(t('approvals.cancelled_ok', 'Tarefa cancelada.'), 'success')
       close()
       // cancelar fora da aba "A decidir" pode mudar as pendências de alguém (inclusive as suas, se você for aprovador): a bolinha confere de novo

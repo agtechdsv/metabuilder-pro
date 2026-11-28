@@ -7282,6 +7282,8 @@
     "decided_ok_approved": "Aprovado.",
     "decided_ok_rejected": "Rejeitado.",
     "cancel_task": "Cancelar tarefa",
+    "cancel_yes": "Cancelar tarefa",
+    "cancel_no": "Voltar",
     "cancel_confirm": "Cancelar esta tarefa? O fluxo não continuará.",
     "cancelled_ok": "Tarefa cancelada.",
     "close": "Fechar",

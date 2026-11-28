@@ -101,6 +101,21 @@ No bloco, coloque **Lembrar após = 1 hora** e **Repetir a cada = 1 hora**, repu
 | 4.6 | **Domínio próprio**: abrir o app publicado pelo domínio personalizado do projeto (o mesmo teste vale para domínio de workspace, se usar) e entrar como Gerente | O atalho **Minhas tarefas** aparece e leva a `/approvals` **no próprio domínio** (sem `/{workspace}/{projeto}` na frente se o domínio é do projeto); a tela lista as tarefas, aprova e cancela normalmente; "Voltar ao início" volta para a raiz do domínio | ☐ |
 | 4.7 | **Domínio próprio, e-mail**: criar um pedido pelo domínio próprio | O e-mail de aviso ao Gerente chega normalmente (o aviso não traz link; ele manda abrir "Minhas tarefas" no aplicativo) | ☐ |
 
+## Parte 5: ajustes de 28/11/2026 (teste de produção)
+
+| # | O que fazer | Esperado | ✔ |
+|---|---|---|---|
+| 5.1 | Como Vendas, abrir um pedido pendente em "Meus pedidos" e clicar em **Cancelar tarefa** | Abre o **modal do MetaBuilder** (título, "Cancelar tarefa" e "Voltar"), sem `confirm` do navegador. "Voltar" não cancela | ☐ |
+| 5.2 | Confirmar o cancelamento do 5.1 e abrir o histórico do pedido (abas "Todas" e "Meus pedidos") | O evento mostra **quem cancelou de verdade** (o usuário de Vendas), não "Administrador do projeto" | ☐ |
+| 5.3 | Como dono, cancelar uma tarefa pela aba **Todas** | Continua aparecendo como administrador (o dono pode cancelar qualquer tarefa) | ☐ |
+| 5.4 | Criar um pedido novo e ver o e-mail do Gerente | Chega no **modelo do MetaBuilder** (cabeçalho em degradê, cartão com título e "Solicitado por", instrução de abrir Minhas tarefas). Exige a release da IDE (CLI) nova | ☐ |
+| 5.5 | Com o prazo vencido (3.1), ver o e-mail de lembrete | Modelo "Ação Requerida" (vermelho), com o cartão da tarefa | ☐ |
+| 5.6 | No app, entrar como AgTech, abrir um caso de uso (ex.: Kanban), **Sair** e entrar como outro usuário | Cai na **tela inicial**, não no Kanban do usuário anterior. Sessão que expira continua voltando à tela de origem | ☐ |
+| 5.7 | **Zoom no app desktop (Tauri)**: ver a lupa no cabeçalho do app, depois do avatar; usar Ctrl +, Ctrl −, Ctrl 0 e Ctrl + roda do mouse | A lupa abre a barra de zoom e os atalhos mudam o zoom, que fica guardado | ☐ |
+| 5.8 | No **navegador** (Chrome): abrir o app | **Sem** lupa (o Ctrl +/−/roda do próprio navegador já dá zoom) | ☐ |
+
+Observação do zoom: o app desktop **instalado** vem do repositório-template externo. Para a lupa e os atalhos funcionarem nele, a janela precisa da permissão `core:webview:allow-set-webview-zoom` (hoje concedida às janelas `main`, `ide-local` e `tunnel-logs` do `src-tauri/capabilities/desktop.json`). Se a janela do app tiver outro nome, acrescente-o à lista `windows` no template.
+
 ## Sobre a ordem de publicação
 
 O protocolo do túnel mudou: publique a **release da IDE (CLI) primeiro** e só depois o deploy do servidor. Sem o CLI novo, o editor deixa montar o bloco, mas o CLI antigo trataria um fluxo com ele como um nó qualquer e seguiria as duas saídas.

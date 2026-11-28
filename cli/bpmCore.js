@@ -1569,13 +1569,26 @@ class BpmCore {
       const to = rec && typeof rec.resolveSystem === 'function' ? ((await rec.resolveSystem(d)) || '') : ''
       if (!to) { this.noteIssue('Aprovação criada, mas nenhum e-mail de aprovador foi encontrado para avisar.'); return }
       if (!this.ports.mail || typeof this.ports.mail.send !== 'function') { this.noteIssue('Aprovação criada, mas o envio de e-mail não está configurado.'); return }
-      const who = actor && (actor.name || actor.email) ? ` Pedido por ${actor.name || actor.email}.` : ''
+      const who = actor && (actor.name || actor.email) ? String(actor.name || actor.email) : ''
       const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      const lead = reminder ? 'Esta aprovação ainda aguarda a sua decisão.' : 'Uma nova aprovação aguarda a sua decisão.'
+      const row = who
+        ? `<p style="margin: 0 0 6px 0; font-size: 13px; color: #6b7280;">Solicitado por <b style="color: #374151;">${esc(who)}</b></p>`
+        : ''
+      // moldura do MetaBuilder ('modern'; o lembrete usa 'alert'): o corpo é só o conteúdo do cartão
+      const body = `<p style="margin: 0 0 20px 0; font-size: 16px;">${lead}</p>`
+        + `<div style="border-left: 4px solid ${reminder ? '#ef4444' : '#3b82f6'}; background-color: #f9fafb; border-radius: 8px; padding: 16px 18px; margin: 0 0 24px 0;">`
+        + `<p style="margin: 0 0 8px 0; font-size: 11px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; color: #9ca3af;">Aprovação</p>`
+        + `<p style="margin: 0 0 10px 0; font-size: 18px; font-weight: bold; color: #111827;">${esc(title)}</p>`
+        + row
+        + `</div>`
+        + `<p style="margin: 0 0 6px 0;">Para aprovar ou rejeitar, abra <b>Minhas tarefas</b> no aplicativo.</p>`
+        + `<p style="margin: 0; font-size: 13px; color: #6b7280;">Você pode incluir um comentário ao decidir.</p>`
       await this.ports.mail.send({
         to,
         subject: `${reminder ? 'Lembrete: aprovação pendente' : 'Aprovação pendente'}: ${title}`.slice(0, 200),
-        body: `${reminder ? 'Esta aprovação ainda aguarda você' : 'Há uma aprovação aguardando você'}: <b>${esc(title)}</b>.${esc(who)}<br/>Abra "Minhas tarefas" no aplicativo para aprovar ou rejeitar.`,
-        template: 'free',
+        body,
+        template: reminder ? 'alert' : 'modern',
       })
     } catch (e) {
       this.log.error(`[BPM] Erro ao avisar os aprovadores: ${e.message}`)

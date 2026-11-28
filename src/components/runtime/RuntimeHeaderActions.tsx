@@ -4,6 +4,7 @@ import { ThemeToggle } from '@/components/layout/ThemeToggle'
 import { LanguageSelector } from '@/components/layout/LanguageSelector'
 import { EndUserMenu } from '@/components/auth/EndUserMenu'
 import { ReleaseNotes } from '@/components/tauri/ReleaseNotes'
+import { IdeZoomToggle } from '@/components/tauri/IdeZoomToggle'
 import { ContextAutoUpdater } from '@/components/tauri/ContextAutoUpdater'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -118,6 +119,8 @@ export function RuntimeHeaderActions({ projectId, project }: RuntimeHeaderAction
         />
         <ThemeToggle />
         <LanguageSelector />
+        {/* lupa de zoom: só no app desktop (Tauri); no navegador o próprio Ctrl +/-/roda já faz o zoom */}
+        <IdeZoomToggle />
       </div>
 
       {user && project?.approvalsHref && (

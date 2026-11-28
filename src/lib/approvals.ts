@@ -23,6 +23,8 @@ export interface ApprovalRequest {
   /** decide */
   decision?: 'approved' | 'rejected'
   comment?: string
+  /** cancel: cancelar como o próprio solicitante (aba "Meus pedidos"); só REDUZ privilégio, nunca eleva */
+  asRequester?: boolean
   /** history */
   table?: string
   pk?: string
@@ -78,6 +80,7 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
     }
   } else if (op === 'cancel') {
     if (!needTask()) return { ok: false, error: 'Tarefa inválida.' }
+    if (b.asRequester === true) req.asRequester = true
   } else if (op === 'history') {
     if (typeof b.table !== 'string' || !TABLE.test(b.table)) return { ok: false, error: 'Tabela inválida.' }
     const pk = typeof b.pk === 'number' ? String(b.pk) : b.pk

@@ -28,7 +28,7 @@ export type ApprovalsBody =
   | { op: 'decide'; taskId: string; decision: 'approved' | 'rejected'; comment?: string }
   | { op: 'history'; table: string; pk: string }
   | { op: 'admin_list'; status?: string }
-  | { op: 'cancel'; taskId: string }
+  | { op: 'cancel'; taskId: string; asRequester?: boolean }
 
 /** Devolve `data` da resposta; lança Error com a mensagem do servidor quando falha. No modo demonstração a chamada é simulada e vem vazia. */
 export async function approvalsCall<T = any>(projectId: string, body: ApprovalsBody): Promise<T | null> {

@@ -30,7 +30,9 @@ export async function POST(req: NextRequest) {
     if (!actor) return fail(401, 'Sessão inválida.')
     // dono que também entrou no app como usuário final: nas operações de administração vale como membro (como no relay do túnel)
     // Cancelar: o dono cancela qualquer tarefa; o usuário final só o próprio pedido (o Agente confere quem pediu).
-    if (actor.kind !== 'member' && (MEMBER_ONLY_OPS.includes(r.op) || r.op === 'cancel')) {
+    // "asRequester" (aba Meus pedidos): quem pediu cancela como ele mesmo, sem virar "Administrador do projeto" no histórico
+    const keepAsUser = r.op === 'cancel' && r.asRequester === true
+    if (actor.kind !== 'member' && !keepAsUser && (MEMBER_ONLY_OPS.includes(r.op) || r.op === 'cancel')) {
       const member = await authorizeProjectMember(r.projectId)
       if (member) actor = member
       else if (MEMBER_ONLY_OPS.includes(r.op)) return fail(403, 'Apenas membros do projeto.')

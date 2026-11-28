@@ -45,6 +45,16 @@ describe('parseApprovalRequest', () => {
   })
 })
 
+describe('cancel: asRequester', () => {
+  it('só vale no cancelamento e só como true; nunca vai ao comando do Agente', () => {
+    const ok = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: 'abc', asRequester: true })
+    expect(ok).toMatchObject({ ok: true, req: { op: 'cancel', asRequester: true } })
+    if (ok.ok) expect(approvalCommandData(ok.req)).toEqual({ taskId: 'abc' })
+    const no = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: 'abc', asRequester: 'sim' })
+    if (no.ok) expect(no.req.asRequester).toBeUndefined()
+  })
+})
+
 describe('approvalActor', () => {
   it('usuário final: id, nome, e-mail e os perfis (limpos); anônimo não tem identidade', () => {
     expect(approvalActor({ kind: 'end_user', session: { sub: '20', name: 'Gil', email: 'g@x.com' } }, ['Gerente', '', 'Vendas'])).toEqual({ id: '20', name: 'Gil', email: 'g@x.com', roles: ['Gerente', 'Vendas'] })

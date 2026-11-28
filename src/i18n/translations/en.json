@@ -7282,6 +7282,8 @@
     "decided_ok_approved": "Approved.",
     "decided_ok_rejected": "Rejected.",
     "cancel_task": "Cancel task",
+    "cancel_yes": "Cancel task",
+    "cancel_no": "Go back",
     "cancel_confirm": "Cancel this task? The flow will not continue.",
     "cancelled_ok": "Task cancelled.",
     "close": "Close",

@@ -156,6 +156,9 @@ export function RuntimeLayoutClient({
     } else {
       if (!hasSession && !isNoAuth) {
         // Guarda a tela de origem (inclui ?preview=draft) para voltar a ela depois do login
+        let explicit = false
+        try { explicit = sessionStorage.getItem('mb:explicit-logout') === '1'; if (explicit) sessionStorage.removeItem('mb:explicit-logout') } catch { /* ignora */ }
+        if (explicit) { window.location.href = `${finalBaseNavUrl}/login`; return }
         const here = window.location.pathname + window.location.search
         window.location.href = `${finalBaseNavUrl}/login?next=${encodeURIComponent(here)}`
       } else {
