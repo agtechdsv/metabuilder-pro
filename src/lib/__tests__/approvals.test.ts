@@ -47,10 +47,10 @@ describe('parseApprovalRequest', () => {
 
 describe('cancel: asRequester', () => {
   it('só vale no cancelamento e só como true; nunca vai ao comando do Agente', () => {
-    const ok = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: 'abc', asRequester: true })
+    const ok = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: TASK, asRequester: true })
     expect(ok).toMatchObject({ ok: true, req: { op: 'cancel', asRequester: true } })
-    if (ok.ok) expect(approvalCommandData(ok.req)).toEqual({ taskId: 'abc' })
-    const no = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: 'abc', asRequester: 'sim' })
+    if (ok.ok) expect(approvalCommandData(ok.req)).toEqual({ taskId: TASK })
+    const no = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: TASK, asRequester: 'sim' })
     if (no.ok) expect(no.req.asRequester).toBeUndefined()
   })
 })
