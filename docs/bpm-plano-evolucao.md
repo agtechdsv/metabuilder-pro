@@ -82,7 +82,7 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 2. Ganchos nos serviços e controladores de criar, editar e excluir.
 3. Só então a aprovação: tabelas (o Java já roda `db/access-control.sql`; ganharia o equivalente), serviço de tarefas, endpoints, lembretes e a tela Minhas tarefas no frontend gerado.
 
-**Dependências:** o porte do motor (3.3.1) é pré-requisito de tudo; as fixtures de conformidade precisam estar maduras. Conveniente fazer **depois** do 3.2, para o comportamento já ter sido validado em Node.
+**Dependências:** o porte do motor (3.3.1) é pré-requisito de tudo; as fixtures de conformidade precisam estar maduras. **Ordem: depois do 3.2 (aprovação em Node, para o comportamento já estar validado) e antes dos recursos novos do catálogo** (onda 3, decisão de 28/11/2026). Como esse bloco é o maior do plano, vale dividi-lo em entregas internas: primeiro o porte do motor passando nas fixtures com os fluxos que existem hoje, depois a aprovação.
 **Riscos:** divergência entre Node e Java (o maior); manutenção em dois motores a cada recurso novo (cada item do catálogo passa a custar quase o dobro). **O dono aceitou essa manutenção dupla (decisão "sempre juntos", seção 6).**
 **Pronto quando:** as fixtures de conformidade passam nos dois motores e o teste de ponta a ponta do Java repete o do Node.
 
@@ -118,14 +118,14 @@ Os critérios: o que o dono já decidiu primeiro, depois o que mais valor dá po
 |---|---|---|
 | **1** | 3.1 Oracle | Já decidido, independente, e o dono tem o ambiente. Também destrava o 3.2 em Oracle |
 | **2** | 3.2 Aprovação no app Node exportado | Já decidido. O mecanismo de tabelas do app já existe |
-| **3** | A (painel) e B (indicadores), C (sequência) e D (delegação): **a onda inteira antes de passar à 4** | O que mais pesa na percepção de "BPM" e no pedido dos clientes depois da aprovação simples. Compartilham a base de tarefas |
-| **4** | E (espera) e F (escalonamento), **feitos em partes, evoluindo aos poucos** | Compartilham a base de pausa e do varredor |
-| **5** | 3.3 Aprovação no app Java (com o porte do motor) | Já decidido, mas é o maior bloco e é mais seguro depois de o comportamento estar consolidado em Node |
+| **3** | 3.3 **Aprovação no app Java**, incluindo o **porte do motor para Java** | Já decidido e, com a regra "sempre juntos", precisa existir **antes** dos recursos novos: assim cada um deles é construído uma vez em cada motor, sem retrabalho. É o maior bloco do plano |
+| **4** | A (painel) e B (indicadores), C (sequência) e D (delegação): **a onda inteira antes de passar à 5** | O que mais pesa na percepção de "BPM" e no pedido dos clientes depois da aprovação simples. Compartilham a base de tarefas. Cada item nasce **nos dois motores e nos dois bancos** |
+| **5** | E (espera) e F (escalonamento), **feitos em partes, evoluindo aos poucos** | Compartilham a base de pausa e do varredor. Mesma regra: cada parte só é dada como pronta nos dois motores e nos dois bancos |
 | **sob demanda** | G, H, I, J, K | Só com cliente real pedindo; I e J mudam o motor |
 
-Com a decisão "sempre juntos" (seção 6), esta ordem precisa ser revista: veja "Consequência para a ordem" na seção 6. A recomendação é subir o porte do motor Java (base) para antes da onda 3.
+**Nota de numeração (28/11/2026):** o porte do Java subiu para a onda 3. O que antes se chamava "onda 3" (painel, indicadores, sequência, delegação) agora é a **onda 4**, e o que era "onda 4" (espera e escalonamento) agora é a **onda 5**. Onde o dono falou de "ondas 3 e 4" ou "depois da onda 4", leia pela nova numeração.
 
-Com as ondas 1 a 4 concluídas, eu me sentiria à vontade para chamar o produto de **"BPM leve"**. Até lá, o nome certo continua sendo **"Automação de processos com aprovações"**.
+Com as ondas 1 a 5 concluídas, eu me sentiria à vontade para chamar o produto de **"BPM leve"**. Até lá, o nome certo continua sendo **"Automação de processos com aprovações"**.
 
 ---
 
@@ -137,10 +137,10 @@ Respostas do dono em 28/11/2026:
 |---|---|---|
 | 1 | `mb_help_feedback` e `mb_logs` também em Oracle? | **Sim, também em Oracle.** Entra no escopo do 3.1 |
 | 2 | Manter dois motores (Node e Java) a cada recurso novo, ou o Java acompanha com defasagem? | **A) Sempre juntos.** O dono não quer separar Node de Java, nem PostgreSQL de Oracle: **uma funcionalidade só é dada como pronta quando está feita em todas as combinações** (ver "Definição de pronto" abaixo) |
-| 3 | O Java espera as ondas 3 e 4? | **A onda 3 é feita inteira e só depois vem a 4.** A onda 4 pode ser feita **em partes**, evoluindo aos poucos. O Java (onda 5) continua depois delas |
+| 3 | O Java espera as ondas dos recursos novos? | **Não: o porte do Java sobe para antes** dos recursos novos (decidido em 28/11, ver "Ordem" abaixo). Entre os recursos, a **onda 4 (painel, indicadores, sequência, delegação) é feita inteira** e só depois vem a **5 (espera e escalonamento)**, que pode ser feita **em partes**, evoluindo aos poucos |
 | 4 | O projeto Oracle do dono pode ser usado nos roteiros? | **Sim.** O projeto PostgreSQL está mais completo, e o dono **faz o Oracle acompanhar** (mesmas tabelas, usuários e pedidos de teste) |
 | 5 | Quem vê o painel de processos? | **O dono do projeto (owner) decide.** O painel entra na **matriz de permissões por perfil**, como já acontece com a tela de Automações: ele configura quais perfis enxergam. Padrão: **negado** (sem permissão explícita, ninguém vê) |
-| 6 | Posicionamento | **Mantemos "Automação de processos com aprovações"** por enquanto. Depois de finalizar a onda 4, conversamos sobre "BPM leve" |
+| 6 | Posicionamento | **Mantemos "Automação de processos com aprovações"** por enquanto. Depois de finalizar a **onda 5** (o antigo "onda 4"), conversamos sobre "BPM leve" |
 
 ### Decisão 2: sempre juntos — definição de pronto
 
@@ -157,10 +157,9 @@ Hoje existe **um motor** em JavaScript, que roda no Agente e no app Node exporta
 - Se uma combinação **não puder** existir por natureza (exemplo atual: a ação "Download" depende da pasta do Agente e não funciona no app exportado), isso é uma **exceção declarada**: fica registrada numa tabela de exceções neste documento, decidida pelo dono, e o selo "Vai no app exportado" a mostra ao desenvolvedor. Hoje as exceções são: Download (não vai no app exportado); aprovação (ainda não vai no app exportado; sai do rol de exceções quando os itens 3.2 e 3.3 forem concluídos).
 - O custo dos itens do catálogo (seção 4) **passa a incluir o Java e o Oracle**: cada item custa quase o dobro do que está na tabela se ele precisar existir nos dois motores. Os esforços da seção 4 são estimados para o motor JavaScript em PostgreSQL; some o Java e o Oracle ao planejar.
 
-**Consequência para a ordem (a confirmar com o dono):** como a definição de pronto exige o Java, os recursos das ondas 3 e 4 só poderiam ser dados como prontos **depois** do porte do motor para Java. Há dois caminhos coerentes:
+**Ordem (decidido em 28/11/2026): opção 1.** Como a definição de pronto exige o Java, o **porte do motor Java sobe para antes dos recursos novos**. A sequência fica: 1) Oracle, 2) aprovação no app Node, 3) Java (porte do motor e aprovação), 4) painel, indicadores, sequência e delegação, 5) espera e escalonamento. Cada recurso novo é construído **uma vez em cada motor** (JavaScript e Java) e **nos dois bancos**, sem retrabalho, e só então é anunciado.
 
-1. **Subir o porte do motor Java (item 3.3, base) para antes da onda 3.** Assim, cada recurso novo das ondas 3 e 4 é construído **uma vez em cada motor**, sem retrabalho. É o que eu recomendo.
-2. **Manter a ordem atual** (ondas 3 e 4 antes do Java) e só declarar os recursos como prontos quando o Java os receber. Funciona, mas o porte do Java depois precisa cobrir de uma vez tudo o que as ondas 3 e 4 criaram, e os recursos ficam "quase prontos" por muito tempo.
+Efeito prático: os recursos novos (ondas 4 e 5) chegam **mais tarde** ao cliente, porque o Java vem antes, mas chegam **completos**. Para o cliente que não usa app Java, os dois caminhos de ordem entregariam a mesma coisa; a escolha protege a regra de não anunciar recurso pela metade.
 
 ## 7. O que não faremos (limites de arquitetura)
 
