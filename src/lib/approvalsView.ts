@@ -69,3 +69,25 @@ export function isOverdue(dueAt: string | null | undefined, now: Date = new Date
   const d = new Date(dueAt)
   return !Number.isNaN(d.getTime()) && d.getTime() < now.getTime()
 }
+
+/** Estado da bolinha do botão "Minhas tarefas": cinza (não sabe), verde (nada pendente), vermelha (há pendência). */
+export type DotState = 'unknown' | 'none' | 'some'
+
+/** `null` = ainda não verificou ou a consulta falhou. */
+export function dotState(count: number | null | undefined): DotState {
+  if (count === null || count === undefined || !Number.isFinite(count) || count < 0) return 'unknown'
+  return count > 0 ? 'some' : 'none'
+}
+
+/** Intervalo mínimo entre duas consultas automáticas (voltar para a aba dispara mais de um evento). */
+export const MIN_RECHECK_MS = 5000
+
+/** Pode consultar agora? (evita rajada quando visibilitychange e focus chegam juntos) */
+export function shouldCheckNow(lastCheckAt: number, now: number, minMs: number = MIN_RECHECK_MS): boolean {
+  return !Number.isFinite(lastCheckAt) || now - lastCheckAt >= minMs
+}
+
+/** A página de Minhas tarefas informa a contagem sozinha: o cabeçalho não precisa consultar nela. */
+export function pageReportsCount(pathname: string | null | undefined): boolean {
+  return /\/approvals\/?$/.test(String(pathname || ''))
+}

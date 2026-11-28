@@ -5,7 +5,7 @@ import { CheckCircle2, XCircle, Clock, Ban, Loader2, UserCheck, ArrowLeft, Refre
 import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
 import { localeOf } from '@/lib/billing/localeFormat'
-import { approvalsCall, type ApprovalEvent, type ApprovalTask } from '@/lib/approvalsClient'
+import { announceApprovalsCount, approvalsCall, requestApprovalsRecheck, type ApprovalEvent, type ApprovalTask } from '@/lib/approvalsClient'
 import { formatRecordValue, initials, isOverdue, prettyKey, relativeTime } from '@/lib/approvalsView'
 
 type Tab = 'pending' | 'requested' | 'decided' | 'all'
@@ -51,6 +51,8 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadedAt, setLoadedAt] = useState<Date | null>(null)
+  // quantas pendências o usuário tem (vem da lista "A decidir"): aparece na aba mesmo com outra aba aberta e alimenta a bolinha do cabeçalho
+  const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [needComment, setNeedComment] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
 
@@ -66,6 +68,12 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
         : await approvalsCall<{ tasks: ApprovalTask[] }>(projectId, { op: 'list', view: tab })
       setTasks(data?.tasks ?? [])
       setLoadedAt(new Date())
+      // a lista "A decidir" já traz o número de pendências: a aba e a bolinha do cabeçalho o usam, sem consulta extra
+      if (tab === 'pending') {
+        const n = data?.tasks?.length ?? 0
+        setPendingCount(n)
+        announceApprovalsCount(n)
+      }
     } catch (e: any) {
       setTasks([])
       setError(e?.message || t('approvals.load_error', 'Não foi possível carregar as tarefas.'))
@@ -135,6 +143,8 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
       await approvalsCall(projectId, { op: 'cancel', taskId: detail.id })
       toast(t('approvals.cancelled_ok', 'Tarefa cancelada.'), 'success')
       close()
+      // cancelar fora da aba "A decidir" pode mudar as pendências de alguém (inclusive as suas, se você for aprovador): a bolinha confere de novo
+      requestApprovalsRecheck()
       await load()
     } catch (e: any) {
       toast(e?.message || t('approvals.load_error', 'Não foi possível concluir.'), 'error')
@@ -200,6 +210,8 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
           {tabs.map(x => {
             const Icon = TAB_ICON[x.id]
             const active = tab === x.id
+            // "A decidir" mostra sempre as pendências; as outras abas só o total da lista aberta
+            const badge = x.id === 'pending' ? pendingCount : (active && !loading && !error ? tasks.length : null)
             return (
               <button
                 key={x.id}
@@ -210,8 +222,8 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
               >
                 <Icon className="w-3.5 h-3.5" />
                 {x.label}
-                {active && !loading && !error && tasks.length > 0 && (
-                  <span className="min-w-5 h-5 px-1.5 rounded-full bg-violet-600 text-white text-[10px] font-black flex items-center justify-center">{tasks.length}</span>
+                {badge !== null && badge > 0 && (
+                  <span className={`min-w-5 h-5 px-1.5 rounded-full text-white text-[10px] font-black flex items-center justify-center ${x.id === 'pending' ? 'bg-red-500' : 'bg-violet-600'}`}>{badge > 99 ? '99+' : badge}</span>
                 )}
               </button>
             )

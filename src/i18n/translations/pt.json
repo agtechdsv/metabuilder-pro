@@ -7299,6 +7299,10 @@
     "due": "Prazo",
     "yes": "Sim",
     "no": "Não",
-    "select_hint": "Escolha uma tarefa da lista para ver os detalhes."
+    "select_hint": "Escolha uma tarefa da lista para ver os detalhes.",
+    "dot_unknown": "Verificando as aprovações...",
+    "dot_none": "Nenhuma aprovação pendente",
+    "dot_one": "1 aprovação aguardando você",
+    "dot_many": "{n} aprovações aguardando você"
   }
 }

@@ -42,3 +42,19 @@ export async function approvalsCall<T = any>(projectId: string, body: ApprovalsB
   if (!res.ok || json?.success === false) throw new Error(json?.error || `Erro ${res.status}`)
   return (json?.data ?? null) as T | null
 }
+
+/**
+ * Avisos entre a tela "Minhas tarefas" e a bolinha do cabeçalho (mesma janela, sem consulta extra):
+ *  - APPROVALS_COUNT_EVENT: a tela acabou de carregar a lista "A decidir" e informa quantas pendências há (detail: { count });
+ *  - APPROVALS_RECHECK_EVENT: algo mudou e a bolinha precisa conferir de novo (ex.: tarefa cancelada em outra aba da tela).
+ */
+export const APPROVALS_COUNT_EVENT = 'mb:approvals-count'
+export const APPROVALS_RECHECK_EVENT = 'mb:approvals-recheck'
+
+export function announceApprovalsCount(count: number): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(APPROVALS_COUNT_EVENT, { detail: { count } }))
+}
+
+export function requestApprovalsRecheck(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(APPROVALS_RECHECK_EVENT))
+}

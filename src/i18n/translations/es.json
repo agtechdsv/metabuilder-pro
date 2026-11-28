@@ -7388,6 +7388,10 @@
     "due": "Plazo",
     "yes": "Sí",
     "no": "No",
-    "select_hint": "Elija una tarea de la lista para ver los detalles."
+    "select_hint": "Elija una tarea de la lista para ver los detalles.",
+    "dot_unknown": "Verificando las aprobaciones...",
+    "dot_none": "Ninguna aprobación pendiente",
+    "dot_one": "1 aprobación esperándolo",
+    "dot_many": "{n} aprobaciones esperándolo"
   }
 }

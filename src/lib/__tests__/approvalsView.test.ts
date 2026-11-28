@@ -56,3 +56,58 @@ describe('Minhas tarefas: formatadores', () => {
     expect(isOverdue('lixo', NOW)).toBe(false)
   })
 })
+
+import { dotState, pageReportsCount, shouldCheckNow, MIN_RECHECK_MS } from '../approvalsView'
+import { APPROVALS_COUNT_EVENT, APPROVALS_RECHECK_EVENT, announceApprovalsCount, requestApprovalsRecheck } from '../approvalsClient'
+import fs from 'node:fs'
+import path from 'node:path'
+import { vi, afterEach } from 'vitest'
+
+describe('Minhas tarefas: bolinha do botão', () => {
+  it('dotState: cinza se não sabe, verde sem pendência, vermelha com pendência', () => {
+    expect(dotState(null)).toBe('unknown')
+    expect(dotState(undefined)).toBe('unknown')
+    expect(dotState(NaN)).toBe('unknown')
+    expect(dotState(-1)).toBe('unknown')
+    expect(dotState(0)).toBe('none')
+    expect(dotState(1)).toBe('some')
+    expect(dotState(42)).toBe('some')
+  })
+
+  it('shouldCheckNow: não repete a consulta dentro do intervalo mínimo (voltar para a aba dispara dois eventos)', () => {
+    expect(shouldCheckNow(0, 1_000_000)).toBe(true)
+    expect(shouldCheckNow(1_000_000, 1_000_000 + MIN_RECHECK_MS - 1)).toBe(false)
+    expect(shouldCheckNow(1_000_000, 1_000_000 + MIN_RECHECK_MS)).toBe(true)
+  })
+
+  it('pageReportsCount: a tela Minhas tarefas informa a contagem sozinha (o cabeçalho não consulta nela)', () => {
+    expect(pageReportsCount('/kika/vendas/approvals')).toBe(true)
+    expect(pageReportsCount('/approvals/')).toBe(true)
+    expect(pageReportsCount('/kika/vendas/pedidos')).toBe(false)
+    expect(pageReportsCount('/kika/vendas/approvals-extra')).toBe(false)
+    expect(pageReportsCount(null)).toBe(false)
+  })
+
+  it('a tela avisa o cabeçalho pela janela, sem consulta: contagem e pedido de nova conferência', () => {
+    const target = new EventTarget()
+    vi.stubGlobal('window', target)
+    const got: any[] = []
+    target.addEventListener(APPROVALS_COUNT_EVENT, e => got.push((e as CustomEvent).detail.count))
+    let rechecks = 0
+    target.addEventListener(APPROVALS_RECHECK_EVENT, () => { rechecks++ })
+    announceApprovalsCount(3)
+    announceApprovalsCount(0)
+    requestApprovalsRecheck()
+    expect(got).toEqual([3, 0])
+    expect(rechecks).toBe(1)
+  })
+
+  it('o cabeçalho NÃO tem mais relógio: nada de setInterval (a contagem só é pedida nos momentos combinados)', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../components/runtime/RuntimeHeaderActions.tsx'), 'utf8')
+    expect(src).not.toContain('setInterval')
+    expect(src).toContain('visibilitychange')
+    expect(src).toContain('usePathname')
+  })
+
+  afterEach(() => { vi.unstubAllGlobals() })
+})

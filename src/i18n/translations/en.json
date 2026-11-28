@@ -7299,6 +7299,10 @@
     "due": "Due",
     "yes": "Yes",
     "no": "No",
-    "select_hint": "Choose a task from the list to see its details."
+    "select_hint": "Choose a task from the list to see its details.",
+    "dot_unknown": "Checking approvals...",
+    "dot_none": "No pending approvals",
+    "dot_one": "1 approval waiting for you",
+    "dot_many": "{n} approvals waiting for you"
   }
 }
