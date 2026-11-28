@@ -81,8 +81,13 @@ export function generateAccessAdmin(ast: AppAST, files: Map<string, string>): vo
   // app Node: o comando  npm run db:setup  cria as tabelas pela conexão do .env.local (no Java, o script SQL é rodado no banco do backend)
   if (ast.backendStack !== 'java-spring') {
     files.set('db/access-control.json', JSON.stringify({ statements: accessStatements(ast), tables: [a.perms.table, ...(a.groups.synthetic ? [a.groups.table] : []), ...(a.link.kind === 'table' && a.link.synthetic ? [a.link.table] : [])] }, null, 2) + '\n')
-    files.set('scripts/setup-access.mjs', SETUP_SCRIPT.split('__STACK__').join(ast.dbStack))
+    files.set('scripts/setup-access.mjs', setupScriptSource(ast.dbStack))
   }
+}
+
+/** scripts/setup-access.mjs (o comando  npm run db:setup): cria as tabelas do app (acesso e/ou automações) pela conexão do .env.local. */
+export function setupScriptSource(dbStack: string): string {
+  return SETUP_SCRIPT.split('__STACK__').join(dbStack)
 }
 
 /** Acrescenta o comando  npm run db:setup  ao package.json do app. */

@@ -200,6 +200,11 @@ export function IdeDeliveryModal({ isOpen, onClose, target }: Props) {
               </ul>
               <p className="break-all text-emerald-900/80 [html:not(.light)_&]:text-emerald-200/80">{result.destination}</p>
               {result.sanitized.length > 0 && <p className="text-emerald-900/80 [html:not(.light)_&]:text-emerald-200/80">{t('delivery.sanitized', 'Segredos tratados em')}: {result.sanitized.join(', ')}</p>}
+              {(result.dbTables.access || result.dbTables.automations) && (
+                <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-amber-900 [html:not(.light)_&]:text-amber-200">
+                  {t('delivery.db_tables_note', 'Atenção: este app usa tabelas próprias no banco ({what}). Se o usuário do banco do app não puder criar tabelas, o administrador do banco do cliente precisa criá-las uma vez, antes de usar o app: rode npm run db:setup (com DB_SETUP_URL de um administrador) ou execute os arquivos db/*.sql. O passo a passo está no manual que vai na entrega.').replace('{what}', [result.dbTables.access ? t('delivery.db_tables_access', 'gestão de acesso') : '', result.dbTables.automations ? t('delivery.db_tables_automations', 'automações: sem elas, os fluxos agendados não disparam') : ''].filter(Boolean).join('; '))}
+                </p>
+              )}
               <button onClick={() => revealPath(result.destination)} className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/40 [html:not(.light)_&]:border-emerald-400/40 px-2.5 py-1 text-[11px] font-semibold hover:bg-emerald-500/10"><FolderOpen className="w-3.5 h-3.5" />{t('delivery.reveal', 'Mostrar no Explorador')}</button>
             </div>
           )}

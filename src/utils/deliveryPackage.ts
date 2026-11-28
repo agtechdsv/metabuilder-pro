@@ -70,6 +70,8 @@ export interface ProjectInfo {
   db: 'oracle' | 'postgres' | 'outro'
   backendPort: number
   hasAccessAdmin: boolean
+  /** o app leva automações: precisa das tabelas mb_bpm_* (db/automacoes.sql) */
+  hasBpmTables: boolean
 }
 
 const text = (v: Uint8Array | string | undefined): string => (v === undefined ? '' : typeof v === 'string' ? v : new TextDecoder().decode(v))
@@ -82,7 +84,7 @@ export function detectProjectInfo(files: DeliveryFiles, name: string, slug: stri
   const sample = props + '\n' + env
   const db: ProjectInfo['db'] = /jdbc:oracle|DB_CONNECTION_STRING|oracledb/i.test(sample) ? 'oracle' : /jdbc:postgresql|postgres(ql)?:\/\/|DATABASE_URL/i.test(sample) ? 'postgres' : 'outro'
   const port = /^\s*server\.port\s*=\s*(\d+)/m.exec(props)
-  return { name, slug, stack, db, backendPort: port ? Number(port[1]) : 8080, hasAccessAdmin: files.has('db/access-control.sql') }
+  return { name, slug, stack, db, backendPort: port ? Number(port[1]) : 8080, hasAccessAdmin: files.has('db/access-control.sql'), hasBpmTables: files.has('db/automacoes.sql') }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -129,6 +131,12 @@ export function compiledReadme(info: ProjectInfo, jarName: string): string {
   const access = info.hasAccessAdmin
     ? (java ? '\n- **Tabelas de acesso:** rode o arquivo `db/access-control.sql` do projeto no banco, uma vez.' : '\n- **Tabelas de acesso:** com o `.env` pronto, rode uma vez `node scripts/setup-access.mjs` dentro desta pasta (ou o `db/access-control.sql` no banco).')
     : ''
+  // automações (só app Node): o mesmo comando db:setup cria também mb_bpm_runs e mb_bpm_locks
+  const bpmTables = info.hasBpmTables && !java
+    ? '\n- **Tabelas das automações (`mb_bpm_runs` e `mb_bpm_locks`):** o app as cria sozinho na primeira execução se o usuário do banco puder criar tabelas. Se não puder, o administrador do banco as cria uma vez: ' +
+      (info.hasAccessAdmin ? 'o mesmo `node scripts/setup-access.mjs` (com `DB_SETUP_URL` de um administrador) já cobre as duas coisas' : 'com `node scripts/setup-access.mjs` (com `DB_SETUP_URL` de um administrador)') +
+      ', ou executando o `db/automacoes.sql` no banco. **Sem elas, os fluxos agendados não disparam.**'
+    : ''
   const tree = java
     ? `\`\`\`
 pacote-compilado/
@@ -174,7 +182,7 @@ ${tree}
 
 ## O que o servidor precisa
 
-${needs}${access}
+${needs}${access}${bpmTables}
 
 ## Como subir
 

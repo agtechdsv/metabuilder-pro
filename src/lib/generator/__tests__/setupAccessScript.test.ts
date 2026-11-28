@@ -71,6 +71,6 @@ describe('scripts/setup-access.mjs (gerado)', () => {
     const out = run([], true)
     expect(out).toContain('SQL: CREATE TABLE IF NOT EXISTS mb_role_permissions')
     expect(out).toContain('SQL: INSERT INTO mb_role_permissions')
-    expect(out).toContain('Tabelas de acesso prontas (PostgreSQL)')
+    expect(out).toContain('Tabelas prontas (PostgreSQL)')
   })
 })

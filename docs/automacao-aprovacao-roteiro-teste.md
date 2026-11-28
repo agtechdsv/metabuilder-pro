@@ -18,6 +18,15 @@ CLI real contra um banco, as telas no navegador, e-mail pelo SMTP, **Oracle** (o
 
 ## Preparação
 
+> **Recomeçar do zero (combinado em 28/11/2026):** antes de voltar aos testes, apague as duas tabelas de aprovação do banco do cliente de teste (`crm`), para limpar tarefas e histórico dos testes anteriores:
+>
+> ```sql
+> DROP TABLE IF EXISTS mb_approval_history;
+> DROP TABLE IF EXISTS mb_approval_tasks;
+> ```
+>
+> Depois, **recrie** com o bloco de aprovações de `scripts/cliente-tabelas-metabuilder.sql` (o usuário do Agente deste teste não tem permissão de criar tabelas) e confira os `GRANT`. Sem recriar, o primeiro pedido volta a dar "Falha na execução do fluxo". Use a IDE **1.0.18** (ou o CLI local): a versão antiga tenta criar as tabelas mesmo com elas prontas.
+
 1. Use um projeto de teste **PostgreSQL** com login de usuários do app e pelo menos **dois perfis** (ex.: *Vendas* e *Gerente*), com um usuário em cada, **mais um terceiro usuário de *Vendas***.
 2. Rode o CLI do código novo: `cd cli; node index.js` (o `.exe` só pega a mudança depois de `npm run build` dentro de `cli/`; ele é testado à parte, no item 4.5). Acompanhe as linhas `[BPM] ...` e `[ OK ] approval_...`.
 3. No Studio (Automação de processos), monte e **publique** este fluxo de teste na tabela *Pedidos*:

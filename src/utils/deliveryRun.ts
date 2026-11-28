@@ -34,6 +34,8 @@ export interface RunResult {
   kinds: KindResult[]
   skipped: string[]
   sanitized: string[]
+  /** tabelas do app que o CLIENTE pode precisar criar no banco (se o usuário do banco do app não puder criar tabelas) */
+  dbTables: { access: boolean; automations: boolean }
 }
 
 const q = (s: string) => s.replace(/'/g, "''")
@@ -132,5 +134,6 @@ export async function deliverProject(raw: DeliveryFiles, opts: DeliveryOptions, 
     const where = results.find(r => r.kind === 'docker') ?? results.find(r => r.kind === 'source')
     if (where) rememberDeliveryFolder(ctx.projectId, await sub(destination, where.folder))
   }
-  return { destination, format: opts.format, kinds: results, skipped: [...skipped], sanitized: [...sanitized] }
+  const projectInfo = detectProjectInfo(raw, ctx.name, ctx.slug)
+  return { destination, format: opts.format, kinds: results, skipped: [...skipped], sanitized: [...sanitized], dbTables: { access: projectInfo.hasAccessAdmin, automations: projectInfo.hasBpmTables } }
 }

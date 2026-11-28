@@ -1,8 +1,9 @@
 /**
- * scripts/setup-access.mjs do app exportado (Node.js): cria as tabelas de acesso e grava os dados atuais, usando a conexão do .env.local.
+ * scripts/setup-access.mjs do app exportado (Node.js): cria as tabelas do app no banco (gestão de acesso e/ou automações) e grava os dados atuais,
+ * usando a conexão do .env.local. Os planos são db/access-control.json (acesso) e db/automacoes.json (automações); cada um existe só se o app o usa.
  * Sem texto entre crases dentro do script: ele entra como literal no gerador.
  */
-export const SETUP_SCRIPT = `// ARQUIVO GERADO pelo MetaBuilder — cria as tabelas de acesso (permissões de telas, grupos) no banco do app.
+export const SETUP_SCRIPT = `// ARQUIVO GERADO pelo MetaBuilder — cria as tabelas do app no banco: gestão de acesso (permissões de telas, grupos) e/ou automações (mb_bpm_*).
 //
 //   npm run db:setup             cria as tabelas (se faltarem) e grava os dados do projeto que ainda não estão lá
 //   npm run db:setup -- --check  só confere se as tabelas já existem (não altera nada)
@@ -34,7 +35,15 @@ function loadEnv() {
 }
 
 const env = loadEnv()
-const plan = JSON.parse(fs.readFileSync(path.join(root, 'db', 'access-control.json'), 'utf8'))
+// planos do app: acesso (db/access-control.json) e automações (db/automacoes.json); cada arquivo existe só se o app usa o recurso
+const plan = { statements: [], tables: [] }
+for (const name of ['access-control.json', 'automacoes.json']) {
+  const file = path.join(root, 'db', name)
+  if (!fs.existsSync(file)) continue
+  const part = JSON.parse(fs.readFileSync(file, 'utf8'))
+  plan.statements.push(...part.statements)
+  plan.tables.push(...part.tables)
+}
 const ALREADY = /already exists|ORA-00955|ja existe|já existe/i
 
 const userOf = (url) => {
@@ -54,7 +63,7 @@ async function run(exec, label) {
       throw e
     }
   }
-  console.log('Tabelas de acesso prontas (' + label + '): ' + plan.tables.join(', ') + '.')
+  console.log('Tabelas prontas (' + label + '): ' + plan.tables.join(', ') + '.')
 }
 
 /** Conexão com o banco: exec roda um comando, count devolve o número da primeira coluna da primeira linha. */
@@ -133,7 +142,7 @@ async function connect() {
 
 async function main() {
   if (STACK === 'supabase') {
-    console.log('Banco Supabase: abra db/access-control.sql e rode no SQL Editor do seu projeto Supabase.')
+    console.log('Banco Supabase: abra os arquivos de db/ (access-control.sql e/ou automacoes.sql) e rode no SQL Editor do seu projeto Supabase.')
     return
   }
   const db = await connect()
@@ -161,8 +170,8 @@ async function main() {
 }
 
 main().catch(e => {
-  console.error('\\nNão foi possível criar as tabelas de acesso: ' + (e && e.message ? e.message : e))
-  console.error('Se o usuário do banco não pode criar tabelas, rode com um administrador (veja o topo de scripts/setup-access.mjs) ou execute db/access-control.sql no banco.')
+  console.error('\\nNão foi possível criar as tabelas: ' + (e && e.message ? e.message : e))
+  console.error('Se o usuário do banco não pode criar tabelas, rode com um administrador (veja o topo de scripts/setup-access.mjs) ou execute os arquivos de db/ (access-control.sql e/ou automacoes.sql) no banco.')
   process.exit(1)
 })
 `

@@ -53,6 +53,12 @@ describe('Entrega: o que o projeto é', () => {
     expect(i).toMatchObject({ stack: 'node', db: 'postgres', backendPort: 8080, hasAccessAdmin: true })
   })
 
+  it('app com automações (db/automacoes.sql) é reconhecido: o cliente pode precisar criar as mb_bpm_*', () => {
+    const f = nodeFiles(); f.set('db/automacoes.sql', '-- x')
+    expect(detectProjectInfo(f, 'Vendas', 'vendas')).toMatchObject({ hasBpmTables: true })
+    expect(detectProjectInfo(nodeFiles(), 'Vendas', 'vendas')).toMatchObject({ hasBpmTables: false })
+  })
+
   it('Java + Oracle, com a porta do backend lida do application.properties', () => {
     const i = detectProjectInfo(javaFiles(), 'Vendas', 'vendas')
     expect(i).toMatchObject({ stack: 'java', db: 'oracle', backendPort: 8085, hasAccessAdmin: false })

@@ -69,6 +69,17 @@ describe('script único para o cliente (scripts/cliente-tabelas-metabuilder.sql)
     expect(pgPart).not.toMatch(/GRANT [A-Z, ]*DELETE[A-Z, ]* ON mb_approval/)
   })
 
+  it('a seção do app exportado traz o MESMO DDL das mb_bpm_* que o gerador usa (e aponta o db:setup das tabelas de acesso)', async () => {
+    // fonte única do DDL no gerador: o app exportado, o db/automacoes.sql e este script usam o mesmo texto
+    const { bpmTableDdl } = await import('../generator/layers/bpm')
+    const appSection = script.split('-- #  APP EXPORTADO')[1]
+    const flat = (s: string) => s.replace(/^--\s?/gm, '').replace(/\s+/g, ' ').toLowerCase()
+    for (const ddl of [...bpmTableDdl('postgres'), ...bpmTableDdl('oracle')]) expect(flat(appSection)).toContain(ddl.replace(/\s+/g, ' ').toLowerCase())
+    expect(appSection).toMatch(/npm run db:setup/)
+    expect(appSection).toMatch(/db\/access-control\.sql/)
+    expect(appSection).toMatch(/mb_role_permissions/)
+  })
+
   it('não leva comandos que mudam permissão de forma ampla (nada de SUPERUSER, DROP ou GRANT ALL)', () => {
     expect(script).not.toMatch(/\b(DROP|TRUNCATE|SUPERUSER|GRANT ALL|ALTER USER|CREATE (ROLE|USER))\b/i)
   })

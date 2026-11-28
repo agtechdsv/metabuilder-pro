@@ -180,3 +180,68 @@ describe('BPM no app exportado', () => {
     expect(buildBpmExport([], models, 'postgres', 'nodejs')).toBeUndefined()
   })
 })
+
+describe('BPM no app exportado: tabelas de apoio (mb_bpm_*) e o que o cliente precisa executar', () => {
+  const conn = (db: string) => (db === 'oracle' ? 'oracle://u:p@h:1521/s' : 'postgresql://u:p@h:5432/d')
+  const build = async (db: string, flows?: any[]) =>
+    (await buildProjectSource(world(db, flows), { projectId: 'p1', dbStack: db as any, dbConnectionString: conn(db) })).files
+
+  for (const db of ['postgres', 'oracle']) {
+    it(`${db}: com fluxos, o app leva db/automacoes.sql, o plano do db:setup e o comando npm run db:setup`, async () => {
+      const files = await build(db)
+      const sql = files.get('db/automacoes.sql')!
+      expect(sql).toContain('mb_bpm_runs')
+      expect(sql).toContain('mb_bpm_locks')
+      expect(sql).toContain('npm run db:setup')
+      expect(sql).toContain('DB_SETUP_URL')
+      expect(sql).toMatch(/GRANT SELECT, INSERT, DELETE ON mb_bpm_runs/i)
+      const plan = JSON.parse(files.get('db/automacoes.json')!)
+      expect(plan.tables).toEqual(['mb_bpm_runs', 'mb_bpm_locks'])
+      expect(plan.statements).toHaveLength(2)
+      for (const s of plan.statements) expect(sql).toContain(s + ';')
+      expect(JSON.parse(files.get('package.json')!).scripts['db:setup']).toBe('node scripts/setup-access.mjs')
+      expect(files.has('scripts/setup-access.mjs')).toBe(true)
+    })
+
+    it(`${db}: o runtime confere se as tabelas existem ANTES de criar e, sem permissão, explica o que o cliente executa`, async () => {
+      const rt = (await build(db)).get('lib/bpm/runtime.ts')!
+      expect(rt).toContain('SELECT 1 FROM mb_bpm_runs WHERE 1 = 0')
+      expect(rt).toContain('SELECT 1 FROM mb_bpm_locks WHERE 1 = 0')
+      // a conferência vem antes do primeiro CREATE de verdade (o DDL das tabelas)
+      const { bpmTableDdl } = await import('../layers/bpm')
+      expect(rt.indexOf('SELECT 1 FROM mb_bpm_runs WHERE 1 = 0')).toBeLessThan(rt.indexOf(bpmTableDdl(db)[0]))
+      expect(rt).toContain('npm run db:setup')
+      expect(rt).toContain('db/automacoes.sql')
+      expect(syntaxErrors(rt, 'lib/bpm/runtime.ts')).toEqual([])
+    })
+  }
+
+  it('o DDL do runtime e o do arquivo para o DBA são o mesmo texto (fonte única)', async () => {
+    const { bpmTableDdl } = await import('../layers/bpm')
+    for (const db of ['postgres', 'oracle']) {
+      const rt = (await build(db)).get('lib/bpm/runtime.ts')!
+      for (const s of bpmTableDdl(db)) expect(rt).toContain(s)
+    }
+  })
+
+  it('o manual do app (DEPLOY.md) diz que o cliente cria as tabelas das automações quando o usuário do banco não pode criar', async () => {
+    const opts = { projectId: 'p1', dbStack: 'postgres' as const, authStrategy: 'none', dbConnectionString: 'postgresql://u:p@h:5432/d' }
+    const on = (await buildProjectSource(world('postgres'), opts)).files.get('DEPLOY.md')!
+    expect(on).toContain('Tabelas de apoio (quem executa é o cliente)')
+    expect(on).toContain('db/automacoes.sql')
+    expect(on).toContain('npm run db:setup')
+    expect(on).toContain('os fluxos agendados não disparam')
+    // o passo a passo numerado também cita as tabelas (o mesmo db:setup cobre acesso e automações)
+    expect(on).toContain('Tabelas do app (automações: mb_bpm_runs e mb_bpm_locks)')
+    const off = (await buildProjectSource(world('postgres', []), opts)).files.get('DEPLOY.md')!
+    expect(off).not.toContain('db/automacoes.sql')
+  })
+
+  it('sem fluxos, o app não ganha nenhum arquivo de tabelas de automação nem o db:setup (idêntico ao de antes)', async () => {
+    const files = await build('postgres', [])
+    expect(files.has('db/automacoes.sql')).toBe(false)
+    expect(files.has('db/automacoes.json')).toBe(false)
+    expect(files.has('scripts/setup-access.mjs')).toBe(false)
+    expect(JSON.parse(files.get('package.json')!).scripts?.['db:setup']).toBeUndefined()
+  })
+})
