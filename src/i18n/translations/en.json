@@ -7285,6 +7285,20 @@
     "cancel_confirm": "Cancel this task? The flow will not continue.",
     "cancelled_ok": "Task cancelled.",
     "close": "Close",
-    "event_reminded": "Reminder sent"
+    "event_reminded": "Reminder sent",
+    "empty_pending_title": "All caught up",
+    "empty_requested_title": "No requests of yours",
+    "empty_requested_hint": "When a flow asks for approval of something you created, it shows up here, with its progress.",
+    "empty_decided_title": "Nothing decided yet",
+    "empty_decided_hint": "The approvals you approve or reject are recorded here.",
+    "empty_all_title": "No tasks",
+    "empty_all_hint": "There are no approval tasks in this project yet.",
+    "refresh": "Refresh",
+    "updated_at": "Updated at {time}",
+    "try_again": "Try again",
+    "due": "Due",
+    "yes": "Yes",
+    "no": "No",
+    "select_hint": "Choose a task from the list to see its details."
   }
 }

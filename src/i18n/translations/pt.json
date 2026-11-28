@@ -7285,6 +7285,20 @@
     "cancel_confirm": "Cancelar esta tarefa? O fluxo não continuará.",
     "cancelled_ok": "Tarefa cancelada.",
     "close": "Fechar",
-    "event_reminded": "Lembrete enviado"
+    "event_reminded": "Lembrete enviado",
+    "empty_pending_title": "Tudo em dia",
+    "empty_requested_title": "Nenhum pedido seu",
+    "empty_requested_hint": "Quando um fluxo pedir aprovação de algo que você criou, ele aparece aqui, com o andamento.",
+    "empty_decided_title": "Nada decidido ainda",
+    "empty_decided_hint": "As aprovações que você aprovar ou rejeitar ficam registradas aqui.",
+    "empty_all_title": "Nenhuma tarefa",
+    "empty_all_hint": "Ainda não há tarefas de aprovação neste projeto.",
+    "refresh": "Atualizar",
+    "updated_at": "Atualizado às {time}",
+    "try_again": "Tentar de novo",
+    "due": "Prazo",
+    "yes": "Sim",
+    "no": "Não",
+    "select_hint": "Escolha uma tarefa da lista para ver os detalhes."
   }
 }

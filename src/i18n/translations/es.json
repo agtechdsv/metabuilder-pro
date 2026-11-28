@@ -7374,6 +7374,20 @@
     "cancel_confirm": "¿Cancelar esta tarea? El flujo no continuará.",
     "cancelled_ok": "Tarea cancelada.",
     "close": "Cerrar",
-    "event_reminded": "Recordatorio enviado"
+    "event_reminded": "Recordatorio enviado",
+    "empty_pending_title": "Todo al día",
+    "empty_requested_title": "Ninguna solicitud suya",
+    "empty_requested_hint": "Cuando un flujo pida la aprobación de algo que usted creó, aparecerá aquí, con su avance.",
+    "empty_decided_title": "Nada decidido aún",
+    "empty_decided_hint": "Las aprobaciones que usted apruebe o rechace quedan registradas aquí.",
+    "empty_all_title": "Ninguna tarea",
+    "empty_all_hint": "Aún no hay tareas de aprobación en este proyecto.",
+    "refresh": "Actualizar",
+    "updated_at": "Actualizado a las {time}",
+    "try_again": "Intentar de nuevo",
+    "due": "Plazo",
+    "yes": "Sí",
+    "no": "No",
+    "select_hint": "Elija una tarea de la lista para ver los detalles."
   }
 }
