@@ -50,14 +50,14 @@ CLI real contra um banco, as telas no navegador, e-mail pelo SMTP, **Oracle** (o
 | 1.4 | Abrir **Minhas tarefas** como Vendas | Aba "A decidir" vazia; em "Meus pedidos" o pedido aparece como **Pendente** | ☑ |
 | 1.5 | Como o **terceiro usuário de Vendas**, abrir "A decidir" | Vazio (não é aprovador) | ☑ |
 | 1.6 | Sair e entrar como **Gerente**; abrir Minhas tarefas | A tarefa aparece em "A decidir"; ao clicar mostra o registro e o histórico (*Aprovação pedida*) | ☑ |
-| 1.7 | Tentar **Rejeitar** sem comentário | Pede o motivo e não rejeita | ☐ |
+| 1.7 | Tentar **Rejeitar** sem comentário | Pede o motivo e não rejeita | ☑ |
 | 1.8 | **Aprovar** com comentário "Tudo certo" | Mensagem "Aprovado."; a tarefa sai de "A decidir" e vai para "Que decidi"; o e-mail ao solicitante chega com "Aprovado por [nome do Gerente]: Tudo certo" | ☑ |
-| 1.9 | Criar outro pedido como Vendas e **rejeitar** como Gerente, com motivo | Só o e-mail de **Rejeitado** sai, com o motivo | ☐ |
+| 1.9 | Criar outro pedido como Vendas e **rejeitar** como Gerente, com motivo | Só o e-mail de **Rejeitado** sai, com o motivo | ☑ |
 | 1.10 | Abrir o pedido (formulário) e clicar em **Histórico de aprovações** | Mostra *Aprovação pedida* e *Aprovado* (ou *Rejeitado*) com nome, data e comentário | ☑ |
-| 1.11 | Em um app **sem** o bloco de aprovação (ou despublicando o fluxo de teste) | O atalho "Minhas tarefas" e o botão de histórico **não** aparecem | ☐ |
-| 1.12 | Como Gerente, com 2 tarefas pendentes, olhar o botão "Minhas tarefas" do cabeçalho | A **bolinha fica vermelha** (a dica ao passar o mouse diz "2 aprovações aguardando você") e a aba **A decidir** mostra **2**. Ao aprovar uma, o número da aba cai para **1** na hora e a bolinha continua vermelha; ao aprovar a última, a aba fica sem número e a bolinha vira **verde** ("Nenhuma aprovação pendente"). Não há mais consulta a cada 2 minutos: a bolinha se atualiza ao abrir o app, ao voltar para a aba, ao trocar de tela, ao abrir Minhas tarefas e depois de decidir. Logo depois de publicar o fluxo, o atalho pode levar até 30 s para aparecer | ☐ |
-| 1.12a | Com o app aberto como Gerente, deixar a aba parada por alguns minutos (o terminal do CLI à vista) | O terminal **não** mostra `Executar approval_list` repetindo a cada 2 minutos; só aparece ao abrir o app, ao voltar para a aba, ao trocar de tela ou ao decidir. Abrir Minhas tarefas não gera uma consulta de contagem extra além da própria lista | ☐ |
-| 1.13 | Com o **CLI desligado**, abrir qualquer tela do app como Gerente | As telas abrem normalmente (sem travar); a bolinha fica **cinza** ("Verificando as aprovações...") e não vira verde, porque o app não sabe se há pendência | ☐ |
+| 1.11 | Em um app **sem** o bloco de aprovação (ou despublicando o fluxo de teste) | O atalho "Minhas tarefas" e o botão de histórico **não** aparecem | ☑ |
+| 1.12 | Como Gerente, com 2 tarefas pendentes, olhar o botão "Minhas tarefas" do cabeçalho | A **bolinha fica vermelha** (a dica ao passar o mouse diz "2 aprovações aguardando você") e a aba **A decidir** mostra **2**. Ao aprovar uma, o número da aba cai para **1** na hora e a bolinha continua vermelha; ao aprovar a última, a aba fica sem número e a bolinha vira **verde** ("Nenhuma aprovação pendente"). Não há mais consulta a cada 2 minutos: a bolinha se atualiza ao abrir o app, ao voltar para a aba, ao trocar de tela, ao abrir Minhas tarefas e depois de decidir. Logo depois de publicar o fluxo, o atalho pode levar até 30 s para aparecer | ☑ |
+| 1.12a | Com o app aberto como Gerente, deixar a aba parada por alguns minutos (o terminal do CLI à vista) | O terminal **não** mostra `Executar approval_list` repetindo a cada 2 minutos; só aparece ao abrir o app, ao voltar para a aba, ao trocar de tela ou ao decidir. Abrir Minhas tarefas não gera uma consulta de contagem extra além da própria lista | ☑ |
+| 1.13 | Com o **CLI desligado**, abrir qualquer tela do app como Gerente | As telas abrem normalmente (sem travar); a bolinha fica **cinza** ("Verificando as aprovações...") e não vira verde, porque o app não sabe se há pendência | ☑ |
 
 ## Parte 2: regras e segurança
 
