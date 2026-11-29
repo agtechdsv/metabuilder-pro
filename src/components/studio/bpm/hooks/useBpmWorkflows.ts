@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
-import { createClient } from '@/utils/supabase/client'
-import { relaySend, replyToFromTopic, tunnelTopicFor } from '@/lib/tunnel/relayClient'
+import { flowsCall } from '@/lib/automationsFlowsClient'
 
 interface UseBpmWorkflowsProps {
   initialWorkflows: any[]
@@ -33,7 +32,6 @@ export function useBpmWorkflows({
   toast,
   t
 }: UseBpmWorkflowsProps) {
-  const supabase = createClient()
   
   const [workflows, setWorkflows] = useState<any[]>(initialWorkflows)
   const [currentWorkflowId, setCurrentWorkflowId] = useState<string>(initialWorkflowId && initialWorkflows.some(w => w.id === initialWorkflowId) ? initialWorkflowId : 'new')
@@ -80,21 +78,14 @@ export function useBpmWorkflows({
     const flow = reactFlowInstance.toObject()
 
     try {
-      const { error } = await supabase
-        .from('bpm_workflows')
-        .update({
-          draft_flow_data: flow,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', currentWorkflowId)
-
-      if (error) throw error
+      // pelo servidor: ele confere a permissão (dono/dev ou grupo com "Automações"), grava e registra quem fez
+      await flowsCall(projectId, { op: 'save_draft', workflowId: currentWorkflowId, flow })
       toast(t('bpm.canvas.toasts.draft_updated', 'Rascunho atualizado com sucesso!'), 'success')
 
       setWorkflows(prev => prev.map(w => w.id === currentWorkflowId ? { ...w, draft_flow_data: flow } : w))
     } catch (err: any) {
       console.error(err)
-      toast(t('bpm.canvas.toasts.save_draft_error', 'Erro ao salvar o rascunho.'), 'error')
+      toast(err?.message || t('bpm.canvas.toasts.save_draft_error', 'Erro ao salvar o rascunho.'), 'error')
     } finally {
       setIsSaving(false)
     }
@@ -108,44 +99,17 @@ export function useBpmWorkflows({
     const flow = reactFlowInstance.toObject()
 
     try {
-      const { data, error } = await supabase
-        .from('bpm_workflows')
-        .insert({
-          project_id: projectId,
-          name: name,
-          use_case_id: useCaseId || null,
-          draft_flow_data: flow,
-          is_active: false
-        })
-        .select()
-        .single()
-
-      if (error) throw error
+      const { data } = await flowsCall(projectId, { op: 'create', name, flow, useCaseId: useCaseId || null })
 
       toast(t('bpm.canvas.toasts.draft_created', 'Rascunho criado com sucesso!'), 'success')
       setWorkflows(prev => [data, ...prev])
       setCurrentWorkflowId(data.id)
     } catch (err: any) {
       console.error(err)
-      toast(t('bpm.canvas.toasts.save_draft_error', 'Erro ao salvar o rascunho.'), 'error')
+      toast(err?.message || t('bpm.canvas.toasts.save_draft_error', 'Erro ao salvar o rascunho.'), 'error')
     } finally {
       setIsSaving(false)
     }
-  }
-
-  // Avisa o Agente CLI para recarregar os fluxos. Vai pelo servidor (que assina o comando): o navegador não assina comandos
-  // e o CLI recusa o formato antigo (token no comando). O Realtime do banco não serve: a tabela tem RLS fechado para o CLI.
-  const notifyCli = async (): Promise<boolean> => {
-    if (!projectId) return false
-    // tópico de resposta desta aba (com o túnel privado ligado o CLI só responde ali; sem ele registra erro de "resposta não enviada")
-    const replyTo = replyToFromTopic(tunnelTopicFor(`tunnel:${projectId}`)) || undefined
-    const res = await relaySend(projectId, {
-      type: 'broadcast',
-      event: 'sql_query',
-      payload: { action: 'sync_bpm', schemaName: project?.slug || 'public', queryId: crypto.randomUUID(), ...(replyTo ? { replyTo } : {}) }
-    })
-    if (!res.ok) console.error('Erro ao notificar o CLI:', res.error)
-    return res.ok
   }
 
   const handlePublish = async () => {
@@ -160,19 +124,8 @@ export function useBpmWorkflows({
     const flow = reactFlowInstance.toObject()
 
     try {
-      const { error } = await supabase
-        .from('bpm_workflows')
-        .update({
-          flow_data: flow,
-          draft_flow_data: null,
-          is_active: true,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', currentWorkflowId)
-
-      if (error) throw error
-      
-      const notified = await notifyCli()
+      // o servidor grava, registra quem publicou e já pede ao Agente CLI que recarregue os fluxos
+      const { notified } = await flowsCall(projectId, { op: 'publish', workflowId: currentWorkflowId, flow })
       if (!notified) toast(t('bpm.canvas.toasts.cli_not_notified', 'Fluxo publicado, mas não foi possível avisar o Agente CLI. Reinicie o túnel para ele carregar o fluxo.'), 'info')
 
       toast(t('bpm.canvas.toasts.flow_published', 'Fluxo publicado e ativado em Produção!'), 'success')
@@ -180,7 +133,7 @@ export function useBpmWorkflows({
       setWorkflows(prev => prev.map(w => w.id === currentWorkflowId ? { ...w, flow_data: flow, draft_flow_data: null, is_active: true } : w))
     } catch (err: any) {
       console.error(err)
-      toast(t('bpm.canvas.toasts.publish_flow_error', 'Erro ao publicar o fluxo.'), 'error')
+      toast(err?.message || t('bpm.canvas.toasts.publish_flow_error', 'Erro ao publicar o fluxo.'), 'error')
     } finally {
       setIsPublishing(false)
     }
@@ -198,18 +151,14 @@ export function useBpmWorkflows({
     if (!wf || !newName || newName === wf.name) return
 
     try {
-      const { error } = await supabase
-        .from('bpm_workflows')
-        .update({ name: newName, updated_at: new Date().toISOString() })
-        .eq('id', currentWorkflowId)
+      if (!projectId) return
+      await flowsCall(projectId, { op: 'rename', workflowId: currentWorkflowId, name: newName })
 
-      if (error) throw error
-      
       toast(t('bpm.canvas.toasts.flow_renamed', 'Fluxo renomeado!'), 'success')
       setWorkflows(prev => prev.map(w => w.id === currentWorkflowId ? { ...w, name: newName } : w))
     } catch (err: any) {
       console.error(err)
-      toast(t('bpm.canvas.toasts.rename_error', 'Erro ao renomear.'), 'error')
+      toast(err?.message || t('bpm.canvas.toasts.rename_error', 'Erro ao renomear.'), 'error')
     }
   }
 
@@ -231,20 +180,16 @@ export function useBpmWorkflows({
     setIsDeleteModalOpen(false)
     
     try {
-      const { error } = await supabase
-        .from('bpm_workflows')
-        .delete()
-        .eq('id', currentWorkflowId)
-        
-      if (error) throw error
-      
+      if (!projectId) return
+      // só dono/desenvolvedor exclui (o servidor recusa o usuário final); ele também avisa o Agente CLI
+      await flowsCall(projectId, { op: 'delete', workflowId: currentWorkflowId })
+
       toast(t('bpm.canvas.toasts.flow_deleted', 'Fluxo excluído com sucesso!'), 'success')
-      void notifyCli()
       setWorkflows(prev => prev.filter(w => w.id !== currentWorkflowId))
       setCurrentWorkflowId('new')
     } catch (err: any) {
       console.error(err)
-      toast(t('bpm.canvas.toasts.delete_flow_error', 'Erro ao excluir o fluxo.'), 'error')
+      toast(err?.message || t('bpm.canvas.toasts.delete_flow_error', 'Erro ao excluir o fluxo.'), 'error')
     }
   }
 

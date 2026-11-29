@@ -117,8 +117,9 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
   // "Automações" (negado por padrão; sem login configurado, todos). ANTES de ler qualquer dado: o servidor monta a página com a
   // chave de serviço, então o que for lido aqui vai no HTML mesmo que a tela seja escondida depois.
   const cookieStore = await cookies()
+  const isMember = !!(await authorizeProjectMember(project.id))
   const mayOpen =
-    !!(await authorizeProjectMember(project.id)) ||
+    isMember ||
     (!!automationsView &&
       (await endUserMayOpenAutomations(supabase, {
         projectId: project.id,
@@ -234,6 +235,7 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
         project={publicProject(project)}
         scope={scope}
         hubHref={automationsHref(base)}
+        canDelete={isMember}
         initialWorkflowId={initialWorkflows.some((w: any) => w.id === wantedFlow) ? wantedFlow : undefined}
         initialWorkflows={initialWorkflows}
         initialModels={initialModels}

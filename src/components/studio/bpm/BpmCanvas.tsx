@@ -44,6 +44,7 @@ import { wrapEmailInTemplate, EmailTemplateType } from '@/utils/emailTemplates';
 import { useI18n } from '@/i18n/I18nContext';
 import { cn } from '@/lib/utils';
 import type { FlowScope } from '@/lib/bpm/flowScope';
+import { endUserMayDeleteFlow } from '@/lib/automationsFlows';
 
 const nodeTypes = {
   trigger: TriggerNode,
@@ -82,6 +83,8 @@ interface BpmCanvasProps {
   initialWorkflows?: any[];
   initialModels?: any[];
   initialViews?: any[];
+  /** dono/desenvolvedor exclui qualquer fluxo; o usuário final com a permissão "Automações" só exclui RASCUNHO (o servidor também confere) */
+  canDelete?: boolean;
 }
 
 function BpmCanvasContent({ 
@@ -94,10 +97,10 @@ function BpmCanvasContent({
   initialWorkflowId,
   initialWorkflows = [],
   initialModels = [],
-  initialViews = []
+  initialViews = [],
+  canDelete = true
 }: BpmCanvasProps) {
   const { t } = useI18n();
-  console.log("=== BPM CANVAS INITIAL VIEWS ===", JSON.stringify(initialViews, null, 2));
   const projectId = project?.id;
 
   const { toast } = useToast();
@@ -294,13 +297,13 @@ function BpmCanvasContent({
               >
                 <Edit2 className="w-4 h-4" />
               </button>
-              <button 
+              {(canDelete || endUserMayDeleteFlow(workflows.find((w: any) => w.id === currentWorkflowId))) && <button 
                 onClick={handleDelete}
                 className="flex items-center gap-2 px-3 py-2 bg-red-100 hover:bg-red-200 text-red-600 rounded-xl text-xs font-bold transition-all"
                 title={t('bpm.canvas.delete_flow')}
               >
                 <Trash2 className="w-4 h-4" />
-              </button>
+              </button>}
             </>
           )}
 

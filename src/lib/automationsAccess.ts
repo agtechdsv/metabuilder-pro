@@ -54,3 +54,44 @@ export async function endUserMayOpenAutomations(
     return false
   }
 }
+
+/**
+ * GRAVAR fluxos como usuário final: mesma permissão da tela "Automações" (o interruptor do grupo na matriz), mas conferida com a
+ * SESSÃO ASSINADA (nunca o cookie de exibição). Mais rígida que abrir a tela: projeto sem login configurado NÃO grava
+ * (só o membro do projeto), e visitante anônimo nunca. Falhou ao ler qualquer coisa: nega.
+ */
+export async function endUserMayEditAutomations(
+  supabase: Pick<SupabaseClient, 'from'>,
+  args: { projectId: string; session: { sub: string; row?: Record<string, unknown> } | null | undefined },
+): Promise<boolean> {
+  try {
+    const session = args.session
+    if (!session || !session.sub || String(session.sub).startsWith('anon:')) return false
+    const { data: cfg } = await supabase.from('project_auth_config').select('auth_type, ui_config').eq('project_id', args.projectId).maybeSingle()
+    if (!cfg || (cfg as any).auth_type === 'none' || !(cfg as any).auth_type) return false
+    const ui = (((cfg as any).ui_config) || {}) as any
+
+    const roleIds = new Set<string>()
+    if (ui.sync_legacy_groups) {
+      const v = session.row?.[ui.db_user_role_column || 'role_id']
+      if (v !== undefined && v !== null && String(v) !== '') roleIds.add(String(v))
+    }
+    const { data: links } = await supabase.from('project_user_roles').select('role_id').eq('project_id', args.projectId).eq('external_user_id', String(session.sub))
+    for (const l of ((links as any[]) || [])) if (l?.role_id) roleIds.add(String(l.role_id))
+    if (roleIds.size === 0) return false
+
+    const { data: view } = await supabase.from('ui_views').select('id').eq('project_id', args.projectId).eq('slug', 'automations').maybeSingle()
+    if (!view) return false
+    const { data: allowed } = await supabase
+      .from('project_role_permissions')
+      .select('id')
+      .in('role_id', [...roleIds])
+      .eq('view_id', (view as any).id)
+      .eq('can_read', true)
+      .limit(1)
+      .maybeSingle()
+    return !!allowed
+  } catch {
+    return false
+  }
+}
