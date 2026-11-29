@@ -1,4 +1,16 @@
 {
+  "v1.0.21": {
+    "date": "2026-11-29",
+    "pt": [
+      "## 🚀 MetaBuilder PRO v1.0.21\n\n### ⚙️ Automação de processos\n- **Grupos do aplicativo editam as automações:** o interruptor **Automação de processos** da matriz de permissões agora vale de verdade. Os usuários finais do grupo liberado **criam, editam, renomeiam e publicam** fluxos, sem depender do dono ou do desenvolvedor.\n- **Excluir:** o grupo só exclui **rascunhos**. Depois de publicado, só o dono ou o desenvolvedor do projeto exclui (o botão some para os demais).\n- **Histórico de quem agiu:** cada criação, edição, publicação, renomeação e exclusão registra quem fez e quando.\n- **Mais seguro:** a gravação passa pelo servidor, que confere o grupo do usuário. Projetos sem login e visitantes anônimos não editam fluxos.\n- **Agente atualizado ao publicar:** ao publicar ou excluir, o servidor pede ao Agente CLI que recarregue os fluxos, sem precisar reiniciar o túnel.\n- **Sem falso sucesso:** quando o fluxo não pôde ser gravado, a tela mostra o motivo em vez de \"publicado com sucesso\"."
+    ],
+    "en": [
+      "## 🚀 MetaBuilder PRO v1.0.21\n\n### ⚙️ Process automation\n- **App groups edit automations:** the **Process automation** switch in the permissions matrix now really works. End users in the allowed group **create, edit, rename and publish** flows, without depending on the owner or the developer.\n- **Deleting:** the group can only delete **drafts**. Once published, only the project owner or developer can delete (the button is hidden for everyone else).\n- **History of who did what:** every creation, edit, publication, rename and deletion records who did it and when.\n- **Safer:** saving goes through the server, which checks the user's group. Projects without login and anonymous visitors cannot edit flows.\n- **Agent updated on publish:** when publishing or deleting, the server asks the CLI Agent to reload the flows, with no need to restart the tunnel.\n- **No false success:** when the flow could not be saved, the screen shows the reason instead of \"published successfully\"."
+    ],
+    "es": [
+      "## 🚀 MetaBuilder PRO v1.0.21\n\n### ⚙️ Automatización de procesos\n- **Los grupos de la aplicación editan las automatizaciones:** el interruptor **Automatización de procesos** de la matriz de permisos ahora funciona de verdad. Los usuarios finales del grupo habilitado **crean, editan, renombran y publican** flujos, sin depender del dueño ni del desarrollador.\n- **Eliminar:** el grupo solo elimina **borradores**. Una vez publicado, solo el dueño o el desarrollador del proyecto elimina (el botón se oculta para los demás).\n- **Historial de quién actuó:** cada creación, edición, publicación, cambio de nombre y eliminación registra quién lo hizo y cuándo.\n- **Más seguro:** el guardado pasa por el servidor, que verifica el grupo del usuario. Los proyectos sin login y los visitantes anónimos no editan flujos.\n- **Agente actualizado al publicar:** al publicar o eliminar, el servidor pide al Agente CLI que recargue los flujos, sin necesidad de reiniciar el túnel.\n- **Sin falso éxito:** cuando el flujo no pudo guardarse, la pantalla muestra el motivo en lugar de \"publicado con éxito\"."
+    ]
+  },
   "v1.0.0": {
     "date": "2026-07-21",
     "pt": [
