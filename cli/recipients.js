@@ -12,10 +12,19 @@
 
 const safeIdent = (s) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(s || '')) ? String(s) : null)
 
+/** Valor de uma coluna sem depender do caso: o Oracle devolve as chaves em MAIÚSCULAS (ID, EMAIL), o PostgreSQL em minúsculas. */
+const col = (row, name) => {
+  if (!row || name === undefined || name === null) return undefined
+  if (name in row) return row[name]
+  const key = Object.keys(row).find((k) => k.toLowerCase() === String(name).toLowerCase())
+  return key === undefined ? undefined : row[key]
+}
+
 /** Ids dos usuários escolhidos no nó (grupos inteiros e usuários específicos), sem repetir. */
 async function collectUserIds({ data, config, query, dialect = 'postgres', log = {} }) {
   const auth = (config && config.auth) || {}
   const ph = (i) => (dialect === 'oracle' ? `:${i}` : `$${i}`)
+  const idq = dialect === 'oracle' ? 'id' : '"id"' // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
   const limit1 = dialect === 'oracle' ? 'FETCH FIRST 1 ROWS ONLY' : 'LIMIT 1'
   const warn = typeof log.warn === 'function' ? log.warn : () => {}
   const userIds = []
@@ -32,25 +41,25 @@ async function collectUserIds({ data, config, query, dialect = 'postgres', log =
         const nameCol = safeIdent(auth.groups_name_column) || 'name'
         const roleCol = safeIdent(auth.user_role_column)
         const groupRows = await query(`SELECT * FROM "${groupsTable}" WHERE "${nameCol}" = ${ph(1)} ${limit1}`, [groupName])
-        const groupId = groupRows[0] && (groupRows[0].id ?? groupRows[0][groupsTable + '_id'] ?? groupRows[0]['id_' + groupsTable])
+        const groupId = groupRows[0] && (col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
         if (groupId === undefined || groupId === null) {
           warn(`[BPM] Grupo "${groupName}" não encontrado na tabela ${groupsTable}.`)
           continue
         }
-        const members = await query(`SELECT "id" FROM "${safeIdent(auth.db_table_name)}" WHERE "${roleCol}" = ${ph(1)}`, [groupId])
-        userIds.push(...members.map((r) => r.id))
+        const members = await query(`SELECT ${idq} FROM "${safeIdent(auth.db_table_name)}" WHERE "${roleCol}" = ${ph(1)}`, [groupId])
+        userIds.push(...members.map((r) => col(r, 'id')))
       } else if (auth.sync_legacy_groups && groupsTable && linkTable) {
         const nameCol = safeIdent(auth.groups_name_column) || 'name'
         const userCol = safeIdent(auth.user_roles_user_col) || 'user_id'
         const roleCol = safeIdent(auth.user_roles_role_col) || 'group_id'
         const groupRows = await query(`SELECT * FROM "${groupsTable}" WHERE "${nameCol}" = ${ph(1)} ${limit1}`, [groupName])
-        const groupId = groupRows[0] && (groupRows[0].id ?? groupRows[0][groupsTable + '_id'] ?? groupRows[0]['id_' + groupsTable])
+        const groupId = groupRows[0] && (col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
         if (groupId === undefined || groupId === null) {
           warn(`[BPM] Grupo "${groupName}" não encontrado na tabela ${groupsTable}.`)
           continue
         }
         const links = await query(`SELECT "${userCol}" FROM "${linkTable}" WHERE "${roleCol}" = ${ph(1)}`, [groupId])
-        userIds.push(...links.map((r) => r[userCol]))
+        userIds.push(...links.map((r) => col(r, userCol)))
       } else {
         const role = ((config && config.roles) || []).find((r) => r.name === groupName)
         if (!role) { warn(`[BPM] Perfil "${groupName}" não encontrado.`); continue }
@@ -69,6 +78,7 @@ async function collectUserIds({ data, config, query, dialect = 'postgres', log =
 async function resolveSystemRecipientEmails({ data, config, query, dialect = 'postgres', log = {} }) {
   const auth = (config && config.auth) || {}
   const ph = (i) => (dialect === 'oracle' ? `:${i}` : `$${i}`)
+  const idq = dialect === 'oracle' ? 'id' : '"id"' // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
   const warn = typeof log.warn === 'function' ? log.warn : () => {}
   const ids = await collectUserIds({ data, config, query, dialect, log })
   if (ids.length === 0) return ''
@@ -78,8 +88,8 @@ async function resolveSystemRecipientEmails({ data, config, query, dialect = 'po
   if (!usersTable) { warn('[BPM] Tabela de usuários do login não configurada: não dá para achar os e-mails.'); return '' }
   try {
     const placeholders = ids.map((_, i) => ph(i + 1)).join(',')
-    const rows = await query(`SELECT "${emailCol}" FROM "${usersTable}" WHERE "id" IN (${placeholders})`, ids)
-    return [...new Set(rows.map((r) => r[emailCol]).filter(Boolean))].join(',')
+    const rows = await query(`SELECT "${emailCol}" FROM "${usersTable}" WHERE ${idq} IN (${placeholders})`, ids)
+    return [...new Set(rows.map((r) => col(r, emailCol)).filter(Boolean))].join(',')
   } catch (err) {
     warn(`[BPM] Erro ao buscar os e-mails dos usuários: ${err.message}`)
     return ''

@@ -600,7 +600,7 @@ class BpmCore {
 
       if (fkValue) {
         try {
-          const q = this.dbType === 'oracle' ? `SELECT * FROM "${table}" WHERE "id" = :1 FETCH FIRST 1 ROWS ONLY` : `SELECT * FROM "${table}" WHERE "id" = $1 LIMIT 1`
+          const q = this.dbType === 'oracle' ? `SELECT * FROM "${table}" WHERE id = :1 FETCH FIRST 1 ROWS ONLY` : `SELECT * FROM "${table}" WHERE "id" = $1 LIMIT 1`
           const rows = await this.executeQuery(q, [fkValue])
           if (rows.length > 0) {
             extraData[table] = rows[0]
@@ -945,7 +945,7 @@ class BpmCore {
       if (labelTable && strictIdent(labelTable) && (await this.isKnownTable(labelTable)) && ids.length > 0) {
         const lp = ids.map((_, i) => (oracle ? `:${i + 1}` : `$${i + 1}`)).join(',')
         const labelRows = await withTimeout(
-          this.executeQuery(`SELECT "id", "${d.queryGroupLabelField}" AS "rotulo" FROM "${labelTable}" WHERE "id" IN (${lp})`, ids),
+          this.executeQuery(`SELECT ${this.idCol()}, "${d.queryGroupLabelField}" AS "rotulo" FROM "${labelTable}" WHERE ${this.idCol()} IN (${lp})`, ids),
           QUERY_TIMEOUT_MS, `Consultar dados: tempo limite de ${QUERY_TIMEOUT_MS / 1000} s atingido.`)
         const byId = new Map(labelRows.map((r) => [String(r.id ?? r.ID), r.rotulo ?? r.ROTULO]))
         for (const r of rows) r.grupo = byId.get(String(r.grupo)) ?? r.grupo
@@ -1432,6 +1432,9 @@ class BpmCore {
   }
 
   ph(i) { return this.dbType === 'oracle' ? `:${i}` : `$${i}` }
+  /** Coluna id: PostgreSQL entre aspas (minúsculo); Oracle SEM aspas (o Oracle guarda os nomes sem aspas em MAIÚSCULAS e "id" minúsculo entre aspas não existe). */
+  idCol() { return this.dbType === 'oracle' ? 'id' : '"id"' }
+
   limitSql(n) { return this.dbType === 'oracle' ? `FETCH FIRST ${Number(n)} ROWS ONLY` : `LIMIT ${Number(n)}` }
 
   /** Linha do banco com chaves em minúsculas (Oracle devolve MAIÚSCULAS) e CLOB já lido como texto. */
@@ -1722,7 +1725,7 @@ class BpmCore {
     try { // registro como está hoje (pode ter mudado desde o pedido); sem o registro, vale o guardado
       const pk = task.record_pk
       if (pk && task.table_name) {
-        const cur = await this.executeQuery(`SELECT * FROM "${safeIdent(task.table_name)}" WHERE "id" = ${this.ph(1)} ${this.limitSql(1)}`, [pk])
+        const cur = await this.executeQuery(`SELECT * FROM "${safeIdent(task.table_name)}" WHERE ${this.idCol()} = ${this.ph(1)} ${this.limitSql(1)}`, [pk])
         if (cur.length) record = { ...record, ...(await this.normRowKeepCase(cur[0])) }
       }
     } catch (e) { /* segue com o registro guardado */ }
@@ -1843,7 +1846,7 @@ class BpmCore {
       let fullRowData = { ...rowData }
       if (fullRowData && fullRowData.id) {
         try {
-          const q = this.dbType === 'oracle' ? `SELECT * FROM "${safeIdent(tableName)}" WHERE "id" = :1 FETCH FIRST 1 ROWS ONLY` : `SELECT * FROM "${safeIdent(tableName)}" WHERE "id" = $1 LIMIT 1`
+          const q = this.dbType === 'oracle' ? `SELECT * FROM "${safeIdent(tableName)}" WHERE id = :1 FETCH FIRST 1 ROWS ONLY` : `SELECT * FROM "${safeIdent(tableName)}" WHERE "id" = $1 LIMIT 1`
           const rows = await this.executeQuery(q, [fullRowData.id])
           if (rows.length > 0) fullRowData = { ...fullRowData, ...rows[0] }
         } catch (e) {}

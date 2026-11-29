@@ -1,59 +1,84 @@
 # Automação em Oracle: mapa do que falta (29/11/2026)
 
-Primeiro passo da **onda 1** de `docs/bpm-plano-evolucao.md` (item 3.1). Só leitura do código do Agente CLI (`cli/`): nada foi alterado nem executado contra um Oracle real. Escopo: o **Agente CLI** (app publicado no MetaBuilder). A exportação do código (app Node e Java) é tratada nas ondas 2 e 3.
+Primeiro passo da **onda 1** de `docs/bpm-plano-evolucao.md` (item 3.1). Escopo: o **Agente CLI** (app publicado no MetaBuilder). A exportação do código (app Node e Java) é tratada nas ondas 2 e 3.
+
+**Legenda:** ☑ implementado e coberto por teste com banco de mentira · ☐ não feito · ⚠ implementado, mas só vale depois do **roteiro no seu Oracle real** (não há Oracle aqui para rodar).
+
+**Situação em 29/11/2026:** itens A, B e C implementados (☑), com 21 testes novos em `src/lib/bpm/__tests__/oracleParity.test.ts`. **Nada foi executado contra um Oracle de verdade**: o critério de pronto da onda continua sendo o roteiro de Aprovação e o de gatilhos passando no projeto Oracle do dono.
 
 ## Resumo
 
-O núcleo (`cli/bpmCore.js`, `cli/bpmEngine.js`, `cli/recipients.js`, `cli/sqlPolicy.js`, `cli/export_handler.js`) **já fala os dois dialetos**. O que falta está quase todo em `cli/index.js`: a trava que desliga o motor em Oracle e quatro pontos em que o caminho Oracle devolve menos dados ao motor do que o PostgreSQL.
+O núcleo (`cli/bpmCore.js`, `cli/bpmEngine.js`, `cli/recipients.js`, `cli/sqlPolicy.js`, `cli/export_handler.js`) já falava os dois dialetos. O que faltava estava quase todo em `cli/index.js`: a trava que desliga o motor em Oracle e pontos em que o caminho Oracle devolvia menos dados ao motor do que o PostgreSQL. Foi criado o `cli/dbAdapter.js` (mesma interface `db.query(sql, params)` para os dois bancos) e o resto passou a usá-lo.
 
 ## A. Bloqueios (sem isso nenhum fluxo roda em Oracle)
 
-| # | Onde | O que acontece hoje | O que fazer |
+| ✔ | # | Onde | O que acontecia | O que foi feito |
+|---|---|---|---|---|
+| ☑ ⚠ | A1 | `cli/index.js` (criação do motor) | `if (dbType === 'postgres')`: em Oracle o motor **nem nascia** | O motor nasce para `postgres` **e** `oracle` (`dbAdapter && (...)`); o teste de guarda impede a volta da trava |
+| ☑ | A2 | `cli/index.js` (aprovações) | Sem motor, a aprovação respondia "exigem PostgreSQL" | Mensagem corrigida (o motivo agora é só "sem conexão com o banco do projeto") |
+
+## B. Eventos que, com o motor ligado, ainda **não disparariam** em Oracle
+
+| ✔ | # | Onde | Problema | O que foi feito |
+|---|---|---|---|---|
+| ☑ ⚠ | B1 | UPDATE | Oracle fazia `rows: []` e o gatilho "Ao atualizar" nunca disparava | Depois do UPDATE a linha é relida (`readRowById`) e entregue ao fluxo |
+| ☑ ⚠ | B2 | DELETE | "Ao excluir" recebia só `{ id }` | Reaproveita a linha já lida para o "Antes de excluir" (chaves em minúsculas) |
+| ☑ ⚠ | B3 | INSERT/UPDATE (resposta do fluxo) | Releitura do registro só em PostgreSQL | Releitura nos dois bancos; o INSERT Oracle passa o registro com chaves em minúsculas ao motor |
+| ☑ ⚠ | B4 | Botão (ação personalizada) | A releitura do Oracle usava tabela e coluna em minúsculas entre aspas e **não achava a linha** | Usa `readRowById` (tabela e coluna em MAIÚSCULAS) |
+
+**Achados extras, também corrigidos (não estavam no mapa original):**
+
+| ✔ | Onde | Problema | O que foi feito |
 |---|---|---|---|
-| A1 | `cli/index.js:302` | `if (dbType === 'postgres')` cria o `BpmEngine`. Em Oracle o motor **nem nasce**: nenhum gatilho, agendamento, webhook, botão ou aprovação | Criar o motor também para `oracle` (o construtor já recebe `oracleConnection` e escolhe o dialeto) |
-| A2 | `cli/index.js:1587` | Sem motor, a aprovação responde "as aprovações exigem PostgreSQL" | Some junto com A1; ajustar o texto |
-
-## B. Eventos que, com o motor ligado, **ainda não disparariam** em Oracle
-
-| # | Onde | Problema | O que fazer |
-|---|---|---|---|
-| B1 | `cli/index.js` ~1347-1355 (UPDATE) | No Oracle o UPDATE faz `updateResult = { rows: [] }` e o gatilho só roda se `result.rows.length > 0`. **Todo gatilho "Ao atualizar registro" ficaria mudo em Oracle** | Reler a linha depois do UPDATE (`SELECT ... WHERE id = :1`) e usar como `rows[0]`, como o INSERT Oracle já faz com o ROWID |
-| B2 | `cli/index.js` ~1457-1470 (DELETE) | No Oracle `deletedRowData` fica só com `{ id }` (o PostgreSQL usa `RETURNING *`). O fluxo "Ao excluir" recebe um registro quase vazio | Reaproveitar `currentRow`, que o código já lê antes do DELETE para o gatilho "Antes de excluir" |
-| B3 | `cli/index.js` ~1254 e ~1358 | Depois do fluxo, o servidor relê a linha (`bpm_workflow_completed`) **só em PostgreSQL**. Em Oracle a tela recebe o registro de antes das alterações do fluxo | Fazer a releitura também em Oracle (`:1`, nome da tabela em maiúsculas) |
-| B4 | `cli/index.js` ~1512 e ~1544 | Botão (ação personalizada) e eventos síncronos: releituras do registro com `pgClient` | Mesma releitura, com ramo Oracle |
-
-O INSERT em Oracle **já funciona**: usa `RETURNING ROWID` e relê a linha inteira.
+| ☑ ⚠ | `cli/bpmCore.js` (3 releituras e a consulta de rótulo do agrupamento) | A coluna `"id"` estava hardcoded em minúsculas entre aspas: no Oracle (colunas em MAIÚSCULAS) dá ORA-00904 | No Oracle usa `id` sem aspas (`idCol()`); PostgreSQL inalterado |
+| ☑ ⚠ | `cli/recipients.js` (destinatários "usuários e grupos do sistema") | Mesmo `"id"` e leitura de colunas com o caso exato: o Oracle devolve `ID`/`EMAIL`, então **nenhum destinatário por perfil era encontrado** | `id` sem aspas no Oracle e leitura de colunas sem depender do caso (`col()`) |
 
 ## C. Tabelas próprias do MetaBuilder no banco do cliente
 
-| Tabela | Situação em Oracle |
-|---|---|
-| `mb_approval_tasks`, `mb_approval_history` | Código e script (`scripts/cliente-tabelas-metabuilder.sql`, bloco Oracle) **existem**; nunca validados em Oracle real |
-| `mb_help_feedback` | **Só PostgreSQL.** `cli/index.js:1572` e `1582` recusam em Oracle; `cli/helpFeedback.js` usa `pgClient` |
-| `mb_logs` | **Só PostgreSQL.** `cli/index.js:286` e `1612` só iniciam `cliDbLogger` com `pgClient`; `cli/cliDbLogger.js` usa `BIGSERIAL`, `JSONB`, `TIMESTAMPTZ` |
-| `mb_bpm_runs`, `mb_bpm_locks` | São do **app exportado**; ficam para a onda 2 |
-
-Decidido: `mb_help_feedback` e `mb_logs` ganham versão Oracle nesta onda (DDL com `IDENTITY`, `CLOB`/`VARCHAR2`, `TIMESTAMP`, "confere antes de criar"), e o script do cliente ganha o bloco Oracle dessas duas.
+| ✔ | Tabela | Situação em Oracle |
+|---|---|---|
+| ☑ ⚠ | `mb_approval_tasks`, `mb_approval_history` | Código e script já existiam; o fluxo de aprovação agora roda em Oracle. **Falta validar em Oracle real** |
+| ☑ ⚠ | `mb_help_feedback` | Versão Oracle em `cli/helpFeedback.js` (`IDENTITY`, `VARCHAR2 ... CHAR`, coluna **`comment_text`** porque `comment` é reservada, resumo com `ROW_NUMBER()` no lugar de `DISTINCT ON`, `FETCH FIRST`). O Agente não recusa mais Oracle |
+| ☑ ⚠ | `mb_logs` | Versão Oracle em `cli/cliDbLogger.js` (`IDENTITY`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, retenção com `INTERVAL '7' DAY`, leitura com `OFFSET ... FETCH NEXT`, busca com `UPPER(...) LIKE`, textos cortados antes do bind) |
+| ☑ | `scripts/cliente-tabelas-metabuilder.sql` | Bloco Oracle das duas tabelas, com `GRANT` ao usuário do Agente (e sinônimos comentados). O teste que impede o script de divergir do código passou a cobrir o Oracle (mesmo DDL, índices com até 30 caracteres) |
+| ☐ | `mb_bpm_runs`, `mb_bpm_locks` | São do **app exportado**; ficam para a onda 2 |
 
 ## D. Riscos de comportamento (só aparecem com dados reais)
 
-- Texto vazio vira `NULL` em Oracle: colunas `NOT NULL` com `''` falham.
-- Nomes de coluna em maiúsculas nas linhas lidas: o núcleo tem `normRow`/`normRowKeepCase`, mas é preciso conferir **todos** os caminhos, em especial os registros que vêm de `cli/index.js` (B1 a B4).
-- `CLOB` lido como texto; datas e fusos (as datas ISO viram `TO_TIMESTAMP` no INSERT/UPDATE).
-- **Uma única conexão** (`oracleConnection`) é compartilhada pelo túnel e pelo motor. O varredor de lembretes e várias ações ao mesmo tempo podem se atropelar: avaliar um pool (`oracledb.createPool`).
-- Limite de 30 caracteres em nomes de índice (já há teste).
+| ✔ | Risco | Situação |
+|---|---|---|
+| ⚠ | Texto vazio vira `NULL` em Oracle (colunas `NOT NULL` com `''` falham) | Os módulos novos gravam `NULL` explícito; as ações de gravar do núcleo precisam do roteiro real |
+| ⚠ | Nomes de coluna em maiúsculas nas linhas lidas | Tratado nos pontos novos (`dbAdapter` devolve minúsculas; `recipients` não depende do caso); conferir o resto no roteiro |
+| ⚠ | `CLOB` lido como texto | O Agente já define `oracledb.fetchAsString = [CLOB]`; as leituras do `mb_logs` cortam em 4000 caracteres |
+| ☐ | **Uma única conexão** compartilhada (túnel + motor + varredor) | **Não implementado de propósito.** O driver enfileira as chamadas de uma conexão, então não há erro, só espera. Trocar por um pool mexe em todo `oracleConnection.execute` e na leitura de CLOB depois do fechamento da conexão: risco alto para fazer sem Oracle para testar. Reavaliar se o roteiro mostrar lentidão |
+| ✔ | Limite de 30 caracteres em nomes de índice | Já havia teste; cobre também os índices novos |
 
 ## E. Já confirmado como pronto para os dois dialetos
 
-`cli/bpmEngine.js` (consulta crua escolhe o dialeto), `cli/recipients.js` (`:n` e `FETCH FIRST`), `cli/sqlPolicy.js` (apelido de subconsulta sem `AS`), `cli/export_handler.js` (execução e detalhes em Oracle) e o INSERT Oracle do `cli/index.js`.
+`cli/bpmEngine.js` (consulta crua escolhe o dialeto), `cli/sqlPolicy.js` (apelido de subconsulta sem `AS`), `cli/export_handler.js` (execução e detalhes em Oracle) e o INSERT Oracle do `cli/index.js` (`RETURNING ROWID` e releitura da linha inteira).
 
-## Ordem proposta
+## Ordem proposta e andamento
 
-1. **A1 + A2:** ligar o motor em Oracle.
-2. **B1 a B4:** devolver ao motor a linha completa em UPDATE, DELETE e nas releituras.
-3. **Testes** nos dois dialetos (ampliar `bpmCore.test.ts` e `bpmApproval.test.ts`; o `cli/index.js` não tem teste de unidade hoje, então B1 a B4 pedem extrair a releitura para uma função testável).
-4. **C:** `mb_help_feedback` e `mb_logs` em Oracle + bloco no script do cliente.
-5. **Pool de conexão** (D), se o roteiro mostrar atropelo.
-6. **Roteiro no Oracle real do dono** (critério de pronto: Aprovação e gatilhos passam).
+1. ☑ **A1 + A2:** ligar o motor em Oracle.
+2. ☑ **B1 a B4:** devolver ao motor a linha completa em UPDATE, DELETE e nas releituras.
+3. ☑ **Testes** nos dois dialetos. A releitura saiu do `index.js` para `readRowById` (`cli/dbAdapter.js`), testável sem o túnel.
+4. ☑ **C:** `mb_help_feedback` e `mb_logs` em Oracle + bloco no script do cliente.
+5. ☐ **Pool de conexão** (D): adiado, só se o roteiro mostrar lentidão.
+6. ☐ **Roteiro no Oracle real do dono** (critério de pronto: Aprovação e gatilhos passam). **É o que falta para dar a onda 1 como concluída.**
 
-Release da IDE (CLI) primeiro; o servidor já aceita.
+Release da IDE (CLI) primeiro; o servidor já aceita. Esta onda mexe só no Agente CLI (e no motor compartilhado, que também vai ao app Node exportado pelo `npm run gen:bpm`).
+
+## Roteiro para o Oracle real (sugestão)
+
+Pré-requisito: Oracle 12c ou superior (as colunas `IDENTITY`), projeto Oracle com as mesmas tabelas e usuários de teste do PostgreSQL, e o Agente novo (`node index.js` em `cli/`, ou o `.exe` depois de `npm run build`).
+
+1. **Conectar** o Agente ao Oracle: o console deve mostrar o motor de automação carregando os fluxos (antes dizia nada).
+2. **Gatilho ao inserir** (um e-mail simples): criar um registro e conferir o e-mail e o `[BPM] Disparando fluxo`.
+3. **Gatilho ao atualizar** (B1): editar um registro: o fluxo precisa disparar (antes nunca disparava em Oracle).
+4. **Gatilho ao excluir** (B2): o fluxo recebe os campos do registro (por exemplo, um e-mail com `{{pedidos.id}}`).
+5. **Botão** (B4): acionar uma ação personalizada ligada a um fluxo.
+6. **Aprovação** (`docs/automacao-aprovacao-roteiro-teste.md`, Partes 1 e 2): pedido, aprovar, rejeitar, cancelar, "Minhas tarefas". As tabelas `mb_approval_*` precisam existir (rodar o bloco Oracle do script, ou dar permissão de criar).
+7. **E-mail por perfil** ("usuários e grupos do sistema", com um grupo marcado "Enviar para todos"): o `recipients.js` precisa achar os membros.
+8. **Ajuda contextual**: votar "Isto ajudou?" e abrir o painel de feedback no Studio.
+9. **Log de banco**: ligar o log no projeto, fazer algumas operações e ler no Studio (tela de logs).
+10. **Anotar** qualquer erro `ORA-` do console do Agente e me enviar.

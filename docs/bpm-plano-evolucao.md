@@ -1,6 +1,6 @@
 # Automação de processos (BPM): plano de evolução — para decidirmos juntos
 
-Rascunho de 28/11/2026 (decisões do dono registradas na seção 6). **Nada daqui está implementado** além do que a seção 2 diz que já existe. Os esforços são **estimativas minhas**, em "sessões de trabalho" (uma sessão = uma rodada de implementação, testes e commit, como as que fizemos nesta semana), e servem para comparar itens entre si, não como prazo.
+Rascunho de 28/11/2026 (decisões do dono registradas na seção 6). **Andamento (29/11/2026): a onda 1 (Oracle, item 3.1) está implementada no código e coberta por teste com banco de mentira; falta o roteiro no Oracle real do dono.** O mapa detalhado está em `docs/bpm-oracle-mapa.md`. O restante do plano **não está implementado**, além do que a seção 2 diz que já existe. Legenda de andamento: ☑ feito · ⚠ feito, a validar em Oracle real · ☐ não feito. Os esforços são **estimativas minhas**, em "sessões de trabalho" (uma sessão = uma rodada de implementação, testes e commit, como as que fizemos nesta semana), e servem para comparar itens entre si, não como prazo.
 
 Legenda de esforço: **P** = 1 a 2 sessões · **M** = 3 a 5 · **G** = 6 a 10 · **XG** = mais de 10.
 
@@ -25,7 +25,7 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 | Percurso do fluxo | Fila em memória (`traverseGraph`, no máximo `MAX_STEPS`). Não existe "estado de processo" persistido, **exceto** a tarefa de aprovação (pausa e retomada) |
 | Tarefa humana | Bloco "Aguardar aprovação": pessoa ou perfil, comentário, lembretes por prazo, cancelamento, histórico, tela **Minhas tarefas** |
 | Banco do cliente | O Agente conversa com o banco **somente pelo túnel assinado**. Tabelas próprias: `mb_approval_*`, `mb_help_feedback`, `mb_logs` (script único em `scripts/cliente-tabelas-metabuilder.sql`) |
-| **Oracle no Agente** | `cli/index.js` só liga o motor com `if (dbType === 'postgres')`. **Todo o motor de automação** (não só as aprovações) fica desligado nos projetos Oracle. O núcleo e a casca (`cli/bpmEngine.js`) **já têm** o caminho Oracle (placeholders `:n`, `FETCH FIRST`, `ORA-00955`, CLOB, DDL de aprovação em Oracle), mas ele nunca foi ligado nem validado contra um Oracle real |
+| **Oracle no Agente** | ☑⚠ **(29/11/2026: motor ligado em Oracle, veja 3.1)** Antes: `cli/index.js` só ligava o motor com `if (dbType === 'postgres')`. **Todo o motor de automação** (não só as aprovações) fica desligado nos projetos Oracle. O núcleo e a casca (`cli/bpmEngine.js`) **já têm** o caminho Oracle (placeholders `:n`, `FETCH FIRST`, `ORA-00955`, CLOB, DDL de aprovação em Oracle), mas ele nunca foi ligado nem validado contra um Oracle real |
 | App Node exportado | Leva os **fluxos automáticos** (eventos, agendamento, webhook, botões, e-mail), em PostgreSQL e Oracle. **Não leva** a aprovação (a exportação avisa que o bloco não é suportado) |
 | App Java exportado | **Não leva nenhum fluxo.** `docs/bpm-exportacao-desenho.md` previa um porte do motor para Java com as mesmas fixtures de conformidade (`src/lib/bpm/conformance/fixtures.json`); esse porte **não foi começado** |
 | Arquitetura | Os fluxos rodam no Agente, dentro da rede do cliente. Isso é decisão de produto (o banco do cliente nunca fica exposto) e **não muda** |
@@ -34,25 +34,26 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 
 ## 3. Compromissos: escopo, dependências e riscos
 
-### 3.1 Automação em Oracle  ·  esforço **M a G** (o feedback da Ajuda e o log de banco em Oracle somam um pouco)
+### 3.1 Automação em Oracle  ·  esforço **M a G** (o feedback da Ajuda e o log de banco em Oracle somam um pouco)  ·  **andamento: ☑ implementado (29/11/2026), ⚠ falta o roteiro no Oracle real**
 
 **Objetivo:** projetos Oracle passam a executar fluxos e aprovações pelo Agente, como os de PostgreSQL.
 
 **O que fazer**
-1. Tirar a trava `dbType === 'postgres'` de `cli/index.js` (e conferir o que mais pressupõe PostgreSQL em `cli/bpmEngine.js`).
-2. Revisar o caminho Oracle de **toda** ação do núcleo: gravar, atualizar, excluir, consultar dados, e-mail por tabela, download, aprovação (tarefas, histórico, lembretes, contador).
+1. ☑ Tirar a trava `dbType === 'postgres'` de `cli/index.js` (e conferir o que mais pressupõe PostgreSQL em `cli/bpmEngine.js`). *Feito: o motor nasce para PostgreSQL e Oracle; `bpmEngine.js` já escolhia o dialeto.*
+2. ☑⚠ Revisar o caminho Oracle de **toda** ação do núcleo (*feito pelo código; o UPDATE e o DELETE agora entregam a linha completa ao fluxo, a coluna `id` deixou de ser `"id"` minúsculo no Oracle e os destinatários por perfil não dependem mais do caso das colunas; validar em Oracle real*): gravar, atualizar, excluir, consultar dados, e-mail por tabela, download, aprovação (tarefas, histórico, lembretes, contador).
 3. Pontos de atenção próprios do Oracle (já identificados):
    - texto vazio é `NULL` (colunas `NOT NULL` com `''` falham);
    - nomes de coluna em maiúsculas (a normalização `normRow` existe; conferir em todos os caminhos);
    - `CLOB` lido como texto; datas e fusos; limite de 30 caracteres em nomes de índice (já há teste);
    - uma única conexão (`oracleConnection`) usada pelo túnel e pelo motor: avaliar se o varredor de lembretes e as ações simultâneas precisam de um pool.
-4. Testes: ampliar `bpmCore.test.ts` e `bpmApproval.test.ts` nos dois dialetos, e um roteiro de teste no projeto Oracle real do dono.
-5. **`mb_help_feedback` e `mb_logs` também em Oracle (decidido).** Hoje `cli/helpFeedback.js` e `cli/cliDbLogger.js` só falam com PostgreSQL (`pgClient`, `BIGSERIAL`, `JSONB`, `TIMESTAMPTZ`). Cada um precisa de uma versão Oracle (DDL com `IDENTITY`, `CLOB`/`VARCHAR2`, `TIMESTAMP`, o "confere antes de criar" sem `IF NOT EXISTS`) e de ser ligado ao projeto Oracle. O script do cliente (`scripts/cliente-tabelas-metabuilder.sql`) ganha o bloco Oracle dessas duas tabelas, e o teste que impede o script de divergir do código passa a cobrir os dois dialetos.
+4. ☑ Testes nos dois dialetos (`src/lib/bpm/__tests__/oracleParity.test.ts`, 21 testes) · ☐ **roteiro de teste no projeto Oracle real do dono** (sugestão no fim de `docs/bpm-oracle-mapa.md`).
+5. ☑⚠ **`mb_help_feedback` e `mb_logs` também em Oracle (decidido; implementado).** Hoje `cli/helpFeedback.js` e `cli/cliDbLogger.js` só falam com PostgreSQL (`pgClient`, `BIGSERIAL`, `JSONB`, `TIMESTAMPTZ`). Cada um precisa de uma versão Oracle (DDL com `IDENTITY`, `CLOB`/`VARCHAR2`, `TIMESTAMP`, o "confere antes de criar" sem `IF NOT EXISTS`) e de ser ligado ao projeto Oracle. O script do cliente (`scripts/cliente-tabelas-metabuilder.sql`) ganha o bloco Oracle dessas duas tabelas, e o teste que impede o script de divergir do código passa a cobrir os dois dialetos. *Feito (comentário no Oracle: coluna `comment_text`).*
+6. ☐ **Pool de conexão Oracle: adiado.** O driver enfileira as chamadas de uma conexão (só espera, sem erro); trocar por pool exige mexer em todo `execute` e na leitura de CLOB, arriscado sem Oracle para testar. Reavaliar se o roteiro mostrar lentidão.
 
 **Dependências:** nenhuma de código. **Precisa do projeto Oracle do dono** para validar (eu não tenho Oracle aqui).
 **Ordem de release:** IDE (CLI) primeiro; o site já aceita.
 **Riscos:** comportamentos do Oracle que só aparecem com dados reais; regressão no PostgreSQL (mitigada pelos testes nos dois dialetos).
-**Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono.
+**Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono. ☐ *(código e testes prontos; falta rodar no Oracle do dono)*
 
 ### 3.2 Aprovação no app exportado Node  ·  esforço **G**
 

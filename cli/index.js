@@ -32,6 +32,7 @@ const oracledb = require('oracledb');
 oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
 oracledb.fetchAsString = [ oracledb.CLOB ];
 const { BpmEngine } = require('./bpmEngine');
+const { makeAdapter, readRowById, lowerKeys } = require('./dbAdapter');
 const logger = require('./logger');
 const { cliDbLogger } = require('./cliDbLogger');
 const { saveHelpFeedback, readHelpFeedback } = require('./helpFeedback');
@@ -282,8 +283,11 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
     console.log(chalk.yellow(t('tunnel_conn_warning')));
   }
 
+  // Adaptador de banco (mesma interface nos dois dialetos): logger, feedback da Ajuda e releitura de registros do motor
+  const dbAdapter = makeAdapter({ dbType, pgClient, oracleConnection, oracledb });
+
   // Inicializa o logger de banco (lê log_config do Supabase)
-  if (dbType === 'postgres' && pgClient) {
+  if (dbAdapter) {
     try {
       const { data: projData } = await supabase
         .from('projects')
@@ -291,7 +295,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         .eq('id', projectId)
         .single();
       const logConfig = projData?.log_config || { enabled: false, types: ['SQL_ERROR'], retention_days: 7 };
-      await cliDbLogger.init(pgClient, connectionName || 'public', logConfig);
+      await cliDbLogger.init(dbAdapter, connectionName || 'public', logConfig);
     } catch (lcErr) {
       console.error(chalk.yellow('[MBLog] Nao foi possivel ler log_config do projeto:'), lcErr.message);
     }
@@ -299,7 +303,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
 
   let bpmEngine = null;
   try {
-    if (dbType === 'postgres') {
+    if (dbAdapter && (dbType === 'postgres' || dbType === 'oracle')) {
       const baseApiUrl = configData.apiUrl ? configData.apiUrl.replace('/api/metadata/sync', '') : 'http://localhost:3000';
       bpmEngine = new BpmEngine(supabase, pgClient, oracleConnection, dbType, { id: projectId, secret_token: secretToken }, baseApiUrl, { downloadPath: configData.downloadPath });
       await bpmEngine.init();
@@ -1248,12 +1252,13 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           }
 
           if (bpmEngine && result.rows && result.rows.length > 0) {
-            bpmEngine.processEvent(safeTable, 'INSERT', result.rows[0], null, bpmActor).then(async (bpmMessages) => {
+            bpmEngine.processEvent(safeTable, 'INSERT', (dbType === 'oracle' ? lowerKeys(result.rows[0]) : result.rows[0]), null, bpmActor).then(async (bpmMessages) => {
               let finalData = result.rows[0];
               try {
-                if (dbType === 'postgres' && result.rows[0].id) {
-                  const res = await pgClient.query(`SELECT * FROM "${safeTable}" WHERE "id" = $1`, [result.rows[0].id]);
-                  if (res.rows.length > 0) finalData = res.rows[0];
+                const insertedId = lowerKeys(result.rows[0]).id;
+                if (insertedId !== undefined && insertedId !== null) {
+                  const fresh = await readRowById(dbAdapter, safeTable, 'id', insertedId);
+                  if (fresh) finalData = fresh;
                 }
               } catch (e) {
                 console.error('[BPM] Falha ao re-buscar dados inseridos:', e.message);
@@ -1308,6 +1313,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           }
           let updateResult = null;
           let updateAttempts = 0;
+          let oraUpdatedRow = null; // Oracle: a linha relida depois do UPDATE (não há RETURNING *)
           const MAX_UPDATE_RETRIES = 5;
 
           while (updateAttempts < MAX_UPDATE_RETRIES) {
@@ -1347,18 +1353,18 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
               if (dbType === 'oracle') {
                  await oracleConnection.execute(sql, params, { autoCommit: true });
                  updateResult = { rows: [] };
+                 oraUpdatedRow = bpmEngine ? await readRowById(dbAdapter, safeTable, safeIdCol, idValue) : null;
               } else {
                  updateResult = await pgClient.query(sql, params);
               }
               result = updateResult;
-              if (bpmEngine && result.rows && result.rows.length > 0) {
-                bpmEngine.processEvent(safeTable, 'UPDATE', result.rows[0], bpmOldRow, bpmActor).then(async (bpmMessages) => {
-                  let finalData = result.rows[0];
+              const updatedRow = oraUpdatedRow || (result.rows && result.rows[0]);
+              if (bpmEngine && updatedRow) {
+                bpmEngine.processEvent(safeTable, 'UPDATE', updatedRow, bpmOldRow, bpmActor).then(async (bpmMessages) => {
+                  let finalData = updatedRow;
                   try {
-                    if (dbType === 'postgres') {
-                      const res = await pgClient.query(`SELECT * FROM "${safeTable}" WHERE "${safeIdCol}" = $1`, [idValue]);
-                      if (res.rows.length > 0) finalData = res.rows[0];
-                    }
+                    const fresh = await readRowById(dbAdapter, safeTable, safeIdCol, idValue);
+                    if (fresh) finalData = fresh;
                   } catch (e) {
                     console.error('[BPM] Falha ao re-buscar dados atualizados:', e.message);
                   }
@@ -1416,6 +1422,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
             : (idColumn || 'id').replace(/[^a-zA-Z0-9_]/g, '');
           
           let deletedRowData = { [safeIdCol]: idValue };
+          let preDeleteRow = null; // Oracle: a linha lida antes do DELETE (não há RETURNING *)
 
           // Gatilho "Antes de Excluir": fluxo síncrono que pode bloquear a exclusão
           if (bpmEngine) {
@@ -1425,6 +1432,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
                 const oraSel = await oracleConnection.execute(`SELECT * FROM "${safeTable.toUpperCase()}" WHERE "${safeIdCol}" = :1`, [idValue], { outFormat: oracledb.OUT_FORMAT_OBJECT });
                 if (oraSel.rows && oraSel.rows[0]) {
                   currentRow = Object.fromEntries(Object.entries(oraSel.rows[0]).map(([k, v]) => [k.toLowerCase(), v]));
+                  preDeleteRow = currentRow;
                 }
               } else {
                 const pgSel = await pgClient.query(`SELECT * FROM "${safeTable}" WHERE "${safeIdCol}" = $1`, [idValue]);
@@ -1449,6 +1457,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
 
             await oracleConnection.execute(sql, params, { autoCommit: true });
             result = { rows: [] };
+            if (preDeleteRow) deletedRowData = preDeleteRow;
           } else {
             sql = `DELETE FROM "${safeTable}" WHERE "${safeIdCol}" = $1 RETURNING *`;
             params = [idValue];
@@ -1509,12 +1518,9 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           let finalData = rowData;
           try {
              const pkValue = rowData.id || rowData.ID || rowData.Id;
-             if (dbType === 'postgres' && pkValue) {
-               const res = await pgClient.query(`SELECT * FROM "${safeTable}" WHERE "id" = $1`, [pkValue]);
-               if (res.rows.length > 0) finalData = res.rows[0];
-             } else if (dbType === 'oracle' && pkValue) {
-               const res = await oracleConnection.execute(`SELECT * FROM "${safeTable}" WHERE "id" = :1`, [pkValue], { outFormat: oracledb.OUT_FORMAT_OBJECT });
-               if (res.rows && res.rows.length > 0) finalData = res.rows[0];
+             if (pkValue) {
+               const fresh = await readRowById(dbAdapter, safeTable, 'id', pkValue);
+               if (fresh) finalData = fresh;
              }
           } catch(e) {
              console.error('[BPM] Falha ao re-buscar dados atualizados:', e.message);
@@ -1569,8 +1575,8 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         } else if (action === 'help_feedback') {
           // voto "Isto ajudou?": só o servidor (que sabe quem é o usuário pela sessão) envia isto; nunca o navegador
           if (endUser) throw new Error('Ação não permitida para usuário final.');
-          if (dbType === 'oracle' || !pgClient) throw new Error('O feedback da ajuda só é gravado em PostgreSQL.');
-          const saved = await saveHelpFeedback(pgClient, payload.payload.data || {});
+          if (!dbAdapter) throw new Error('Sem conexão com o banco do projeto.');
+          const saved = await saveHelpFeedback(dbAdapter, payload.payload.data || {});
           if (!saved.ok) {
             console.log(chalk.yellow(`[ AVISO ] Não foi possível criar a tabela mb_help_feedback (${saved.detail}). Peça ao DBA para executar:\n${saved.script}`));
             throw new Error('Não foi possível gravar o feedback: a tabela mb_help_feedback não existe e o usuário do banco não pode criá-la.');
@@ -1579,12 +1585,12 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         } else if (action === 'read_help_feedback') {
           // leitura do feedback da ajuda: só membro do projeto (Studio), nunca usuário final
           if (endUser) throw new Error('Ação não permitida para usuário final.');
-          if (dbType === 'oracle' || !pgClient) throw new Error('O feedback da ajuda só existe em PostgreSQL.');
-          result = { rows: [await readHelpFeedback(pgClient)] };
+          if (!dbAdapter) throw new Error('Sem conexão com o banco do projeto.');
+          result = { rows: [await readHelpFeedback(dbAdapter)] };
         } else if (['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel'].includes(action)) {
           // Aguardar aprovação: só o servidor envia (ele conferiu a sessão e assinou quem agiu e seus perfis); nunca o navegador
           if (endUser) throw new Error('Ação não permitida para usuário final.');
-          if (!bpmEngine) throw new Error('O motor de automações não está ativo neste agente (as aprovações exigem PostgreSQL).');
+          if (!bpmEngine) throw new Error('O motor de automações não está ativo neste agente (sem conexão com o banco do projeto).');
           result = { rows: [await bpmEngine.approvalOp(action, payload.payload.data || {}, bpmActor)] };
           console.log(chalk.green(`[ OK ] ${action} processada.`));
         } else if (action === 'db_privileges') {
@@ -1609,7 +1615,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
               .eq('id', projectId)
               .single();
             const logConfig = projData?.log_config || { enabled: false, types: ['SQL_ERROR'], retention_days: 7 };
-            await cliDbLogger.init(pgClient, connectionName || 'public', logConfig);
+            await cliDbLogger.init(dbAdapter, connectionName || 'public', logConfig);
             logger.setFileLoggingEnabled(logConfig.log_to_file !== false);
             result = { rows: [] };
             console.log(chalk.green(`[ OK ] Configurações de Log sincronizadas dinamicamente.`));
