@@ -122,14 +122,14 @@ Antes: o interruptor "Automação de processos" na matriz de permissões só dei
 
 | # | O que fazer | Esperado | ✔ |
 |---|---|---|---|
-| 6.1 | Na matriz, deixe "Automação de processos" ligado só para **Administrador**. Entre no app como Administrador (`alexandregms`), numa janela **sem** login do MetaBuilder | A tela de Automações abre | ☐ |
-| 6.2 | Como Administrador, abra "Aprovação Pedido", marque o grupo Gerente inteiro e clique **Publicar** | Avisos verdes **sem** o aviso do Agente CLI; no banco `bpm_workflows.updated_at` muda e o aprovador passa a ser o grupo | ☐ |
-| 6.3 | Como Administrador, **Salvar rascunho**, **criar fluxo novo** e **renomear** | Funcionam e aparecem para o dono | ☐ |
-| 6.4 | Como Administrador, criar um fluxo novo (rascunho) e **excluí-lo**; depois abrir um fluxo **já publicado** | O rascunho exclui normalmente; no publicado o botão de excluir **não aparece** (só dono/dev) e, forçando pelo console, o servidor recusa com 403 | ☐ |
-| 6.5 | Como Funcionária (sem a permissão), abrir `/automations` | Mensagem de acesso negado; um POST direto à rota devolve 403 | ☐ |
-| 6.6 | Como dono (login do MetaBuilder), abrir o mesmo fluxo | Vê as alterações do Administrador; pode excluir | ☐ |
-| 6.7 | No banco: `SELECT action, actor_kind, actor_name, created_at FROM bpm_workflow_history ORDER BY created_at DESC` | Uma linha por ação, com **quem** publicou (Administrador do app ou dono) | ☐ |
-| 6.8 | Criar um pedido novo como Ana (Gerente) depois de publicar o 6.2 | O pedido aparece em "A decidir" do **AG Tech Trade** (e não da Ana) | ☐ |
+| 6.1 | Na matriz, deixe "Automação de processos" ligado só para **Administrador**. Entre no app como Administrador (`alexandregms`), numa janela **sem** login do MetaBuilder | A tela de Automações abre | ☑ |
+| 6.2 | Como Administrador, abra "Aprovação Pedido", marque o grupo Gerente inteiro e clique **Publicar** | Avisos verdes **sem** o aviso do Agente CLI; no banco `bpm_workflows.updated_at` muda e o aprovador passa a ser o grupo | ☑ |
+| 6.3 | Como Administrador, **Salvar rascunho**, **criar fluxo novo** e **renomear** | Funcionam e aparecem para o dono | ☑ |
+| 6.4 | Como Administrador, criar um fluxo novo (rascunho) e **excluí-lo**; depois abrir um fluxo **já publicado** | O rascunho exclui normalmente; no publicado o botão de excluir **não aparece** (só dono/dev) e, forçando pelo console, o servidor recusa com 403 | ☑ |
+| 6.5 | Como Funcionária (sem a permissão), abrir `/automations` | Mensagem de acesso negado; um POST direto à rota devolve 403 | ☑ |
+| 6.6 | Como dono (login do MetaBuilder), abrir o mesmo fluxo | Vê as alterações do Administrador; pode excluir | ☑ |
+| 6.7 | No banco: `SELECT action, actor_kind, actor_name, created_at FROM bpm_workflow_history ORDER BY created_at DESC` | Uma linha por ação, com **quem** publicou (Administrador do app ou dono) | ☑ |
+| 6.8 | Criar um pedido novo como Ana (Gerente) depois de publicar o 6.2 | O pedido aparece em "A decidir" do **AG Tech Trade** (e não da Ana) | ☑ |
 
 Regras de segurança desta parte: usuário final só grava se o grupo tiver o interruptor; projeto **sem login** e visitante anônimo **não** gravam (só o dono/dev); o servidor confere que o fluxo é do projeto; quem agiu vem da sessão assinada.
 
