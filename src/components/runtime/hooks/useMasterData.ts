@@ -613,6 +613,15 @@ export function useMasterData({
         supabase.removeChannel(channel)
       }
 
+      // Aviso logo depois de gravar: reler os itens do banco (abaixo) leva 1 a 2 segundos pelo túnel e a mensagem não deve esperar por isso
+      invalidateRelOptions(project.id, modelName)
+      toast(
+        drawerMode === 'create'
+          ? t('runtime.create_success', 'Registro criado com sucesso!')
+          : t('runtime.update_success', 'Registro atualizado com sucesso!'),
+        'success'
+      )
+
       const isEmbedded = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embedded') === 'true'
 
       if (isEmbedded) {
@@ -645,13 +654,6 @@ export function useMasterData({
         setRefreshKey(prev => prev + 1)
       }
 
-      invalidateRelOptions(project.id, modelName)
-      toast(
-        drawerMode === 'create'
-          ? t('runtime.create_success', 'Registro criado com sucesso!')
-          : t('runtime.update_success', 'Registro atualizado com sucesso!'),
-        'success'
-      )
       console.timeEnd('handleSave_total')
     } catch (error: any) {
       console.error('Error saving:', error)
