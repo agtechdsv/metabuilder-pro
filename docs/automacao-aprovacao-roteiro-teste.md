@@ -63,18 +63,18 @@ CLI real contra um banco, as telas no navegador, e-mail pelo SMTP, **Oracle** (o
 
 | # | O que fazer | Esperado | ✔ |
 |---|---|---|---|
-| 2.1 | Criar um pedido com um usuário que é **Gerente e solicitante ao mesmo tempo** (ou marque o gerente como criador) | A tarefa **não** aparece em "A decidir" dele; nenhum outro Gerente fica sem ver | ☐ |
-| 2.2 | Marcar "Quem pediu também pode aprovar o próprio pedido" no bloco, republicar e repetir 2.1 | Agora ele pode aprovar | ☐ |
-| 2.3 | Com duas abas de Gerentes diferentes abertas na mesma tarefa, aprovar numa e tentar rejeitar na outra | A segunda recebe "Esta tarefa já foi decidida" | ☐ |
+| 2.1 | Criar um pedido com um usuário que é **Gerente e solicitante ao mesmo tempo** (ou marque o gerente como criador) | A tarefa **não** aparece em "A decidir" dele; nenhum outro Gerente fica sem ver | ☑ |
+| 2.2 | Marcar "Quem pediu também pode aprovar o próprio pedido" no bloco, republicar e repetir 2.1 | Agora ele pode aprovar | ☑ |
+| 2.3 | Com duas abas de Gerentes diferentes abertas na mesma tarefa, aprovar numa e tentar rejeitar na outra | A segunda recebe "Esta tarefa já foi decidida" | ☑ |
 | 2.4 | Como dono do projeto (login do MetaBuilder) entrando em `/approvals` | Aparece a aba **Todas (administrador)**; abrir uma tarefa pendente mostra **Cancelar tarefa** | ☑ |
-| 2.5 | Cancelar uma tarefa pendente; depois tentar aprovar como Gerente | A tarefa vira Cancelada; aprovar dá "já foi decidida"; o fluxo **não** continua | ☐ |
-| 2.6 | Despublicar o fluxo (ou remover o bloco) com uma tarefa pendente e aprovar | A decisão é registrada e aparece o aviso de que o fluxo foi alterado e não continuou | ☐ |
-| 2.7 | Sem login (janela anônima) abrir `/approvals` | Não mostra tarefa alguma (pede entrada no app) | ☐ |
-| 2.8 | Fluxo com **Antes de criar** + bloco de aprovação | O pedido é salvo; o terminal/histórico de execuções registra o erro "não funciona em Antes de salvar"; nenhuma tarefa criada | ☐ |
-| 2.9 | Bloco sem aprovador escolhido | Execução com erro "sem aprovador definido"; nenhuma tarefa criada | ☐ |
+| 2.5 | Cancelar uma tarefa pendente; depois tentar aprovar como Gerente | A tarefa vira Cancelada; aprovar dá "já foi decidida"; o fluxo **não** continua | ☑ |
+| 2.6 | Despublicar o fluxo (ou remover o bloco) com uma tarefa pendente e aprovar | A decisão é registrada e aparece o aviso de que o fluxo foi alterado e não continuou | ☑ |
+| 2.7 | Sem login (janela anônima) abrir `/approvals` | Não mostra tarefa alguma (pede entrada no app) | ☑ |
+| 2.8 | Fluxo com **Antes de criar** + bloco de aprovação | O pedido é salvo; o terminal/histórico de execuções registra o erro "não funciona em Antes de salvar"; nenhuma tarefa criada | ☑ |
+| 2.9 | Bloco sem aprovador escolhido | Execução com erro "sem aprovador definido"; nenhuma tarefa criada | ☑ |
 | 2.10 | Como **Vendas** (solicitante), abrir "Meus pedidos", clicar num pedido **pendente** e usar **Cancelar tarefa** | O pedido vira Cancelado; some de "A decidir" do Gerente (e a bolinha dele se atualiza na próxima conferência: ao abrir o app, voltar para a aba ou trocar de tela); aprovar depois dá "já foi decidida"; o fluxo **não** continua; o histórico mostra *Cancelado* com o nome do solicitante | ☑ |
-| 2.11 | Como Vendas, abrir um pedido **já decidido** em "Meus pedidos" | **Não** aparece o botão de cancelar | ☐ |
-| 2.12 | Como o **terceiro usuário de Vendas** (que não pediu), tentar cancelar o pedido do colega (só é possível por chamada direta; pela tela ele nem vê o pedido) | Recusado: "Só quem pediu a aprovação, ou o dono do projeto, pode cancelá-la" (opcional, para quem quiser conferir pela rede) | ☐ |
+| 2.11 | Como Vendas, abrir um pedido **já decidido** em "Meus pedidos" | **Não** aparece o botão de cancelar | ☑ |
+| 2.12 | Como o **terceiro usuário de Vendas** (que não pediu), tentar cancelar o pedido do colega (só é possível por chamada direta; pela tela ele nem vê o pedido) | Recusado: "Só quem pediu a aprovação, ou o dono do projeto, pode cancelá-la" (opcional, para quem quiser conferir pela rede) | ☑ |
 
 ## Parte 3: prazo e lembretes (Etapa C)
 
@@ -105,14 +105,14 @@ No bloco, coloque **Lembrar após = 1 hora** e **Repetir a cada = 1 hora**, repu
 
 | # | O que fazer | Esperado | ✔ |
 |---|---|---|---|
-| 5.1 | Como Vendas, abrir um pedido pendente em "Meus pedidos" e clicar em **Cancelar tarefa** | Abre o **modal do MetaBuilder** (título, "Cancelar tarefa" e "Voltar"), sem `confirm` do navegador. "Voltar" não cancela | ☐ |
-| 5.2 | Confirmar o cancelamento do 5.1 e abrir o histórico do pedido (abas "Todas" e "Meus pedidos") | O evento mostra **quem cancelou de verdade** (o usuário de Vendas), não "Administrador do projeto" | ☐ |
-| 5.3 | Como dono, cancelar uma tarefa pela aba **Todas** | Continua aparecendo como administrador (o dono pode cancelar qualquer tarefa) | ☐ |
-| 5.4 | Criar um pedido novo e ver o e-mail do Gerente | Chega no **modelo do MetaBuilder** (cabeçalho em degradê, cartão com título e "Solicitado por", instrução de abrir Minhas tarefas). Exige a release da IDE (CLI) nova | ☐ |
-| 5.5 | Com o prazo vencido (3.1), ver o e-mail de lembrete | Modelo "Ação Requerida" (vermelho), com o cartão da tarefa | ☐ |
-| 5.6 | No app, entrar como AgTech, abrir um caso de uso (ex.: Kanban), **Sair** e entrar como outro usuário | Cai na **tela inicial**, não no Kanban do usuário anterior. Sessão que expira continua voltando à tela de origem | ☐ |
-| 5.7 | **Zoom no app desktop (Tauri)**: ver a lupa no cabeçalho do app, depois do avatar; usar Ctrl +, Ctrl −, Ctrl 0 e Ctrl + roda do mouse | A lupa abre a barra de zoom e os atalhos mudam o zoom, que fica guardado | ☐ |
-| 5.8 | No **navegador** (Chrome): abrir o app | **Sem** lupa (o Ctrl +/−/roda do próprio navegador já dá zoom) | ☐ |
+| 5.1 | Como Vendas, abrir um pedido pendente em "Meus pedidos" e clicar em **Cancelar tarefa** | Abre o **modal do MetaBuilder** (título, "Cancelar tarefa" e "Voltar"), sem `confirm` do navegador. "Voltar" não cancela | ☑ |
+| 5.2 | Confirmar o cancelamento do 5.1 e abrir o histórico do pedido (abas "Todas" e "Meus pedidos") | O evento mostra **quem cancelou de verdade** (o usuário de Vendas), não "Administrador do projeto" | ☑ |
+| 5.3 | Como dono, cancelar uma tarefa pela aba **Todas** | Continua aparecendo como administrador (o dono pode cancelar qualquer tarefa) | ☑ |
+| 5.4 | Criar um pedido novo e ver o e-mail do Gerente | Chega no **modelo do MetaBuilder** (cabeçalho em degradê, cartão com título e "Solicitado por", instrução de abrir Minhas tarefas). Exige a release da IDE (CLI) nova | ☑ |
+| 5.5 | Com o prazo vencido (3.1), ver o e-mail de lembrete | Modelo "Ação Requerida" (vermelho), com o cartão da tarefa | ☑ |
+| 5.6 | No app, entrar como AgTech, abrir um caso de uso (ex.: Kanban), **Sair** e entrar como outro usuário | Cai na **tela inicial**, não no Kanban do usuário anterior. Sessão que expira continua voltando à tela de origem | ☑ |
+| 5.7 | **Zoom no app desktop (Tauri)**: ver a lupa no cabeçalho do app, depois do avatar; usar Ctrl +, Ctrl −, Ctrl 0 e Ctrl + roda do mouse | A lupa abre a barra de zoom e os atalhos mudam o zoom, que fica guardado | ☑ |
+| 5.8 | No **navegador** (Chrome): abrir o app | **Sem** lupa (o Ctrl +/−/roda do próprio navegador já dá zoom) | ☑ |
 
 Observação do zoom: o app desktop **instalado** vem do repositório-template externo. Para a lupa e os atalhos funcionarem nele, a janela precisa da permissão `core:webview:allow-set-webview-zoom` (hoje concedida às janelas `main`, `ide-local` e `tunnel-logs` do `src-tauri/capabilities/desktop.json`). Se a janela do app tiver outro nome, acrescente-o à lista `windows` no template.
 

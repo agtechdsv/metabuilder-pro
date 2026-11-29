@@ -426,10 +426,13 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
                 key={uniqueKey}
                 id={`detail-container-${uniqueKey}`}
                 // digitar ou escolher algo numa linha criada sozinha pelo formulário a torna "tocada": só então ela é gravada
-                onInputCapture={detail._auto && !detail._touched ? () => setFormData((prev: any) => ({
+                // O adiamento (setTimeout) é de propósito: o evento 'input' do combo vem ANTES do 'change'. Se a linha fosse marcada na hora,
+                // a tela re-renderizava entre os dois e o React devolvia o combo a "Selecione..." antes do 'change' ler a escolha (a 1ª
+                // escolha da 1ª linha se perdia e era preciso escolher duas vezes). Marcando depois, o valor já entrou e a marca vai por cima.
+                onInputCapture={detail._auto && !detail._touched ? () => { setTimeout(() => setFormData((prev: any) => ({
                   ...prev,
-                  _details: (prev._details || []).map((d: any) => (d === detail || (d._auto && d.id === detail.id && d.model_name === detail.model_name)) ? { ...d, _touched: true } : d),
-                })) : undefined}
+                  _details: (prev._details || []).map((d: any) => (d._auto && !d._touched && d.id === detail.id && d.model_name === detail.model_name) ? { ...d, _touched: true } : d),
+                })), 0) } : undefined}
                 className={cn("flex flex-col gap-1 rounded-2xl transition-all duration-300", expandedDetails[uniqueKey] ? "bg-indigo-50/50 dark:bg-indigo-950/20 ring-1 ring-indigo-500/20 p-0.5" : "")}>
                 <div className={cn(
                   "py-2.5 px-3 border rounded-xl flex items-center justify-between group animate-in fade-in slide-in-from-top-2 duration-300 transition-all",
