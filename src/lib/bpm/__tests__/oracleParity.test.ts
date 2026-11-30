@@ -267,3 +267,61 @@ describe('script do cliente: bloco Oracle do feedback e do log', () => {
     for (const m of oraPart.matchAll(/CREATE INDEX (\w+)/g)) expect(m[1].length).toBeLessThanOrEqual(30)
   })
 })
+
+describe('Oracle: nomes de tabela e campo em MAIÚSCULAS no fluxo, linha do evento em outra caixa (caso real do roteiro, 30/11/2026)', () => {
+  /** O fluxo do Studio num projeto Oracle: tabela PEDIDOS, filtro ID == {{PEDIDOS.FUNCIONARIO_ID}}, e-mail do campo EMAIL de FUNCIONARIOS. */
+  async function runOracle(eventRow: Record<string, any>) {
+    const queries: { sql: string; params: any[] }[] = []
+    const mails: any[] = []
+    const core = new BpmCore({
+      db: {
+        dialect: 'oracle',
+        async query(sql: string, params: any[]) {
+          queries.push({ sql, params })
+          if (/FROM "FUNCIONARIOS" WHERE "ID" = :1/.test(sql)) return params[0] === 'f1' ? [{ ID: 'f1', EMAIL: 'agtech@x.com' }] : []
+          return []
+        },
+      },
+      models: { tableOf: async (id: string) => ({ m_ped: 'PEDIDOS', m_fun: 'FUNCIONARIOS' } as any)[id] || null, isKnownTable: async (n: string) => ['PEDIDOS', 'FUNCIONARIOS'].includes(n) },
+      http: { async request() { return { status: 200 } } },
+      mail: { async send(m: any) { mails.push(m) } },
+      runs: { async report() {} },
+      verbose: false,
+    })
+    core.setWorkflows([{
+      id: 'f1', name: 'Pedido - Criação',
+      flow_data: {
+        nodes: [
+          { id: 't', type: 'trigger', data: { triggerType: ['INSERT'], triggerModelId: 'm_ped' } },
+          { id: 'a', type: 'action', data: {
+            actionType: 'email', emailRecipientType: 'table', actionModelId: 'm_fun', actionEmailField: 'EMAIL',
+            actionFilters: [{ field: 'ID', operator: '==', value: '{{PEDIDOS.FUNCIONARIO_ID}}' }],
+            actionSubject: 'Pedido {{PEDIDOS.ID}}', actionBody: 'Olá', emailTemplate: 'modern',
+          } },
+        ],
+        edges: [{ source: 't', target: 'a' }],
+      },
+    } as any])
+    await core.processEvent('PEDIDOS', 'INSERT', eventRow, null)
+    return { queries, mails }
+  }
+
+  it('linha com chaves em minúsculas (como o Agente entrega): o filtro acha o funcionário e o e-mail sai', async () => {
+    const { queries, mails } = await runOracle({ id: 'p1', funcionario_id: 'f1' })
+    expect(queries[0]).toEqual({ sql: 'SELECT * FROM "FUNCIONARIOS" WHERE "ID" = :1', params: ['f1'] })
+    expect(mails).toHaveLength(1)
+    expect(mails[0].to).toBe('agtech@x.com')
+    expect(mails[0].subject).toBe('Pedido p1')
+  })
+
+  it('linha com chaves em MAIÚSCULAS (como o Oracle devolve): o mesmo resultado', async () => {
+    const { queries, mails } = await runOracle({ ID: 'p1', FUNCIONARIO_ID: 'f1' })
+    expect(queries[0].params).toEqual(['f1'])
+    expect(mails.map(m => m.to)).toEqual(['agtech@x.com'])
+  })
+
+  it('o parâmetro nunca vai ao banco como o texto {{...}} sem substituir', async () => {
+    const { queries } = await runOracle({ id: 'p1', funcionario_id: 'f1' })
+    expect(JSON.stringify(queries.map(q => q.params))).not.toContain('{{')
+  })
+})

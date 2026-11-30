@@ -440,6 +440,11 @@ class BpmCore {
     }
   }
 
+  /** Dois nomes de tabela iguais sem depender do caso (o Studio guarda o nome como o banco o tem; no Oracle, em MAIÚSCULAS). */
+  sameName(a, b) {
+    return a !== undefined && a !== null && b !== undefined && b !== null && String(a).toLowerCase() === String(b).toLowerCase()
+  }
+
   /** Valor de um campo do registro (o banco pode devolver a coluna em outra caixa, como no Oracle). */
   rowField(row, name) {
     if (!row || !name) return undefined
@@ -569,7 +574,7 @@ class BpmCore {
       const parts = match[1].split('.')
       if (parts.length === 2) {
         const table = parts[0]
-        if (table !== triggerTable && table !== actionTable && table !== 'webhook' && table !== 'sistema' && table !== 'usuario' && table !== 'aprovacao' && !(this.runCtx.getStore() && this.runCtx.getStore().datasets && this.runCtx.getStore().datasets[table])) {
+        if (!this.sameName(table, triggerTable) && !this.sameName(table, actionTable) && table !== 'webhook' && table !== 'sistema' && table !== 'usuario' && table !== 'aprovacao' && !(this.runCtx.getStore() && this.runCtx.getStore().datasets && this.runCtx.getStore().datasets[table])) {
           extraTables.add(table)
         }
       }
@@ -583,17 +588,17 @@ class BpmCore {
         this.log.debug(`[BPM-DEBUG] Tabela '${table}' não é um modelo do projeto: ignorada.`)
         continue
       }
-      let fkName = table.endsWith('s') ? table.slice(0, -1) + '_id' : table + '_id'
+      let fkName = /s$/i.test(table) ? table.slice(0, -1) + '_id' : table + '_id'
 
       // Fallbacks se o fkName padrão não existir em triggerData
-      let fkValue = triggerData ? triggerData[fkName] : null
+      let fkValue = triggerData ? this.rowField(triggerData, fkName) : null
 
       if (!fkValue) {
-        if (triggerData && triggerData[`${table}_id`]) { fkName = `${table}_id`; fkValue = triggerData[fkName] }
-        else if (triggerData && triggerData['id_' + table]) { fkName = 'id_' + table; fkValue = triggerData[fkName] }
-        else if (actionData && actionData[fkName]) { fkValue = actionData[fkName] }
-        else if (actionData && actionData[`${table}_id`]) { fkName = `${table}_id`; fkValue = actionData[fkName] }
-        else if (actionData && actionData['id_' + table]) { fkName = 'id_' + table; fkValue = actionData[fkName] }
+        if (triggerData && this.rowField(triggerData, `${table}_id`)) { fkName = `${table}_id`; fkValue = this.rowField(triggerData, fkName) }
+        else if (triggerData && this.rowField(triggerData, 'id_' + table)) { fkName = 'id_' + table; fkValue = this.rowField(triggerData, fkName) }
+        else if (actionData && this.rowField(actionData, fkName)) { fkValue = this.rowField(actionData, fkName) }
+        else if (actionData && this.rowField(actionData, `${table}_id`)) { fkName = `${table}_id`; fkValue = this.rowField(actionData, fkName) }
+        else if (actionData && this.rowField(actionData, 'id_' + table)) { fkName = 'id_' + table; fkValue = this.rowField(actionData, fkName) }
       }
 
       this.log.debug(`[BPM-DEBUG] Tentando resolver tabela extra '${table}'. Usando fkName='${fkName}'. Valor='${this.verbose ? fkValue : '[omitido]'}'`)
@@ -623,11 +628,13 @@ class BpmCore {
       if (parts.length === 2) {
         const table = parts[0]
         const field = parts[1]
-        if (table === triggerTable && triggerData && triggerData[field] !== undefined) return out(triggerData[field])
-        if (table === actionTable && actionData && actionData[field] !== undefined) return out(actionData[field])
+        // o nome do campo e o da tabela são comparados sem depender do caso: o Studio guarda os nomes como o banco os tem (no Oracle, MAIÚSCULAS)
+        // e a linha pode vir em outra caixa
+        if (this.sameName(table, triggerTable) && triggerData && this.rowField(triggerData, field) !== undefined) return out(this.rowField(triggerData, field))
+        if (this.sameName(table, actionTable) && actionData && this.rowField(actionData, field) !== undefined) return out(this.rowField(actionData, field))
         const special = this.specialVariable(table, field, human)
         if (special !== undefined) return special
-        if (extraData[table] && extraData[table][field] !== undefined) return out(extraData[table][field])
+        if (extraData[table] && this.rowField(extraData[table], field) !== undefined) return out(this.rowField(extraData[table], field))
       }
       return m // Mantém original se não achar
     })
@@ -663,7 +670,7 @@ class BpmCore {
       const field = rule.field
       const operator = rule.operator
       let expectedValue = rule.value
-      let actualValue = (triggerData || {})[field]
+      let actualValue = this.rowField(triggerData || {}, field)
       // "<nome>.total" = quantidade de linhas do resultado de uma ação Consultar dados desta execução
       const dsMatch = /^([a-z][a-z0-9_]*)\.total$/.exec(String(field))
       if (dsMatch) {
@@ -1229,7 +1236,7 @@ class BpmCore {
         const recipientType = data.emailRecipientType || 'system'
 
         if (recipientType === 'table' && targetRow && data.actionEmailField) {
-          to = targetRow[data.actionEmailField]
+          to = this.rowField(targetRow, data.actionEmailField)
         } else if (recipientType === 'custom') {
           to = await this.replaceVariables(data.customEmailField, triggerTable, triggerData)
         } else if (recipientType === 'system') {
