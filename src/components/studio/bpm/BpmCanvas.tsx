@@ -83,6 +83,10 @@ interface BpmCanvasProps {
   initialWorkflows?: any[];
   initialModels?: any[];
   initialViews?: any[];
+  /** enums, relações e perfis da plataforma, lidos pelo servidor (o navegador de um usuário final não os enxerga) */
+  initialEnums?: any[];
+  initialRelations?: any[];
+  initialRoles?: any[];
   /** dono/desenvolvedor exclui qualquer fluxo; o usuário final com a permissão "Automações" só exclui RASCUNHO (o servidor também confere) */
   canDelete?: boolean;
 }
@@ -98,6 +102,9 @@ function BpmCanvasContent({
   initialWorkflows = [],
   initialModels = [],
   initialViews = [],
+  initialEnums = [],
+  initialRelations = [],
+  initialRoles = [],
   canDelete = true
 }: BpmCanvasProps) {
   const { t } = useI18n();
@@ -139,7 +146,10 @@ function BpmCanvasContent({
   } = useBpmMetadata({
     project,
     initialViews,
-    initialModels
+    initialModels,
+    initialEnums,
+    initialRelations,
+    initialRoles
   });
 
   const {

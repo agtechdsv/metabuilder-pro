@@ -60,14 +60,16 @@ export function useBpmEmailActions({
 
       if (authConfig.sync_legacy_groups && authConfig.db_table_name) {
         let sql = ''
+        // texto de uma coluna nos dois dialetos: CAST(... AS text) é do PostgreSQL (no Oracle dá ORA-00902); o Oracle usa TO_CHAR
+        const asText = (col: string) => (project?.db_type === 'oracle' ? `TO_CHAR(${col})` : `CAST(${col} AS text)`)
         if (authConfig.db_user_groups_type === 'n_to_n') {
           const urTable = authConfig.db_user_roles_table
           const userCol = authConfig.db_user_roles_user_id_column
           const roleCol = authConfig.db_user_roles_role_id_column
-          sql = `SELECT u.* FROM "${authConfig.db_table_name}" u INNER JOIN "${urTable}" ur ON CAST(u."${pkField}" AS text) = CAST(ur."${userCol}" AS text) WHERE CAST(ur."${roleCol}" AS text) = '${grupo.id}'`
+          sql = `SELECT u.* FROM "${authConfig.db_table_name}" u INNER JOIN "${urTable}" ur ON ${asText(`u."${pkField}"`)} = ${asText(`ur."${userCol}"`)} WHERE ${asText(`ur."${roleCol}"`)} = '${grupo.id}'`
         } else {
           const roleCol = authConfig.db_user_role_column
-          sql = `SELECT * FROM "${authConfig.db_table_name}" WHERE CAST("${roleCol}" AS text) = '${grupo.id}'`
+          sql = `SELECT * FROM "${authConfig.db_table_name}" WHERE ${asText(`"${roleCol}"`)} = '${grupo.id}'`
         }
 
         const schemaName = currentModel?.db_schema_name || 'public'

@@ -325,3 +325,28 @@ describe('Oracle: nomes de tabela e campo em MAIÚSCULAS no fluxo, linha do even
     expect(JSON.stringify(queries.map(q => q.params))).not.toContain('{{')
   })
 })
+
+describe('Studio de automações em Oracle e para usuário final (roteiro, 30/11/2026)', () => {
+  const read = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../../../', p), 'utf8')
+
+  it('membros do grupo: o SQL do Studio usa TO_CHAR no Oracle (CAST AS text dava ORA-00902) e CAST no PostgreSQL', () => {
+    const src = read('src/components/studio/bpm/hooks/useBpmEmailActions.ts')
+    expect(src).toContain("project?.db_type === 'oracle' ? `TO_CHAR(${col})` : `CAST(${col} AS text)`")
+    // nenhum CAST fixo sobrou na montagem do SQL dos usuários do grupo
+    expect(src).not.toMatch(/sql = `[^`]*CAST\(/)
+  })
+
+  it('a página das automações entrega enums, relações, perfis e o dialeto pelo servidor (o navegador do usuário final não os enxerga)', () => {
+    const page = read('src/app/[workspace_slug]/[project_slug]/automations/page.tsx')
+    expect(page).toMatch(/project_enumerations/)
+    expect(page).toMatch(/initialEnums=\{enumsRes\.data \|\| \[\]\}/)
+    expect(page).toMatch(/initialRoles=\{rolesRes\.data \|\| \[\]\}/)
+    expect(page).toMatch(/\(project as any\)\.db_type = projectDbType/)
+  })
+
+  it('a leitura do navegador não apaga o que o servidor entregou (lista vazia é ignorada)', () => {
+    const hook = read('src/components/studio/bpm/hooks/useBpmMetadata.ts')
+    expect(hook).toMatch(/if \(data && data\.length > 0\) setEnums\(data\)/)
+    expect(hook).toMatch(/useState<any\[\]>\(initialEnums\)/)
+  })
+})

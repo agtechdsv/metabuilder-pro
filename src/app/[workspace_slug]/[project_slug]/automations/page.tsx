@@ -203,7 +203,9 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
   }
 
   // 5. Dados para o editor (modelos com campos e casos de uso com botões; pelo servidor, para evitar o RLS no navegador)
-  const [modelsRes, viewsRes] = await Promise.all([
+  // Enums, relações e perfis da plataforma vêm daqui (chave de serviço), não do navegador: o navegador de um usuário final do app não tem
+  // login de membro e a regra de acesso devolveria listas vazias (o combo "Usar enum" ficava sem opções). Tudo depois da checagem de acesso acima.
+  const [modelsRes, viewsRes, enumsRes, relationsRes, rolesRes, dbTypeRes] = await Promise.all([
     supabase
       .from('models')
       .select('*, fields(*)')
@@ -212,8 +214,15 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
       .from('ui_views')
       .select('id, name, layout_config, view_type, model_id')
       .eq('project_id', project.id)
-      .eq('view_type', 'advanced_use_case')
+      .eq('view_type', 'advanced_use_case'),
+    supabase.from('project_enumerations').select('*').eq('project_id', project.id),
+    supabase.from('relations').select('*').eq('project_id', project.id),
+    supabase.from('project_roles').select('*').eq('project_id', project.id),
+    supabase.from('projects').select('db_type').eq('id', project.id).maybeSingle(), // coluna pode não existir ainda: erro = segue como PostgreSQL
   ]);
+  // dialeto do banco do cliente: o editor monta SQL para o Agente conforme ele
+  const projectDbType = String((dbTypeRes as any)?.data?.db_type || '').toLowerCase()
+  if (projectDbType) (project as any).db_type = projectDbType
 
   const initialModels = modelsRes.data || [];
   const initialViews = viewsRes.data || [];
@@ -240,6 +249,9 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
         initialWorkflows={initialWorkflows}
         initialModels={initialModels}
         initialViews={initialViews}
+        initialEnums={enumsRes.data || []}
+        initialRelations={relationsRes.data || []}
+        initialRoles={rolesRes.data || []}
       />
     </div>
   );

@@ -5,12 +5,18 @@ interface UseBpmMetadataProps {
   project: any
   initialViews: any[]
   initialModels: any[]
+  initialEnums?: any[]
+  initialRelations?: any[]
+  initialRoles?: any[]
 }
 
 export function useBpmMetadata({
   project,
   initialViews,
-  initialModels
+  initialModels,
+  initialEnums = [],
+  initialRelations = [],
+  initialRoles = []
 }: UseBpmMetadataProps) {
   const supabase = createClient()
   const projectId = project?.id
@@ -19,14 +25,14 @@ export function useBpmMetadata({
   const [dbModels, setDbModels] = useState<any[]>(initialModels)
   const [dbFields, setDbFields] = useState<any[]>(() => initialModels.flatMap(m => m.fields || []))
   
-  const [enums, setEnums] = useState<any[]>([])
-  const [relations, setRelations] = useState<any[]>([])
-  const [roles, setRoles] = useState<any[]>([])
+  const [enums, setEnums] = useState<any[]>(initialEnums)
+  const [relations, setRelations] = useState<any[]>(initialRelations)
+  const [roles, setRoles] = useState<any[]>(initialRoles)
 
   // Santo Graal: os relacionamentos reais do projeto (tabela relations)
   useEffect(() => {
     if (!projectId) return
-    supabase.from('relations').select('*').eq('project_id', projectId).then(({ data }: any) => { if (data) setRelations(data) })
+    supabase.from('relations').select('*').eq('project_id', projectId).then(({ data }: any) => { if (data && data.length > 0) setRelations(data) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
 
@@ -37,7 +43,8 @@ export function useBpmMetadata({
         .from('project_enumerations')
         .select('*')
         .eq('project_id', projectId)
-      if (data) setEnums(data)
+      // só substitui se vier algo: sem login de membro a leitura volta vazia e não pode apagar o que o servidor já entregou
+      if (data && data.length > 0) setEnums(data)
     }
     fetchEnums()
   }, [projectId])
@@ -118,7 +125,7 @@ export function useBpmMetadata({
         }
       } else {
         const { data: dbRoles } = await supabase.from('project_roles').select('*').eq('project_id', project.id)
-        if (dbRoles && !unmounted) setRoles(dbRoles)
+        if (dbRoles && dbRoles.length > 0 && !unmounted) setRoles(dbRoles)
       }
     }
     

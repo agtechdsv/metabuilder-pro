@@ -4,6 +4,8 @@ Primeiro passo da **onda 1** de `docs/bpm-plano-evolucao.md` (item 3.1). Escopo:
 
 **Legenda:** ☑ implementado e coberto por teste com banco de mentira · ☐ não feito · ⚠ implementado, mas só vale depois do **roteiro no seu Oracle real** (não há Oracle aqui para rodar).
 
+**Roteiro no Oracle real (30/11/2026): passos 1 a 4 aprovados; 5 a 10 pendentes. Achados do teste, corrigidos na sequência: variáveis `{{TABELA.CAMPO}}` por maiúsculas (1.0.23); combo "Usar enum" vazio para usuário final e SQL `CAST ... AS text` dos membros do grupo (ORA-00902).**
+
 **Situação em 29/11/2026:** itens A, B e C implementados (☑), com 21 testes novos em `src/lib/bpm/__tests__/oracleParity.test.ts`. **Nada foi executado contra um Oracle de verdade**: o critério de pronto da onda continua sendo o roteiro de Aprovação e o de gatilhos passando no projeto Oracle do dono.
 
 ## Resumo
@@ -72,10 +74,10 @@ Release da IDE (CLI) primeiro; o servidor já aceita. Esta onda mexe só no Agen
 
 Pré-requisito: Oracle 12c ou superior (as colunas `IDENTITY`), projeto Oracle com as mesmas tabelas e usuários de teste do PostgreSQL, e o Agente novo (`node index.js` em `cli/`, ou o `.exe` depois de `npm run build`).
 
-1. **Conectar** o Agente ao Oracle: o console deve mostrar o motor de automação carregando os fluxos (antes dizia nada).
-2. **Gatilho ao inserir** (um e-mail simples): criar um registro e conferir o e-mail e o `[BPM] Disparando fluxo`.
-3. **Gatilho ao atualizar** (B1): editar um registro: o fluxo precisa disparar (antes nunca disparava em Oracle).
-4. **Gatilho ao excluir** (B2): o fluxo recebe os campos do registro (por exemplo, um e-mail com `{{pedidos.id}}`).
+1. ☑ **Conectar** o Agente ao Oracle (testado em 30/11/2026: motor carregou nos projetos Oracle): o console deve mostrar o motor de automação carregando os fluxos (antes dizia nada).
+2. ☑ **Gatilho ao inserir** (testado em 30/11/2026 no Oracle 26ai Free: pedido criado, `[BPM] Disparando fluxo`, e-mail ao funcionário do pedido recebido). *Revelou e corrigiu um defeito: as variáveis `{{PEDIDOS.CAMPO}}` não eram substituídas por causa de maiúsculas/minúsculas (release 1.0.23).*
+3. ☑ **Gatilho ao atualizar** (B1; testado em 30/11/2026, inclusive com campo restrito De/Para: e-mail "Pedido enviado" recebido; e o gatilho **Antes de salvar (novo)** e **Antes de editar** bloqueando com mensagem, "Um novo pedido não pode começar como Cancelado" e "não pode ser editado pois foi entregue").
+4. ☑ **Gatilho ao excluir** (B2; testado em 30/11/2026: e-mail "Exclusão" com o id do pedido e o nome de quem excluiu).
 5. **Botão** (B4): acionar uma ação personalizada ligada a um fluxo.
 6. **Aprovação** (`docs/automacao-aprovacao-roteiro-teste.md`, Partes 1 e 2): pedido, aprovar, rejeitar, cancelar, "Minhas tarefas". As tabelas `mb_approval_*` precisam existir (rodar o bloco Oracle do script, ou dar permissão de criar).
 7. **E-mail por perfil** ("usuários e grupos do sistema", com um grupo marcado "Enviar para todos"): o `recipients.js` precisa achar os membros.
