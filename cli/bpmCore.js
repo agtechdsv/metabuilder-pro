@@ -1343,6 +1343,20 @@ class BpmCore {
           if (targetNode) queue.push(targetNode)
         }
       }
+      else if (currentNode.type === 'response') {
+        // Resposta / Bloqueio num fluxo SEM validação (botão, "Ao criar/editar/excluir", agendado): não há ação a barrar, então a mensagem vai ao usuário
+        // que acionou (aviso verde; "Bloquear" vira aviso amarelo e interrompe o fluxo). Antes este nó caía no ramo do gatilho e a mensagem se perdia.
+        const d = currentNode.data || {}
+        const allow = d.responseAllowAction !== false
+        const text = htmlToText(await this.replaceVariables(d.responseMessage, triggerTable, triggerData, null, null, true))
+        const store = this.runCtx.getStore()
+        if (text && store && store.messages) store.messages.push({ text, type: allow ? 'success' : 'warning' })
+        if (!allow) continue // bloqueou: o fluxo não segue por esta saída
+        for (const edge of flowData.edges.filter(e => e.source === currentNode.id)) {
+          const targetNode = flowData.nodes.find(n => n.id === edge.target)
+          if (targetNode) queue.push(targetNode)
+        }
+      }
       else if (currentNode.type === 'approval') {
         if (currentNode.__resume) {
           // retomada: segue SÓ pela saída da decisão tomada ("approved" ou "rejected")
