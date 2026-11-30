@@ -1,0 +1,406 @@
+package __GROUP__.bpm;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.support.CronTrigger;
+import org.springframework.stereotype.Service;
+__SECURITY_IMPORTS__
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Automações (BPM) do app Java: liga o motor (BpmEngine, o mesmo comportamento do motor JavaScript) ao banco do app (JdbcTemplate),
+ * ao SMTP da empresa (JavaMail), ao HTTP, ao agendador e à tabela mb_bpm_runs. Os fluxos são um RETRATO (resources/bpm/workflows.json):
+ * o app só muda quando o projeto é exportado de novo.
+ */
+@Service
+public class BpmService {
+
+    private static final Logger log = LoggerFactory.getLogger(BpmService.class);
+    private static final String DIALECT = "__DIALECT__";
+    private static final String[] DDL = __DDL__;
+    private static final Pattern PLACEHOLDER = Pattern.compile("[:$](\\d+)");
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper mapper;
+    private final BpmEngine engine;
+    private final Map<String, String> models = new LinkedHashMap<>();
+    private final List<BpmEngine.Flow> flows = new ArrayList<>();
+    private final ThreadPoolTaskScheduler taskScheduler = new ThreadPoolTaskScheduler();
+    private final ExecutorService executor = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "bpm-evento");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicInteger schedSeq = new AtomicInteger();
+    private final JavaMailSender mail;
+    private final String smtpHost;
+    private final String smtpUser;
+    private final String mailFrom;
+    private final String mailFallback;
+    private final String errorEmail;
+    private final boolean schedulerOn;
+    private final ZoneId zone;
+    private final int retentionDays;
+    private volatile boolean tablesChecked;
+    private volatile BpmPorts.Mail mailPort;
+
+    public BpmService(JdbcTemplate jdbc,
+                      ObjectMapper mapper,
+                      ObjectProvider<JavaMailSender> mailProvider,
+                      @Value("${spring.mail.host:}") String smtpHost,
+                      @Value("${spring.mail.username:}") String smtpUser,
+                      @Value("${app.bpm.mail-from:}") String mailFrom,
+                      @Value("${app.bpm.mail-fallback:}") String mailFallback,
+                      @Value("${app.bpm.error-email:}") String errorEmail,
+                      @Value("${app.bpm.scheduler:on}") String scheduler,
+                      @Value("${app.bpm.timezone:America/Sao_Paulo}") String timezone,
+                      @Value("${app.bpm.runs-retention-days:30}") int retentionDays,
+                      @Value("${app.bpm.verbose:false}") boolean verbose) {
+        this.jdbc = jdbc;
+        this.mapper = mapper;
+        this.mail = mailProvider.getIfAvailable();
+        this.smtpHost = smtpHost == null ? "" : smtpHost.trim();
+        this.smtpUser = smtpUser == null ? "" : smtpUser.trim();
+        this.mailFrom = mailFrom == null ? "" : mailFrom.trim();
+        this.mailFallback = mailFallback == null ? "" : mailFallback.trim();
+        this.errorEmail = errorEmail == null ? "" : errorEmail.trim();
+        this.schedulerOn = !"off".equalsIgnoreCase(scheduler);
+        this.zone = ZoneId.of(timezone == null || timezone.isBlank() ? "America/Sao_Paulo" : timezone);
+        this.retentionDays = Math.max(1, retentionDays);
+        loadSnapshot();
+        this.engine = new BpmEngine(buildPorts(verbose));
+    }
+
+    // ── retrato dos fluxos ──
+
+    private void loadSnapshot() {
+        try (InputStream in = new ClassPathResource("bpm/workflows.json").getInputStream()) {
+            JsonNode root = mapper.readTree(in);
+            root.path("models").fields().forEachRemaining(e -> models.put(e.getKey(), e.getValue().asText()));
+            for (JsonNode w : root.path("workflows")) flows.add(new BpmEngine.Flow(w.path("id").asText(), w.path("name").asText(), w.path("flow_data")));
+        } catch (Exception e) {
+            log.error("[BPM] Não foi possível ler bpm/workflows.json: {}", e.getMessage());
+        }
+    }
+
+    @PostConstruct
+    void start() {
+        taskScheduler.setPoolSize(2);
+        taskScheduler.setThreadNamePrefix("bpm-agenda-");
+        taskScheduler.setDaemon(true);
+        taskScheduler.initialize();
+        engine.setWorkflows(flows);
+        if (schedulerOn) {
+            // limpeza diária do histórico de execuções
+            taskScheduler.scheduleWithFixedDelay(this::cleanup, Instant.now().plusSeconds(30), Duration.ofDays(1));
+        }
+    }
+
+    @PreDestroy
+    void stop() {
+        engine.clearScheduledJobs();
+        taskScheduler.shutdown();
+        executor.shutdownNow();
+    }
+
+    // ── portas do motor ──
+
+    private BpmPorts buildPorts(boolean verbose) {
+        BpmPorts p = new BpmPorts();
+        p.verbose = verbose;
+        p.reportExecutor = executor;
+        p.log = new BpmPorts.Log() {
+            public void info(String m) { log.info(m); }
+            public void warn(String m) { log.warn(m); }
+            public void error(String m) { log.error(m); }
+            public void debug(String m) { log.debug(m); }
+        };
+        p.db = new BpmPorts.Db() {
+            public String dialect() { return DIALECT; }
+            public List<Map<String, Object>> query(String sql, List<Object> params) { return run(sql, params); }
+        };
+        p.models = new BpmPorts.Models() {
+            public String tableOf(String id) { return models.get(id); }
+            public boolean isKnownTable(String t) { return models.containsValue(t); }
+        };
+        p.http = this::httpRequest;
+        // sem SMTP configurado o motor registra "e-mail não configurado" e o fluxo segue
+        if (mail != null && !smtpHost.isEmpty()) p.mail = new BpmPorts.Mail() {
+            public void send(String to, String subject, String body, String template) throws Exception {
+                MimeMessage msg = mail.createMimeMessage();
+                MimeMessageHelper h = new MimeMessageHelper(msg, "UTF-8");
+                String from = !mailFrom.isEmpty() ? mailFrom : smtpUser;
+                if (!from.isEmpty()) h.setFrom(from);
+                h.setTo(to.split("\\s*,\\s*"));
+                h.setSubject(subject);
+                h.setText(BpmEmailTemplates.wrap(template, body), true);
+                mail.send(msg);
+            }
+            public String fallbackTo() { return !mailFallback.isEmpty() ? mailFallback : smtpUser; }
+        };
+        this.mailPort = p.mail;
+        p.runs = this::report;
+        p.scheduler = (cron, fn) -> {
+            if (!schedulerOn) return () -> { };
+            int seq = schedSeq.incrementAndGet();
+            // só uma instância executa cada disparo (trava na tabela mb_bpm_locks)
+            ScheduledFuture<?> f = taskScheduler.schedule(() -> {
+                String key = "sched#" + seq + ":" + cron + ":" + LocalDateTime.now(zone).truncatedTo(ChronoUnit.MINUTES);
+                if (acquireLock(key)) fn.run();
+            }, new CronTrigger("0 " + cron, zone));
+            return () -> f.cancel(false);
+        };
+        return p;
+    }
+
+    /** $1/:1 viram "?" e os valores seguem a ordem em que os marcadores aparecem no texto. */
+    static String toJdbc(String sql, List<Object> params, List<Object> out) {
+        Matcher m = PLACEHOLDER.matcher(sql);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            out.add(params.get(Integer.parseInt(m.group(1)) - 1));
+            m.appendReplacement(sb, "?");
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private List<Map<String, Object>> run(String sql, List<Object> params) {
+        List<Object> args = new ArrayList<>();
+        String jdbcSql = toJdbc(sql, params == null ? new ArrayList<>() : params, args);
+        PreparedStatementSetter setter = ps -> {
+            for (int i = 0; i < args.size(); i++) {
+                Object v = args.get(i);
+                if (v == null) ps.setNull(i + 1, Types.NULL);
+                // PostgreSQL: texto sem tipo, para o servidor converter conforme a coluna (inteiro, data, uuid...), como o driver do Node faz
+                else if (v instanceof String && "postgres".equals(DIALECT)) ps.setObject(i + 1, v, Types.OTHER);
+                else ps.setObject(i + 1, v);
+            }
+        };
+        if (jdbcSql.trim().regionMatches(true, 0, "SELECT", 0, 6)) {
+            return jdbc.query(jdbcSql, setter, new ColumnMapRowMapper());
+        }
+        jdbc.update(jdbcSql, setter);
+        return new ArrayList<>();
+    }
+
+    private int httpRequest(String method, String url, Map<String, String> headers, Object data, int timeoutMs) throws Exception {
+        try {
+            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMillis(timeoutMs));
+            boolean hasType = false;
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                b.header(e.getKey(), e.getValue());
+                if (e.getKey().equalsIgnoreCase("content-type")) hasType = true;
+            }
+            HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.noBody();
+            if (data != null) {
+                if (data instanceof String) body = HttpRequest.BodyPublishers.ofString((String) data);
+                else {
+                    body = HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(data));
+                    if (!hasType) b.header("Content-Type", "application/json");
+                }
+            }
+            HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofMillis(timeoutMs)).build();
+            HttpResponse<Void> res = client.send(b.method(method, body).build(), HttpResponse.BodyHandlers.discarding());
+            if (res.statusCode() < 200 || res.statusCode() > 299) throw new BpmPorts.HttpException("HTTP " + res.statusCode(), res.statusCode());
+            return res.statusCode();
+        } catch (BpmPorts.HttpException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BpmPorts.HttpException(e.getMessage() == null ? e.toString() : e.getMessage(), 0);
+        }
+    }
+
+    // ── tabelas de apoio (criadas sozinhas) ──
+
+    private void ensureTables() {
+        if (tablesChecked) return;
+        synchronized (this) {
+            if (tablesChecked) return;
+            // já existem (npm run db:setup / db/automacoes.sql / o DBA)? então não tenta criar: criar exige permissão que o usuário do app costuma não ter
+            try {
+                jdbc.queryForList("SELECT 1 FROM mb_bpm_runs WHERE 1 = 0");
+                jdbc.queryForList("SELECT 1 FROM mb_bpm_locks WHERE 1 = 0");
+            } catch (Exception missing) {
+                for (String ddl : DDL) {
+                    try {
+                        jdbc.execute(ddl);
+                    } catch (Exception e) {
+                        String m = String.valueOf(e.getMessage());
+                        if (m.contains("ORA-00955") || m.contains("already exists")) continue;
+                        throw new IllegalStateException("Não foi possível criar as tabelas das automações (mb_bpm_runs e mb_bpm_locks): " + m
+                            + ". Crie-as uma vez com o arquivo db/automacoes.sql, executado no banco por um usuário que possa criar tabelas.", e);
+                    }
+                }
+            }
+            tablesChecked = true;
+        }
+    }
+
+    private boolean acquireLock(String name) {
+        try {
+            ensureTables();
+            jdbc.update("INSERT INTO mb_bpm_locks (name) VALUES (?)", name);
+            return true;
+        } catch (Exception e) {
+            return false; // outra instância já pegou o disparo (ou a tabela não existe)
+        }
+    }
+
+    private void cleanup() {
+        try {
+            ensureTables();
+            if ("oracle".equals(DIALECT)) {
+                jdbc.update("DELETE FROM mb_bpm_runs WHERE started_at < SYSTIMESTAMP - NUMTODSINTERVAL(?, 'DAY')", retentionDays);
+                jdbc.update("DELETE FROM mb_bpm_locks WHERE created_at < SYSTIMESTAMP - NUMTODSINTERVAL(1, 'DAY')");
+            } else {
+                jdbc.update("DELETE FROM mb_bpm_runs WHERE started_at < now() - make_interval(days => ?)", retentionDays);
+                jdbc.update("DELETE FROM mb_bpm_locks WHERE created_at < now() - interval '1 day'");
+            }
+        } catch (Exception e) {
+            log.error("[BPM] Limpeza do histórico falhou: {}", e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void report(Map<String, Object> r) throws Exception {
+        ensureTables();
+        String details = mapper.writeValueAsString(r.get("details"));
+        String err = r.get("error_message") == null ? null : String.valueOf(r.get("error_message"));
+        String sql = "INSERT INTO mb_bpm_runs (workflow_id, workflow_name, status, trigger_source, started_at, finished_at, duration_ms, error_message, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+            + ("oracle".equals(DIALECT) ? "?" : "?::jsonb") + ")";
+        jdbc.update(sql, r.get("workflow_id"), r.get("workflow_name"), r.get("status"), r.get("trigger_source"),
+            Timestamp.from(Instant.parse(String.valueOf(r.get("started_at")))), Timestamp.from(Instant.parse(String.valueOf(r.get("finished_at")))),
+            r.get("duration_ms"), err == null ? null : (err.length() > 2000 ? err.substring(0, 2000) : err), details);
+        if (!"success".equals(r.get("status")) && !errorEmail.isEmpty() && mailPort != null) {
+            try {
+                mailPort.send(errorEmail, "Falha na automação: " + r.get("workflow_name"),
+                    "O fluxo \"" + r.get("workflow_name") + "\" terminou com status " + r.get("status") + ".<br/>" + (err == null ? "" : err), "alert");
+            } catch (Exception e) {
+                log.error("[BPM] Não foi possível enviar o aviso de falha: {}", e.getMessage());
+            }
+        }
+    }
+
+    // ── quem agiu ──
+
+    private BpmEngine.Actor actor() {
+__ACTOR_BODY__
+    }
+
+    // ── API usada pelos controladores ──
+
+    /** "Antes de criar/editar/excluir": pode bloquear (success=false, error=mensagem) ou mudar os dados. */
+    public BpmEngine.SyncResult before(String table, String type, Map<String, Object> row, Map<String, Object> oldRow) {
+        return engine.processSyncEvent(table, "BEFORE_" + type, row, oldRow, actor());
+    }
+
+    /** "Ao criar/editar/excluir": depois de gravar, sem atrasar nem derrubar a gravação. */
+    public void after(String table, String type, Map<String, Object> row, Map<String, Object> oldRow) {
+        BpmEngine.Actor a = actor(); // lido já, na própria requisição; o fluxo roda depois
+        executor.execute(() -> {
+            try {
+                engine.processEvent(table, type, row, oldRow, a);
+            } catch (Exception e) {
+                log.error("[BPM] Erro ao processar {}: {}", type, e.getMessage());
+            }
+        });
+    }
+
+    /** O registro como está no banco agora (com o que o banco preencheu); sem achar, vale o `fallback`. */
+    public Map<String, Object> reload(String table, String pkColumn, Object pk, Map<String, Object> fallback) {
+        if (pkColumn == null || pk == null) return fallback;
+        try {
+            String sql = "oracle".equals(DIALECT)
+                ? "SELECT * FROM \"" + table + "\" WHERE \"" + pkColumn + "\" = :1 FETCH FIRST 1 ROWS ONLY"
+                : "SELECT * FROM \"" + table + "\" WHERE \"" + pkColumn + "\" = $1 LIMIT 1";
+            List<Object> p = new ArrayList<>();
+            p.add(pk instanceof Number ? pk : String.valueOf(pk));
+            List<Map<String, Object>> rows = run(sql, p);
+            return rows.isEmpty() ? fallback : rows.get(0);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    /** Botão ligado a fluxos: cada fluxo roda com a tabela do próprio gatilho. */
+    public List<BpmEngine.UserMessage> custom(List<String> workflowIds, Map<String, Object> row) {
+        List<BpmEngine.UserMessage> out = new ArrayList<>();
+        for (String id : workflowIds) {
+            for (BpmEngine.Flow flow : flows) {
+                if (!flow.id.equals(id)) continue;
+                String table = "";
+                for (JsonNode n : flow.data.path("nodes")) {
+                    if ("trigger".equals(n.path("type").asText())) {
+                        String t = models.get(n.path("data").path("triggerModelId").asText());
+                        table = t == null ? "" : t;
+                        break;
+                    }
+                }
+                List<String> one = new ArrayList<>();
+                one.add(id);
+                out.addAll(engine.processCustomAction(one, table, row, actor()));
+            }
+        }
+        return out;
+    }
+
+    public void webhook(String workflowId, Map<String, Object> data) {
+        engine.processWebhook(workflowId, data);
+    }
+
+    /** O gatilho de webhook de entrada do fluxo (segredo guardado só como hash SHA-256). */
+    public Map<String, String> findWebhook(String workflowId) {
+        for (BpmEngine.Flow flow : flows) {
+            if (!flow.id.equals(workflowId)) continue;
+            for (JsonNode n : flow.data.path("nodes")) {
+                if (!"trigger".equals(n.path("type").asText())) continue;
+                JsonNode raw = n.path("data").path("triggerType");
+                boolean hook = false;
+                if (raw.isArray()) { for (JsonNode t : raw) if ("webhook".equalsIgnoreCase(t.asText())) hook = true; }
+                else if ("webhook".equalsIgnoreCase(raw.asText())) hook = true;
+                if (!hook) continue;
+                Map<String, String> out = new LinkedHashMap<>();
+                out.put("secretHash", n.path("data").path("triggerWebhookSecretHash").isTextual() ? n.path("data").path("triggerWebhookSecretHash").asText() : null);
+                out.put("method", "GET".equalsIgnoreCase(n.path("data").path("triggerWebhookMethod").asText("POST")) ? "GET" : "POST");
+                return out;
+            }
+        }
+        return null;
+    }
+}

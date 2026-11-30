@@ -1,5 +1,6 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { getReferencingFields } from '../layers/actions'
+import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { javaNeedsAccess, generateJavaAccess, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
 
 /** Segredo aleatório de 256 bits, único por exportação: o app exportado nunca sai com uma chave igual à de outro projeto. */
@@ -87,6 +88,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
     generateJavaAccess(ast, files, basePkg, groupId)
     if (ast.jwtEnabled) files.set(`${basePkg}/security/JwtFilter.java`, jwtFilterWithUser(groupId))
   }
+  // automações (BPM): motor em Java, ligação ao Spring, retrato dos fluxos e ganchos nos controladores
+  generateJavaBpm(ast, files, basePkg, groupId)
   if (ast.generateMigrations) generateMigrationFiles(ast, files)
   // com regras de acesso os serviços dependem do usuário da requisição: os testes de exemplo (que montam o serviço sem ele) não são gerados
   if ((ast.generateServiceTests || ast.generateControllerTests) && !javaNeedsAccess(ast)) generateTestFiles(ast, files, groupId)
@@ -1233,6 +1236,8 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
   const pathType = isComposite ? 'String' : pkType
   const keyExpr = isComposite ? `${model.name}Id.parse(id)` : 'id'
   const pkColumns = (isComposite ? getPkFields(model) : [getEffectivePkField(model)]).filter(Boolean).map(f => (f as FieldNode).dbColumn)
+  // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos
+  const bpmParts = javaBpmHooked(ast, model) ? javaBpmControllerParts(groupId, model, pkColumns) : null
   const childModelOf = (out: OutgoingSubResourceDef) => ast.models.find(m => m.name === out.childModelName)
   const childFkType = (out: OutgoingSubResourceDef) => {
     const f = ast.models.find(m => m.name === out.childModelName)?.fields.find(x => x.dbColumn === out.fkField)
@@ -1261,7 +1266,8 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
     `import org.springframework.web.bind.annotation.*;`,
     `import java.util.HashMap;`,
     `import java.util.Map;`,
-    (!isComposite ? pkImport(pkType) : ``)
+    (!isComposite ? pkImport(pkType) : ``),
+    ...(bpmParts ? bpmParts.imports : [])
   ].filter(Boolean).join('\n')
 
   const searchEndpoint = `
@@ -1307,11 +1313,11 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
   const updateGuard = model.canUpdate === false ? deny('Esta tabela não permite editar registros.') : ''
   const deleteGuard = model.canDelete === false ? deny('Esta tabela não permite excluir registros.') : ''
 
-  const createBody = createGuard || `        return ResponseEntity.status(201).body(service.save(entity));\n`
+  const createBody = createGuard || (bpmParts ? bpmParts.createBody : `        return ResponseEntity.status(201).body(service.save(entity));\n`)
   const guarded = javaNeedsAccess(ast)
   // colunas de auditoria: quem/quando é do servidor, o que a tela mandar nelas é descartado
   const auditCols = auditColumnNames(model)
-  const updateBody = updateGuard || `        if (!body.isObject()) return ResponseEntity.badRequest().body(Map.of("message", "Corpo inválido: esperado um objeto JSON."));
+  const updateBody = updateGuard || (bpmParts ? bpmParts.updateBody([...pkColumns, ...(guarded ? auditCols : [])], keyExpr, guarded) : `        if (!body.isObject()) return ResponseEntity.badRequest().body(Map.of("message", "Corpo inválido: esperado um objeto JSON."));
         var existing = service.findById(${keyExpr});
         if (existing.isEmpty()) return ResponseEntity.notFound().build();
         // atualização parcial: só as colunas enviadas mudam (o resto do registro é mantido); a chave vem sempre da URL
@@ -1319,11 +1325,11 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
 ${[...pkColumns, ...(guarded ? auditCols : [])].map(c => `        patch.remove("${c}");`).join('\n')}
         mapper.readerForUpdating(existing.get()).readValue(patch);
         return ResponseEntity.ok(service.${guarded ? 'update' : 'save'}(existing.get()));
-`
+`)
   // com regras: só apaga o que o usuário enxerga (fora do acesso, é como se não existisse)
-  const deleteBody = deleteGuard || `${guarded ? `        if (service.findById(${keyExpr}).isEmpty()) return ResponseEntity.notFound().build();\n` : ''}        service.delete(${keyExpr});
+  const deleteBody = deleteGuard || (bpmParts ? bpmParts.deleteBody(keyExpr, guarded) : `${guarded ? `        if (service.findById(${keyExpr}).isEmpty()) return ResponseEntity.notFound().build();\n` : ''}        service.delete(${keyExpr});
         return ResponseEntity.noContent().build();
-`
+`)
 
   return `package ${groupId}.controllers;
 
@@ -1338,7 +1344,7 @@ public class ${model.name}Controller {
     private final ${model.name}Service service;
     private final ObjectMapper mapper;
 ${outgoingSubResources.map(out => `    private final ${out.childModelName}Service ${toCamelCase(out.childModelName)}Service;`).join('\n')}
-
+${bpmParts ? bpmParts.field + '\n' : ''}${bpmParts ? bpmParts.helpers : ''}
     @GetMapping
     public ResponseEntity<Page<${model.name}>> list(
             @RequestParam Map<String, String> allParams,
@@ -1379,7 +1385,7 @@ ${searchEndpoint}${incomingEndpoints}${outgoingEndpoints}
     }
 
     @PostMapping
-    public ResponseEntity<?> create(@RequestBody @Valid ${model.name} entity) {
+    public ResponseEntity<?> create(@RequestBody @Valid ${model.name} entity)${bpmParts ? ' throws Exception' : ''} {
 ${createBody}    }
 
     @PutMapping("/{id}")
@@ -1389,7 +1395,7 @@ ${createBody}    }
 ${updateBody}    }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@PathVariable ${pathType} id) {
+    public ResponseEntity<?> delete(@PathVariable ${pathType} id)${bpmParts ? ' throws Exception' : ''} {
 ${deleteBody}    }
 }
 `

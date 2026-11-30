@@ -13,7 +13,9 @@ const triggerTypesOf = (node: any): string[] => {
 }
 
 export function bpmSupported(dbStack: DbType, backendStack: BackendStack | undefined): boolean {
-  return (dbStack === 'postgres' || dbStack === 'oracle') && (backendStack ?? 'nodejs') === 'nodejs'
+  // Node e Java Spring (o motor em Java é o porte do motor JavaScript, conferido pelas mesmas fixtures); só PostgreSQL e Oracle
+  const backend = backendStack ?? 'nodejs'
+  return (dbStack === 'postgres' || dbStack === 'oracle') && (backend === 'nodejs' || backend === 'java-spring')
 }
 
 /** Nome da tabela como o app a usa nas consultas (sem o schema). */

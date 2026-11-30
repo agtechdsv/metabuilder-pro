@@ -1,5 +1,7 @@
 import { AppAST, ModelNode } from '../ast'
 import { generateRoutes } from '../layers/routes'
+import { javaBpmHooked, applyJavaBpmRestWrappers, patchJavaBpmCustomActions } from './java-spring-bpm'
+import { patchBpmForm } from '../layers/bpm'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
 import { generateActions } from '../layers/actions'
 import { generateComponents } from '../layers/components'
@@ -45,6 +47,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
     let actionContent = generateRestActions(model, ast.dbStack === 'oracle')
     // gestão de acesso: quem só tem leitura nas telas da tabela não grava (o servidor do frontend recusa antes de chamar a API)
     if (ast.accessAdmin) actionContent = applyWriteGuard(actionContent, model)
+    // automações (BPM): a mensagem de um "Antes de..." que bloqueia volta como resultado (o Next esconde a de um erro lançado)
+    if (javaBpmHooked(ast, model)) actionContent = applyJavaBpmRestWrappers(actionContent, model)
     const fileKeys = new Set<string>()
     if (model.dbTable) {
       fileKeys.add(model.dbTable.toLowerCase().trim())
@@ -104,6 +108,10 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   if (secretLine) {
     files.set('frontend/.env.local', `${files.get('frontend/.env.local') ?? ''}# Assina a sessão de login do app. Em produção defina esta variável no ambiente de hospedagem (nunca a publique).\n${secretLine}\n${(tempFiles.get('.env.local') || '').split('\n').filter(l => l.startsWith('LDAP_')).map(l => l + '\n').join('')}`)
   }
+
+  // automações (BPM): o formulário mostra a mensagem do bloqueio e o botão ligado a fluxo chama a API
+  patchBpmForm(ast, files)
+  patchJavaBpmCustomActions(ast, files)
 
   // 8. tsconfig.json, tailwind, next.config, postcss, etc.
   generateFrontendConfigFiles(ast, files)

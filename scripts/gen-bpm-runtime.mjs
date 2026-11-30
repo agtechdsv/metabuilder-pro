@@ -23,6 +23,10 @@ export const BPM_RUNTIME_FILES = [
 export const BPM_JAVA_FILES = [
   ['BpmPorts.java', 'src/lib/bpm/java/BpmPorts.java'],
   ['BpmEngine.java', 'src/lib/bpm/java/BpmEngine.java'],
+  // ligação ao Spring (precisa de Spring, Jackson e JavaMail; tem marcadores __X__ que o gerador preenche)
+  ['BpmEmailTemplates.java', 'src/lib/bpm/java/BpmEmailTemplates.java'],
+  ['BpmService.java', 'src/lib/bpm/java/BpmService.java'],
+  ['BpmController.java', 'src/lib/bpm/java/BpmController.java'],
 ]
 
 const read = rel => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')

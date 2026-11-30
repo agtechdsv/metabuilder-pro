@@ -54,8 +54,8 @@ export function bpmLinkedFlowIds(ast: AppAST): string[] {
   return [...found].sort()
 }
 
-const BUTTON_IMPORT = "import { runBpmAction } from '@/app/actions/bpm'\n"
-const BUTTON_BRANCH = `    // botão ligado a fluxos de automação (BPM): roda no servidor do app e recarrega a tela
+export const BUTTON_IMPORT = "import { runBpmAction } from '@/app/actions/bpm'\n"
+export const BUTTON_BRANCH = `    // botão ligado a fluxos de automação (BPM): roda no servidor do app e recarrega a tela
     if (action.linkedBpmWorkflows && action.linkedBpmWorkflows.length > 0) {
       runBpmAction(action.linkedBpmWorkflows, item?.id)
         .then(() => router.refresh())
@@ -69,7 +69,7 @@ const BUTTON_BRANCH = `    // botão ligado a fluxos de automação (BPM): roda 
  * Formulário: um "Antes de criar/editar" que bloqueia devolve { __bpmError: mensagem } (em produção o Next esconde a mensagem de um erro lançado
  * numa action); o formulário passa a mostrar essa mensagem no aviso de erro. Só mexe quando alguma tabela tem gatilho.
  */
-function patchBpmForm(ast: AppAST, files: Map<string, string>) {
+export function patchBpmForm(ast: AppAST, files: Map<string, string>) {
   if (!ast.bpm || ast.bpm.hookedTables.length === 0) return
   for (const [path, src] of files) {
     if (!path.endsWith('.tsx') || !src.includes('const created: any = await createAction(payload)')) continue
