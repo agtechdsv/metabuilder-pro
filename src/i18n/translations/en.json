@@ -1208,6 +1208,26 @@
     "master_details": {
       "main_data": "Main Data"
     },
+    "db_error": {
+      "not_null": "The field {field} is required. Fill it in and try again.",
+      "not_null_nofield": "A required field is empty. Fill it in and try again.",
+      "too_long": "The field {field} has more characters than allowed.",
+      "too_long_nofield": "A field has more characters than allowed.",
+      "overflow": "The field {field} received a number larger than allowed.",
+      "overflow_nofield": "A field received a number larger than allowed.",
+      "duplicate": "A record with this value already exists in the field {field}. Use another value.",
+      "duplicate_nofield": "A record with this value already exists. Use another value.",
+      "bad_format": "The field {field} received a value in an invalid format.",
+      "bad_format_nofield": "A field received a value in an invalid format.",
+      "fk_missing": "The related record does not exist. Choose a valid value from the list.",
+      "fk_children": "It cannot be deleted: other records depend on this one.",
+      "check": "The value entered is not allowed by a table rule.",
+      "bad_date": "There is an invalid date or time. Check the date fields.",
+      "locked": "The record is in use by another operation. Wait a moment and try again.",
+      "max_suffix": " (maximum {max})",
+      "nothing_saved": "Nothing was saved.",
+      "generic": "Error while saving. Nothing was written."
+    },
     "back_to_list": "Back to List",
     "back_level": "Back Level",
     "create_success": "Record created successfully!",

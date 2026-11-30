@@ -1208,6 +1208,26 @@
     "master_details": {
       "main_data": "Dados Principais"
     },
+    "db_error": {
+      "not_null": "O campo {field} é obrigatório. Preencha e tente de novo.",
+      "not_null_nofield": "Há um campo obrigatório sem valor. Preencha e tente de novo.",
+      "too_long": "O campo {field} tem mais caracteres do que o permitido.",
+      "too_long_nofield": "Um campo tem mais caracteres do que o permitido.",
+      "overflow": "O campo {field} recebeu um número maior do que o permitido.",
+      "overflow_nofield": "Um campo recebeu um número maior do que o permitido.",
+      "duplicate": "Já existe um registro com esse valor no campo {field}. Use outro valor.",
+      "duplicate_nofield": "Já existe um registro com esse valor. Use outro valor.",
+      "bad_format": "O campo {field} recebeu um valor com formato inválido.",
+      "bad_format_nofield": "Um campo recebeu um valor com formato inválido.",
+      "fk_missing": "O registro relacionado não existe. Escolha um valor válido na lista.",
+      "fk_children": "Não é possível excluir: existem registros que dependem deste.",
+      "check": "O valor informado não é permitido por uma regra da tabela.",
+      "bad_date": "Há uma data ou hora inválida. Confira os campos de data.",
+      "locked": "O registro está em uso por outra operação. Aguarde um instante e tente de novo.",
+      "max_suffix": " (máximo {max})",
+      "nothing_saved": "Nada foi salvo.",
+      "generic": "Erro ao salvar. Nada foi gravado."
+    },
     "back_to_list": "Voltar para Lista",
     "back_level": "Voltar Nível",
     "create_success": "Registro criado com sucesso!",

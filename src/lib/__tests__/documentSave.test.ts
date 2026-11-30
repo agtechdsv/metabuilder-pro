@@ -80,7 +80,7 @@ describe('executeDocument: PostgreSQL', () => {
       return { rows: [{ id: 'P-1' }] }
     })
     const { ops } = validateOps([pedido(), item('d1'), item('d2')])
-    await expect(executeDocument({ ops, tx, dbType: 'postgres' })).rejects.toThrow(/foreign key/)
+    await expect(executeDocument({ ops, tx, dbType: 'postgres' })).rejects.toMatchObject({ message: expect.stringContaining('Nada foi salvo'), raw: expect.stringMatching(/foreign key/) })
     expect(kinds(tx)).toContain('rollback')
     expect(kinds(tx)).not.toContain('commit')
   })

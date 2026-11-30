@@ -12,6 +12,7 @@ Marque `[x]` ao testar.
 
 ## Parte 2: tudo ou nada
 - [ ] 2.1 Forçar erro num item (ex.: campo obrigatório em branco, ou valor maior que a coluna aceita): aparece o erro e **nenhum** registro foi gravado (nem o pedido).
+- [ ] 2.1b A mensagem de erro vem em linguagem amigável **no idioma da tela** (troque entre português, inglês e espanhol e repita): por exemplo "O campo preco_unitario é obrigatório…". O log do Agente continua mostrando o ORA-xxxxx original.
 - [ ] 2.2 Corrigir o item e salvar de novo: grava tudo, sem pedido duplicado.
 - [ ] 2.3 Editar um pedido com 1 item inválido: o pedido e os outros itens **não** mudam no banco.
 - [ ] 2.4 Derrubar o Agente no meio (fechar a janela logo após clicar em Salvar): o app avisa para conferir se foi salvo; no banco é ou tudo ou nada.

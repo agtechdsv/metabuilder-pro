@@ -1,7 +1,7 @@
 import { useToast } from '@/components/ui/Toast'
 import { resolveFkColumn, warnFkResolution, missingRelationMessage } from '@/lib/schemaResolver'
 import { readKey, isUntouchedAutoDetail } from '@/lib/detailRelations'
-import { sendDocumentSave, documentSaveUnsupported, markDocumentSaveUnsupported, type DocumentOp } from '@/lib/documentSaveClient'
+import { sendDocumentSave, documentSaveUnsupported, markDocumentSaveUnsupported, documentErrorMessage, type DocumentOp } from '@/lib/documentSaveClient'
 import { createClient } from '@/utils/supabase/client'
 import { wrapChannelWithChunking } from '@/lib/chunkedChannel'
 import { invalidateRelOptions } from '@/lib/relationalOptionsCache'
@@ -639,7 +639,7 @@ export function useMasterData({
             docOps = null
           } else if (!doc.success) {
             docOps = null
-            toast(doc.error || 'Erro ao salvar. Nada foi gravado.', 'error')
+            toast(documentErrorMessage(doc, t), 'error')
             setIsProcessing(false)
             console.timeEnd('handleSave_master')
             console.timeEnd('handleSave_total')

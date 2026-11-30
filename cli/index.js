@@ -1756,10 +1756,11 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         }
 
       } catch (err) {
-        console.error(chalk.red(`[ ERRO ] Falha na query: ${err.message}`));
+        // erro traduzido (ex.: gravação de documento): o log do Agente mostra o texto ORIGINAL do banco; o usuário recebe o amigável
+        console.error(chalk.red(`[ ERRO ] Falha na query: ${err.raw || err.message}`));
         if (typeof sql !== 'undefined' && sql) console.log(chalk.red(`[ SQL FAILED ] ${sql}`));
         try {
-          cliDbLogger.logError(table || '', sql || '', err.message, null);
+          cliDbLogger.logError(table || '', sql || '', err.raw || err.message, null);
         } catch (logErr) {
           console.error(chalk.yellow(`[ AVISO ] Falha ao registrar log de erro no banco local: ${logErr.message}`));
         }
@@ -1767,7 +1768,9 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         const errorPayload = {
           queryId,
           success: false,
-          error: err.message
+          error: err.message,
+          // código estável + parâmetros: o app traduz no idioma do usuário (o texto acima fica de reserva)
+          ...(err.errorCode ? { errorCode: err.errorCode, errorParams: err.errorParams || {} } : {})
         };
 
         try {

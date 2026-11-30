@@ -18,6 +18,8 @@
  */
 'use strict';
 
+const { friendlyDbError, classifyDbError } = require('./dbErrorMessage');
+
 const MAX_OPS = 500;
 const IDENT = /^[A-Za-z0-9_]{1,128}$/;
 const REF = /^[A-Za-z0-9_]{1,40}$/;
@@ -109,9 +111,11 @@ async function executeDocument({ ops, tx, dbType, access, enforceWrite, wantOldR
   const oracle = dbType === 'oracle';
   const results = new Map();
   const out = [];
+  let currentTable = '';
   await tx.begin();
   try {
     for (const op of ops) {
+      currentTable = op.table;
       let data = op.data ? { ...op.data } : undefined;
       if (data && oracle) data = Object.fromEntries(Object.entries(data).map(([k, v]) => [k.toUpperCase(), v]));
 
@@ -158,6 +162,18 @@ async function executeDocument({ ops, tx, dbType, access, enforceWrite, wantOldR
     await tx.commit();
   } catch (e) {
     try { await tx.rollback(); } catch (_) { /* a conexão pode já ter caído: o banco desfaz sozinho */ }
+    // erro do banco conhecido vira mensagem em português; o texto original fica em `raw` (o log do Agente mostra esse)
+    if (!(e instanceof DocumentError)) {
+      const friendly = friendlyDbError(e, { table: currentTable });
+      const classified = classifyDbError(e);
+      if (friendly && classified) {
+        const de = new DocumentError(`${friendly} Nada foi salvo.`); // português: reserva para quem não conhece o código
+        de.raw = e.message;
+        de.errorCode = classified.code;
+        de.errorParams = { ...(classified.field ? { field: classified.field } : {}), ...(classified.max ? { max: classified.max } : {}) };
+        throw de;
+      }
+    }
     throw e;
   }
   return { results: out };

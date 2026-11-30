@@ -24,6 +24,9 @@ export interface DocumentSaveResult {
   error?: string
   /** o Agente não conhece o comando (versão antiga): nada foi gravado, use o caminho antigo */
   unsupported?: boolean
+  /** código estável do erro do banco (ex.: not_null) e seus parâmetros: a tela traduz no idioma do usuário */
+  errorCode?: string
+  errorParams?: { field?: string; max?: number }
   results?: { ref: string; action: string; table: string; row: any }[]
 }
 
@@ -35,6 +38,26 @@ export const resetDocumentSaveSupport = () => unsupportedProjects.clear()
 
 /** A resposta do Agente é "este comando não existe"? (Agente anterior à gravação de documento) */
 export const isUnsupportedActionError = (error: unknown) => /a[çc][ãa]o n[ãa]o suportada/i.test(String(error ?? ''))
+
+/** Códigos que o Agente envia (cli/dbErrorMessage.js). Cada um tem a chave runtime.db_error.<codigo> nos três idiomas. */
+export const DB_ERROR_CODES = ['not_null', 'too_long', 'overflow', 'duplicate', 'bad_format', 'fk_missing', 'fk_children', 'check', 'bad_date', 'locked'] as const
+/** Os que citam o campo: têm também a variante `<codigo>_nofield` (erro sem a coluna) */
+const CODES_WITH_FIELD = new Set(['not_null', 'too_long', 'overflow', 'duplicate', 'bad_format'])
+
+/**
+ * Mensagem do erro de gravação no idioma do usuário. `t(chave, padrao)` é o do I18nContext.
+ * Sem código (Agente antigo, erro desconhecido ou do app): mantém o texto que veio.
+ */
+export function documentErrorMessage(res: Pick<DocumentSaveResult, 'error' | 'errorCode' | 'errorParams'>, t: (key: string, fallback?: string) => string): string {
+  const code = res.errorCode
+  if (!code || !(DB_ERROR_CODES as readonly string[]).includes(code)) return res.error || t('runtime.db_error.generic', 'Erro ao salvar. Nada foi gravado.')
+  const field = res.errorParams?.field
+  const key = CODES_WITH_FIELD.has(code) && !field ? `runtime.db_error.${code}_nofield` : `runtime.db_error.${code}`
+  let text = t(key, res.error)
+  text = text.replace('{field}', field || '')
+  if (code === 'too_long' && res.errorParams?.max) text += t('runtime.db_error.max_suffix', ' (máx. {max})').replace('{max}', String(res.errorParams.max))
+  return `${text} ${t('runtime.db_error.nothing_saved', 'Nada foi salvo.')}`
+}
 
 export interface SendDocumentArgs {
   channel: any
@@ -60,7 +83,14 @@ export function sendDocumentSave({ channel, project, ops, schemaName, tableName,
     const handle = (payload: any) => {
       const p = payload?.payload
       if (!p || p.queryId !== queryId) return
-      if (p.success === false) done({ success: false, error: String(p.error || 'Erro ao salvar o documento.'), unsupported: isUnsupportedActionError(p.error) })
+      if (p.success === false) {
+        done({
+          success: false,
+          error: String(p.error || 'Erro ao salvar o documento.'),
+          unsupported: isUnsupportedActionError(p.error),
+          ...(typeof p.errorCode === 'string' ? { errorCode: p.errorCode, errorParams: p.errorParams || {} } : {}),
+        })
+      }
       else done({ success: true, results: Array.isArray(p.data) ? p.data : [] })
     }
 
