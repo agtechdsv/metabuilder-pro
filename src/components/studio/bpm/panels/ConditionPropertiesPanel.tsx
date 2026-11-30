@@ -173,6 +173,22 @@ export function ConditionPropertiesPanel(props: any) {
                                       )}
                                     </div>
 
+                                    {rule.modelId !== '__query__' && (
+                                      <label className="flex items-start gap-2 cursor-pointer" title={t('bpm.canvas.use_old_hint', 'Compara com o registro como está no banco, antes da edição. Vale nos gatilhos de edição (ex.: Antes de salvar (edição)); em um registro novo o campo vale vazio.')}>
+                                        <input
+                                          type="checkbox"
+                                          checked={!!rule.useOld}
+                                          onChange={(e: any) => {
+                                            const newGroups = [...groups];
+                                            newGroups[gIndex].rules[rIndex].useOld = e.target.checked;
+                                            updateNodeData(selectedNode.id, { conditionGroups: newGroups });
+                                          }}
+                                          className="mt-0.5 rounded w-3 h-3 bg-white dark:bg-neutral-800 border-neutral-300 dark:border-neutral-700 text-amber-500 focus:ring-amber-500"
+                                        />
+                                        <span className="text-[9px] text-neutral-500 leading-snug">{t('bpm.canvas.use_old', 'Usar o valor anterior (do banco)')}</span>
+                                      </label>
+                                    )}
+
                                     <div className="grid grid-cols-[1fr_2fr] gap-2">
                                       <select 
                                         value={rule.operator || '=='} 

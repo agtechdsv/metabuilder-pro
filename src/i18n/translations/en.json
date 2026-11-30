@@ -3420,6 +3420,8 @@
       "op_not_empty": "Is not empty",
       "op_empty_hint": "Applies to a missing field (new record), null or blank. No value needed.",
       "use_enum": "Use Enum?",
+      "use_old": "Use the previous value (from the database)",
+      "use_old_hint": "Compares with the record as it is in the database, before the edit. Applies to edit triggers (e.g. Before Save (Edit)); on a new record the field is empty.",
       "select_enum": "Select Enum...",
       "select_value": "Select Value...",
       "value_placeholder": "Value...",

@@ -3508,6 +3508,8 @@
       "op_not_empty": "No está vacío",
       "op_empty_hint": "Vale para un campo ausente (registro nuevo), nulo o en blanco. No necesita valor.",
       "use_enum": "¿Usar Enum?",
+      "use_old": "Usar el valor anterior (de la base)",
+      "use_old_hint": "Compara con el registro como está en la base, antes de la edición. Vale en los disparadores de edición (ej.: Antes de guardar (edición)); en un registro nuevo el campo está vacío.",
       "select_enum": "Seleccione el Enum...",
       "select_value": "Seleccione el Valor...",
       "value_placeholder": "Valor...",

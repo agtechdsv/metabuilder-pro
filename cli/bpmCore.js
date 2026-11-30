@@ -335,6 +335,7 @@ class BpmCore {
     this.verbose = ports.verbose !== false
     this.runCtx = new AsyncLocalStorage()
     this.actorCtx = new AsyncLocalStorage() // quem agiu, durante o processamento de um evento
+    this.oldRowCtx = new AsyncLocalStorage() // o registro como estava ANTES da edição (para regras "valor anterior" das condições)
     this.workflows = []
     this.scheduledJobs = []
   }
@@ -486,6 +487,14 @@ class BpmCore {
   /** Algum fluxo ativo escuta a edição desta tabela restrita a um campo? (quem grava só precisa ler o registro anterior nesse caso) */
   async needsOldRow(tableName) {
     for (const flow of this.workflows || []) {
+      // condição com regra "valor anterior" num fluxo que dispara em edição desta tabela
+      const usesOld = ((flow.flow_data && flow.flow_data.nodes) || []).some(n => n.type === 'condition' && (n.data?.conditionGroups || []).some(g => (g?.rules || []).some(r => r && r.useOld)))
+      if (usesOld) {
+        for (const node of flow.flow_data.nodes) {
+          if (node.type !== 'trigger' || !node.data || !toList(node.data.triggerType).some(t => /UPDATE/.test(t))) continue
+          if ((await this.getModelTable(node.data.triggerModelId)) === tableName) return true
+        }
+      }
       for (const node of (flow.flow_data && flow.flow_data.nodes) || []) {
         if (node.type !== 'trigger' || !node.data || !node.data.triggerSpecificField || !node.data.triggerField) continue
         if (!toList(node.data.triggerType).some(t => /UPDATE/.test(t))) continue
@@ -670,7 +679,10 @@ class BpmCore {
       const field = rule.field
       const operator = rule.operator
       let expectedValue = rule.value
-      let actualValue = this.rowField(triggerData || {}, field)
+      // regra "Usar o valor anterior (do banco)": olha o registro como estava antes da edição. Sem registro anterior (criação, ou não foi
+      // possível lê-lo), o campo vale vazio: assim "STATUS == Entregue" não bloqueia um pedido novo.
+      const source = rule.useOld ? (this.oldRowCtx.getStore() || {}) : (triggerData || {})
+      let actualValue = this.rowField(source, field)
       // "<nome>.total" = quantidade de linhas do resultado de uma ação Consultar dados desta execução
       const dsMatch = /^([a-z][a-z0-9_]*)\.total$/.exec(String(field))
       if (dsMatch) {
@@ -1757,7 +1769,7 @@ class BpmCore {
 
   /** `actor` = quem agiu (sessão assinada): habilita {{usuario.*}} nos fluxos deste evento. */
   processEvent(tableName, actionType, rowData, oldRow = null, actor = null) {
-    return this.actorCtx.run(cleanActor(actor), () => this._processEvent(tableName, actionType, rowData, oldRow))
+    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this._processEvent(tableName, actionType, rowData, oldRow)))
   }
 
   async _processEvent(tableName, actionType, rowData, oldRow = null) {
@@ -1962,7 +1974,7 @@ class BpmCore {
   }
 
   processSyncEvent(tableName, actionType, rowData, oldRow = null, actor = null) {
-    return this.actorCtx.run(cleanActor(actor), () => this._processSyncEvent(tableName, actionType, rowData, oldRow))
+    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this._processSyncEvent(tableName, actionType, rowData, oldRow)))
   }
 
   async _processSyncEvent(tableName, actionType, rowData, oldRow = null) {

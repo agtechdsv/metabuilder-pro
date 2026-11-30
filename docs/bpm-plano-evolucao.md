@@ -113,6 +113,10 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 
 ☐ **Decidido, a fazer DEPOIS do roteiro no Oracle.** O bloco de e-mail com "Tabela dinâmica" aceita hoje uma tabela alvo, um campo de e-mail e filtros. Passa a aceitar uma **lista de origens** (botão "+ Adicionar outra tabela"; cada origem = tabela, campo de e-mail e filtros). **Decisão do dono: mensagens separadas (opção A)**: cada destinatário recebe a própria mensagem, o corpo usa as variáveis da linha daquela origem, e ninguém vê o endereço do outro. O mesmo endereço em mais de uma origem recebe **uma** mensagem; origem sem registro não impede as demais. Núcleo (`cli/bpmCore.js`, nó de e-mail) + painel (`ActionPropertiesPanel.tsx`) + testes + `npm run gen:bpm`; vale nos dois bancos e no app Node exportado (mesmo motor). Esforço: P a M. Alternativa que já funciona hoje: dois blocos de e-mail em sequência.
 
+### Pedido avulso do dono (30/11/2026): condição com "valor anterior"
+
+☑⚠ **Implementado em 30/11/2026** (a validar na tela): cada regra do bloco If/Else ganhou a caixa **"Usar o valor anterior (do banco)"**. Caso real do roteiro Oracle: o fluxo "Antes de salvar (edição)" com `STATUS == Entregue` olhava o valor NOVO, então deixava trocar um pedido entregue para Pendente e bloqueava, por engano, mudar Enviado para Entregue. Com a caixa marcada a regra olha o registro como estava antes da edição. Sem registro anterior (criação), o campo vale vazio. O Agente só lê o registro anterior quando algum fluxo precisa (`needsOldRow`). Núcleo + painel + 11 testes; o app Node exportado já passava o registro anterior ao motor. Vale nos dois bancos.
+
 ---
 
 ## 5. Ordem sugerida
