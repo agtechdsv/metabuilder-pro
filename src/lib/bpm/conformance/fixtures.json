@@ -1630,6 +1630,8 @@
           }
         ]
       }
-    }
+    },
+    {"name":"UPDATE com 1 campo e 2 filtros: os parâmetros do WHERE vêm depois do SET, na ordem certa (PostgreSQL)","dialect":"postgres","flow":{"nodes":[{"id":"t","type":"trigger","data":{"triggerType":["INSERT"],"triggerModelId":"m_orders"}},{"id":"a","type":"action","data":{"actionType":"update","actionModelId":"m_orders","actionFilters":[{"field":"id","operator":"==","value":"{{orders.id}}"},{"field":"status","operator":"==","value":"novo"}],"actionFields":[{"field":"status","value":"revisar"}]}}],"edges":[{"source":"t","target":"a"}]},"event":{"mode":"async","table":"orders","type":"INSERT","row":{"id":5,"total":250}},"expect":{"queries":[{"sql":"UPDATE \"orders\" SET \"status\" = $1 WHERE \"id\" = $2 AND \"status\" = $3","params":["revisar","5","novo"]}],"runs":[{"status":"success"}]}},
+    {"name":"UPDATE com 1 campo e 2 filtros: os parâmetros do WHERE vêm depois do SET, na ordem certa (Oracle)","dialect":"oracle","flow":{"nodes":[{"id":"t","type":"trigger","data":{"triggerType":["INSERT"],"triggerModelId":"m_orders"}},{"id":"a","type":"action","data":{"actionType":"update","actionModelId":"m_orders","actionFilters":[{"field":"id","operator":"==","value":"{{orders.id}}"},{"field":"status","operator":"==","value":"novo"}],"actionFields":[{"field":"status","value":"revisar"}]}}],"edges":[{"source":"t","target":"a"}]},"event":{"mode":"async","table":"orders","type":"INSERT","row":{"id":5,"total":250}},"expect":{"queries":[{"sql":"UPDATE \"orders\" SET \"status\" = :1 WHERE \"id\" = :2 AND \"status\" = :3","params":["revisar","5","novo"]}],"runs":[{"status":"success"}]}}
   ]
 }

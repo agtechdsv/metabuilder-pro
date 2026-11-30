@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+// @ts-ignore — script .mjs sem tipos
+import { renderJava, BPM_JAVA_FILES as SOURCES } from '../../../../scripts/gen-bpm-runtime.mjs'
+import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
+
+/**
+ * Conformidade do motor de BPM em Java: as MESMAS fixtures que o motor JavaScript roda (bpmCore.test.ts) rodam no JDK.
+ * Precisa do JDK e do Jackson (no .m2); sem eles o teste de execução é pulado (o de "em dia" roda sempre).
+ */
+const exe = process.platform === 'win32' ? '.exe' : ''
+const jdkCandidates = [process.env.JAVA_HOME, join(homedir(), '.metabuilder', 'jdk21')].filter(Boolean) as string[]
+const jdk = jdkCandidates.find(p => existsSync(join(p, 'bin', 'javac' + exe)))
+
+function jackson(): string[] | null {
+  const root = join(homedir(), '.m2', 'repository', 'com', 'fasterxml', 'jackson', 'core')
+  const jars: string[] = []
+  for (const a of ['jackson-databind', 'jackson-core', 'jackson-annotations']) {
+    const dir = join(root, a)
+    if (!existsSync(dir)) return null
+    const versions = readdirSync(dir).sort()
+    const v = versions[versions.length - 1]
+    const jar = join(dir, v, `${a}-${v}.jar`)
+    if (!existsSync(jar)) return null
+    jars.push(jar)
+  }
+  return jars
+}
+
+describe('motor de BPM em Java: arquivos embutidos', () => {
+  it('o arquivo gerado está em dia com as fontes (rode `npm run gen:bpm`)', () => {
+    const generated = readFileSync(join(__dirname, '..', 'bpmJavaFiles.generated.ts'), 'utf8').replace(/\r\n/g, '\n')
+    expect(generated).toBe(renderJava())
+    expect(SOURCES.length).toBe(Object.keys(BPM_JAVA_FILES).length)
+  })
+
+  it('o motor não depende de Spring nem de Lombok (só Jackson e o JDK)', () => {
+    for (const [name, src] of Object.entries(BPM_JAVA_FILES)) {
+      expect(src, name).not.toMatch(/import (org\.springframework|lombok|jakarta)/)
+      expect(src, name).toContain('package __GROUP__.bpm;')
+    }
+  })
+})
+
+const libs = jackson()
+
+describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtures (JDK real)', () => {
+  it('compila e passa em todas as fixtures do motor JavaScript', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mb-bpm-java-'))
+    try {
+      const pkg = join(dir, 'src', 'com', 'app', 'bpm')
+      mkdirSync(pkg, { recursive: true })
+      const out = join(dir, 'out')
+      mkdirSync(out)
+      const files: Record<string, string> = { ...BPM_JAVA_FILES, 'BpmConformanceRunner.java': readFileSync(join(__dirname, '..', '..', 'bpm', 'java', 'BpmConformanceRunner.java'), 'utf8') }
+      for (const [name, src] of Object.entries(files)) writeFileSync(join(pkg, name), src.split('__GROUP__').join('com.app'), 'utf8')
+      const cp = libs!.join(delimiter)
+      const compile = spawnSync(join(jdk!, 'bin', 'javac' + exe), ['-encoding', 'UTF-8', '-d', out, '-cp', cp, ...Object.keys(files).map(n => join(pkg, n))], { encoding: 'utf8' })
+      expect(compile.stderr + compile.stdout, 'javac').toBe('')
+      expect(compile.status).toBe(0)
+
+      const run = spawnSync(join(jdk!, 'bin', 'java' + exe), ['-Dfile.encoding=UTF-8', '-cp', [out, ...libs!].join(delimiter), 'com.app.bpm.BpmConformanceRunner', join(__dirname, '..', '..', 'bpm', 'conformance', 'fixtures.json')], { encoding: 'utf8' })
+      const lines = (run.stdout || '').split(/\r?\n/)
+      const failed = lines.filter(l => l.startsWith('FALHOU'))
+      expect(failed, failed.join('\n')).toEqual([])
+      const total = lines.find(l => l.startsWith('TOTAL'))!
+      const fixtures = JSON.parse(readFileSync(join(__dirname, '..', '..', 'bpm', 'conformance', 'fixtures.json'), 'utf8'))
+      expect(total).toBe(`TOTAL ${fixtures.cases.length} FALHAS 0`)
+      expect(run.status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120000)
+})

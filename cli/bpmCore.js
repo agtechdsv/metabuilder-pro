@@ -1115,22 +1115,11 @@ class BpmCore {
       }
       if (setClauses.length === 0) return
 
-      // Adiciona os parametros do WHERE no final
-      const finalParams = [...updateParams]
-      let finalWhere = where
-      if (this.dbType === 'oracle') {
-        for (const wp of params) {
-          finalWhere = finalWhere.replace(`:${pIdx - updateParams.length}`, `:${pIdx}`)
-          finalParams.push(wp)
-          pIdx++
-        }
-      } else {
-        for (const wp of params) {
-          finalWhere = finalWhere.replace(`$${pIdx - updateParams.length}`, `$${pIdx}`)
-          finalParams.push(wp)
-          pIdx++
-        }
-      }
+      // Adiciona os parametros do WHERE no final: os marcadores do WHERE (:1, :2... / $1, $2...) passam a vir DEPOIS dos do SET.
+      // Renumera todos de uma vez (trocar um a um, em ordem, confundia os valores quando havia 2 filtros ou mais).
+      const finalParams = [...updateParams, ...params]
+      const shift = updateParams.length
+      const finalWhere = where.replace(/([:$])(\d+)/g, (m, p, d) => p + (Number(d) + shift))
 
       const sql = `UPDATE "${actionTable}" SET ${setClauses.join(', ')} ${finalWhere}`
       this.log.sql(`[BPM] Executando Update: ${sql} | Parametros: ${this.show(finalParams)}`)

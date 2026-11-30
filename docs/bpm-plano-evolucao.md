@@ -88,7 +88,14 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 **Riscos:** as telas geradas divergirem da tela do MetaBuilder; aumentar o app exportado; segurança da rota (mesmo rigor, testes específicos).
 **Pronto quando:** um app exportado, subido do zero, cria um pedido, o aprovador decide na tela do app e o fluxo continua.
 
-### 3.3 Aprovação no app exportado Java  ·  esforço **XG**
+### 3.3 Aprovação no app exportado Java  ·  esforço **XG**  ·  **andamento: ◐ entrega 1 de 3 feita (30/11/2026): o motor em Java passa nas fixtures**
+
+**Entregas internas:**
+1. ☑ **Motor em Java** (`src/lib/bpm/java/BpmEngine.java` e `BpmPorts.java`, embutidos em `bpmJavaFiles.generated.ts` pelo `npm run gen:bpm`): porte de `cli/bpmCore.js` sem Spring (só Jackson e o JDK). Roda as **mesmas 35 fixtures** do motor JavaScript, no JDK 21 real (`bpmJavaConformance.test.ts`; pula sozinho onde não há JDK). Suporta: gatilhos de criar/editar/excluir (depois e "antes de"), agendado, webhook de entrada e botão; condições (grupos E/OU, De/Para, valor anterior, contém, vazio); atualizar, inserir, excluir, webhook de saída e e-mail (personalizado, tabela dinâmica com várias origens); Resposta/Bloqueio; mensagens de sucesso; variáveis. **Ainda sem:** Consultar dados e anexos, Download e Aguardar aprovação (o nó de aprovação para o fluxo com aviso, como no ambiente sem aprovações).
+2. ☐ **Ligação ao Spring:** adaptadores (JdbcTemplate, JavaMail, HttpClient, agendador), tabelas `mb_bpm_runs`/`mb_bpm_locks` (script do DBA), ganchos nos controladores de criar/editar/excluir (só nas tabelas que algum fluxo escuta), webhook de entrada, botão ligado a fluxo, retrato dos fluxos no `resources/bpm/workflows.json`, e a geração (`bpmSupported` hoje só aceita Node).
+3. ☐ **Aprovação no Java:** tabelas `mb_approval_*`, serviço de tarefas, endpoints, lembretes e a tela Minhas tarefas no frontend gerado.
+
+**Correção feita no caminho (também no JavaScript):** o UPDATE com 1 campo e 2 ou mais filtros trocava os valores do WHERE (a renumeração dos marcadores era feita um a um). Agora renumera todos de uma vez, no JavaScript e no Java, com duas fixtures novas (PostgreSQL e Oracle).
 
 **Objetivo:** o mesmo comportamento no backend Spring.
 

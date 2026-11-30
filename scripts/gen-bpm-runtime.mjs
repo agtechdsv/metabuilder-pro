@@ -18,7 +18,25 @@ export const BPM_RUNTIME_FILES = [
   ['lib/bpm/recipients.d.ts', 'src/lib/bpm/recipients.d.ts'],
 ]
 
+// motor em Java (app Java exportado): caminho dentro do pacote bpm → arquivo de origem. O pacote vem como __GROUP__ e o gerador o troca pelo groupId.
+// (BpmConformanceRunner.java NÃO entra: é só o teste de conformidade, que roda as fixtures no JDK.)
+export const BPM_JAVA_FILES = [
+  ['BpmPorts.java', 'src/lib/bpm/java/BpmPorts.java'],
+  ['BpmEngine.java', 'src/lib/bpm/java/BpmEngine.java'],
+]
+
 const read = rel => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')
+
+export function renderJava() {
+  const entries = BPM_JAVA_FILES.map(([dest, src]) => `  ${JSON.stringify(dest)}: ${JSON.stringify(read(src))},`)
+  return `// ARQUIVO GERADO por scripts/gen-bpm-runtime.mjs — não edite. Rode \`npm run gen:bpm\`.
+// Motor de BPM em Java (pacote bpm do backend Spring), porte de cli/bpmCore.js. \`__GROUP__\` vira o groupId do projeto exportado.
+
+export const BPM_JAVA_FILES: Record<string, string> = {
+${entries.join('\n')}
+}
+`
+}
 
 export function render() {
   const entries = BPM_RUNTIME_FILES.map(([dest, src]) => `  ${JSON.stringify(dest)}: ${JSON.stringify(read(src))},`)
@@ -38,4 +56,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const changed = !existsSync(out) || readFileSync(out, 'utf8') !== next
   if (changed) writeFileSync(out, next)
   console.log(`bpmRuntimeFiles.generated.ts: ${BPM_RUNTIME_FILES.length} arquivos (${changed ? 'atualizado' : 'já estava em dia'})`)
+  const outJava = join(root, 'src', 'lib', 'generator', 'bpmJavaFiles.generated.ts')
+  const nextJava = renderJava()
+  const changedJava = !existsSync(outJava) || readFileSync(outJava, 'utf8') !== nextJava
+  if (changedJava) writeFileSync(outJava, nextJava)
+  console.log(`bpmJavaFiles.generated.ts: ${BPM_JAVA_FILES.length} arquivos (${changedJava ? 'atualizado' : 'já estava em dia'})`)
 }
