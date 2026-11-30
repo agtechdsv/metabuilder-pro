@@ -117,7 +117,9 @@ export function useCustomActionsRuntime({
       if (!tunnelChannel || !isTunnelReady) {
         toast('Túnel com banco de dados não está pronto para automações.', 'error')
       } else {
+        // o servidor (relay) EXIGE queryId em todo comando; sem ele recusa com 400 e o clique do botão nunca chegava ao Agente (sem aviso)
         const payload: any = {
+          queryId: crypto.randomUUID(),
           action: 'trigger_bpm',
           workflows: action.linked_bpm_workflows,
           rowData: rowData || {},
