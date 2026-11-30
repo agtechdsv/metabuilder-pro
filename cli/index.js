@@ -1300,6 +1300,8 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
             }
             currentData = upperData;
           }
+          // registro que aguarda aprovação (com a trava ligada) não é editado: vale na GRAVAÇÃO porque o "Antes de editar" é chamado pela tela
+          if (bpmEngine) await bpmEngine.assertWriteAllowed(safeTable, data, idValue);
           // Gatilho "Restringir a um campo" (De/Para): precisa do registro como era ANTES da edição. Só lê quando algum fluxo pede.
           let bpmOldRow = null;
           try {
@@ -1591,7 +1593,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           if (endUser) throw new Error('Ação não permitida para usuário final.');
           if (!dbAdapter) throw new Error('Sem conexão com o banco do projeto.');
           result = { rows: [await readHelpFeedback(dbAdapter)] };
-        } else if (['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel'].includes(action)) {
+        } else if (['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel', 'approval_locks'].includes(action)) {
           // Aguardar aprovação: só o servidor envia (ele conferiu a sessão e assinou quem agiu e seus perfis); nunca o navegador
           if (endUser) throw new Error('Ação não permitida para usuário final.');
           if (!bpmEngine) throw new Error('O motor de automações não está ativo neste agente (sem conexão com o banco do projeto).');
@@ -1683,6 +1685,12 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           if (!checkedOps.ok) throw new Error(checkedOps.error);
           if (dbType === 'oracle' && !oracleConnectConfig) throw new Error('Conexão Oracle indisponível para a transação.');
           sql = 'save_document';
+          // registro que aguarda aprovação (com a trava ligada) não é editado nem excluído: confere ANTES de abrir a transação
+          if (bpmEngine) {
+            for (const op of checkedOps.ops) {
+              if (op.action === 'update' || op.action === 'delete') await bpmEngine.assertWriteAllowed(op.table, op.action === 'update' ? op.data : {}, op.idValue);
+            }
+          }
           const tx = dbType === 'oracle'
             ? createOracleTx(() => oracledb.getConnection(oracleConnectConfig), oracledb)
             : createPgTx(pgClient);

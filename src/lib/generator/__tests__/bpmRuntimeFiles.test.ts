@@ -14,7 +14,10 @@ describe('núcleo do BPM embutido no gerador', () => {
 
   it('o núcleo só usa módulos nativos do Node (roda no app exportado sem dependências)', () => {
     const core = BPM_RUNTIME_FILES['lib/bpm/core.js']
-    for (const m of core.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) expect(m[1], 'require no núcleo').toBe('async_hooks')
+    // nativos do Node, mais o módulo vizinho do nível 1/trava (embutido junto, na mesma pasta)
+    for (const m of core.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) expect(['async_hooks', './approvalHold'], 'require no núcleo').toContain(m[1])
+    expect(BPM_RUNTIME_FILES['lib/bpm/approvalHold.js']).toBeTruthy()
+    expect(BPM_RUNTIME_FILES['lib/bpm/approvalHold.js']).not.toMatch(/require\(/)
     const mail = BPM_RUNTIME_FILES['lib/bpm/emailTemplates.js']
     expect(mail).not.toMatch(/require\(/)
   })

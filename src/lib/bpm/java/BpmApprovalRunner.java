@@ -52,6 +52,8 @@ public class BpmApprovalRunner {
         final String dialect;
         final List<Map<String, Object>> tasks = new ArrayList<>();
         final List<Map<String, Object>> history = new ArrayList<>();
+        /** Tabelas do cenário (o registro que o motor lê e o UPDATE do campo de estado). */
+        final Map<String, List<Map<String, Object>>> tables = new LinkedHashMap<>();
         final List<JsonNode> queries = new ArrayList<>();
         final List<String> sqls = new ArrayList<>();
         boolean created;
@@ -107,6 +109,9 @@ public class BpmApprovalRunner {
                 return out;
             }
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE id =")) return copy(t -> eq(t.get("id"), params.get(0)));
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND table_name =")) {
+                return copy(t -> "pending".equals(t.get("status")) && eq(t.get("table_name"), params.get(0)));
+            }
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL")) {
                 return copy(t -> "pending".equals(t.get("status")) && t.get("due_at") != null && String.valueOf(t.get("due_at")).compareTo(String.valueOf(params.get(0))) <= 0);
             }
@@ -139,6 +144,17 @@ public class BpmApprovalRunner {
                 }
                 return new ArrayList<>();
             }
+            Matcher rec = Pattern.compile("^SELECT \\* FROM \"(\\w+)\" WHERE (?:\"id\"|id) = [:$]1").matcher(sql);
+            if (rec.find()) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (Map<String, Object> r : tables.getOrDefault(rec.group(1), new ArrayList<>())) if (String.valueOf(r.get("id")).equals(String.valueOf(params.get(0)))) out.add(new LinkedHashMap<>(r));
+                return out;
+            }
+            Matcher upd = Pattern.compile("^UPDATE \"(\\w+)\" SET \"(\\w+)\" = [:$]1 WHERE (?:\"id\"|id) = [:$]2$").matcher(sql);
+            if (upd.find()) {
+                for (Map<String, Object> r : tables.getOrDefault(upd.group(1), new ArrayList<>())) if (String.valueOf(r.get("id")).equals(String.valueOf(params.get(1)))) r.put(upd.group(2), params.get(0));
+                return new ArrayList<>();
+            }
             return new ArrayList<>();
         }
     }
@@ -150,6 +166,15 @@ public class BpmApprovalRunner {
     @SuppressWarnings("unchecked")
     static List<String> run(JsonNode fx, JsonNode sc) throws Exception {
         Db db = new Db(sc.get("dialect").asText());
+        if (sc.has("tables")) {
+            java.util.Iterator<Map.Entry<String, JsonNode>> ti = sc.get("tables").fields();
+            while (ti.hasNext()) {
+                Map.Entry<String, JsonNode> te = ti.next();
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (JsonNode r : te.getValue()) rows.add(new LinkedHashMap<String, Object>(M.convertValue(r, Map.class)));
+                db.tables.put(te.getKey(), rows);
+            }
+        }
         List<JsonNode> mails = new ArrayList<>();
         List<Map<String, Object>> runs = new ArrayList<>();
         JsonNode models = fx.get("models");
@@ -225,6 +250,25 @@ public class BpmApprovalRunner {
                     d.put("table", step.get("table").asText());
                     d.put("pk", step.get("pk").asText());
                     result = M.valueToTree(engine.approvalOp("approval_history", d, null));
+                } else if (op.equals("sync")) {
+                    BpmEngine.SyncResult sr = engine.processSyncEvent(step.get("table").asText(), step.get("type").asText(), M.convertValue(step.get("row"), Map.class), step.has("oldRow") ? M.convertValue(step.get("oldRow"), Map.class) : null, actor);
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("success", sr.success);
+                    m.put("data", sr.data);
+                    m.put("message", sr.message);
+                    m.put("error", sr.error);
+                    result = M.valueToTree(m);
+                } else if (op.equals("write")) {
+                    engine.assertWriteAllowed(step.get("table").asText(), step.has("data") ? M.convertValue(step.get("data"), Map.class) : new LinkedHashMap<>(), step.get("id").asText());
+                } else if (op.equals("locks")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("table", step.get("table").asText());
+                    if (step.has("pk")) d.put("pk", step.get("pk").asText());
+                    result = M.valueToTree(engine.approvalOp("approval_locks", d, actor));
+                } else if (op.equals("setRow")) {
+                    for (Map<String, Object> r : db.tables.getOrDefault(step.get("table").asText(), new ArrayList<>())) {
+                        if (String.valueOf(r.get("id")).equals(step.get("id").asText())) r.putAll(M.convertValue(step.get("set"), Map.class));
+                    }
                 } else if (op.equals("sweep")) {
                     int sent = engine.sweepApprovalReminders(new Date(System.currentTimeMillis() + (long) (step.get("nowPlusHours").asDouble() * 3600 * 1000)));
                     Map<String, Object> r = new LinkedHashMap<>();
@@ -238,6 +282,15 @@ public class BpmApprovalRunner {
             if (ex.has("error")) { if (!ex.get("error").asText().equals(error)) failures.add(label + ": erro esperado \"" + ex.get("error").asText() + "\" e veio \"" + error + "\""); }
             else if (error != null) failures.add(label + ": erro inesperado: " + error);
             if (ex.has("result") && !subset(ex.get("result"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": resultado esperado " + ex.get("result") + " e veio " + result);
+            if (ex.has("sync") && !subset(ex.get("sync"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": sync esperado " + ex.get("sync") + " e veio " + result);
+            if (ex.has("tableRows")) {
+                Iterator<Map.Entry<String, JsonNode>> tr = ex.get("tableRows").fields();
+                while (tr.hasNext()) {
+                    Map.Entry<String, JsonNode> e = tr.next();
+                    JsonNode got = M.valueToTree(db.tables.getOrDefault(e.getKey(), new ArrayList<>()));
+                    if (!subset(e.getValue(), got)) failures.add(label + ": tabela " + e.getKey() + " " + got + " em vez de " + e.getValue());
+                }
+            }
             if (ex.has("sent") && (result == null || result.path("sent").asInt(-1) != ex.get("sent").asInt())) failures.add(label + ": lembretes " + result + " em vez de " + ex.get("sent"));
             if (ex.has("count") && (result == null || result.path("count").asInt(-1) != ex.get("count").asInt())) failures.add(label + ": contagem " + result + " em vez de " + ex.get("count"));
             if (ex.has("titles")) {
@@ -268,7 +321,10 @@ public class BpmApprovalRunner {
                     while (it.hasNext()) {
                         Map.Entry<String, JsonNode> e = it.next();
                         Object got = db.tasks.get(ti).get(e.getKey());
-                        if (e.getValue().isObject() || e.getValue().isArray()) {
+                        if (e.getKey().equals("ctx")) {
+                            JsonNode g = got == null ? NullNode.getInstance() : M.readTree(String.valueOf(got));
+                            if (!subset(e.getValue(), g)) failures.add(label + ": tarefa " + ti + " ctx: " + g + " em vez de " + e.getValue());
+                        } else if (e.getValue().isObject() || e.getValue().isArray()) {
                             JsonNode g = got == null ? NullNode.getInstance() : M.readTree(String.valueOf(got));
                             if (!same(e.getValue(), g)) failures.add(label + ": tarefa " + ti + " " + e.getKey() + ": " + g + " em vez de " + e.getValue());
                         } else if (!e.getValue().asText().equals(String.valueOf(got))) {
@@ -324,8 +380,13 @@ public class BpmApprovalRunner {
         return a.equals(b);
     }
 
-    /** Tudo o que está em `want` tem de estar em `got`. */
+    /** Tudo o que está em `want` tem de estar em `got`; listas têm o mesmo tamanho e cada elemento vale por inclusão. */
     static boolean subset(JsonNode want, JsonNode got) {
+        if (want.isArray()) {
+            if (!got.isArray() || got.size() != want.size()) return false;
+            for (int i = 0; i < want.size(); i++) if (!subset(want.get(i), got.get(i))) return false;
+            return true;
+        }
         if (want.isObject()) {
             if (!got.isObject()) return false;
             Iterator<String> it = want.fieldNames();

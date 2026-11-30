@@ -1,6 +1,7 @@
 import React from "react";
 import { UserCheck } from "lucide-react";
 import { SystemVariableOptions } from "../SystemVariableOptions";
+import { ApprovalModeSection } from "./ApprovalModeSection";
 
 /**
  * Bloco "Aguardar aprovação": o fluxo para aqui e espera alguém decidir. Quem aprova usa a MESMA escolha do e-mail
@@ -23,6 +24,8 @@ export function ApprovalPropertiesPanel(props: any) {
       <p className="text-[10px] text-neutral-500 leading-relaxed">
         {t('bpm.approval.intro', 'O fluxo para aqui e espera uma pessoa decidir. Se aprovar, segue pela saída verde; se rejeitar, pela vermelha.')}
       </p>
+
+      <ApprovalModeSection {...props} />
 
       <div>
         <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.approvers', 'Quem pode aprovar')}</label>
@@ -132,7 +135,7 @@ export function ApprovalPropertiesPanel(props: any) {
       </label>
 
       <div className="space-y-1 text-[9px] text-neutral-400 leading-relaxed">
-        <p>{t('bpm.approval.after_save_only', 'Use um gatilho de depois de salvar, agendado ou botão. Não funciona em "Antes de salvar", que precisa responder na hora.')}</p>
+        <p>{t('bpm.approval.after_save_only', 'No modo informativo, use um gatilho de depois de salvar, agendado ou botão (em "Antes de salvar" não funciona: ele precisa responder na hora). Para segurar a edição, use "Gravar como pendente" em "Antes de editar".')}</p>
         <p>{t('bpm.approval.vars_hint', 'Depois da decisão, os textos das ações seguintes aceitam {{aprovacao.decisao}}, {{aprovacao.comentario}} e {{aprovacao.por}}.')}</p>
       </div>
     </div>

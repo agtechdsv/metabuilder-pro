@@ -119,6 +119,31 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     expect(plain.files.has('components/ApprovalHistoryButton.tsx')).toBe(false)
   })
 
+  it('trava de edição: o registro abre somente leitura com aviso e a lista ganha o cadeado (só nas tabelas com aprovação)', async () => {
+    const { files } = await build('postgres', [APPROVAL_FLOW])
+    const detail = [...files.entries()].filter(([, s]) => s.includes('<ApprovalLockBanner table={"pedidos"} pk={id} onLock={setApprovalLock} />'))
+    expect(detail.length).toBeGreaterThan(0)
+    for (const [p, s] of detail) {
+      expect(s, p).toContain("import { ApprovalLockBanner } from '@/components/ApprovalLockBanner'")
+      expect(s, p).toContain("initialMode === 'view' || !!approvalLock")
+      expect(syntaxErrors(s, p), p).toEqual([])
+    }
+    const lists = [...files.entries()].filter(([, s]) => s.includes('lockedPks.has(String(itemId))'))
+    expect(lists.length).toBeGreaterThan(0)
+    for (const [p, s] of lists) {
+      expect(s, p).toContain('approvalLocks("pedidos")')
+      expect(syntaxErrors(s, p), p).toEqual([])
+    }
+    const banner = files.get('components/ApprovalLockBanner.tsx')!
+    expect(syntaxErrors(banner, 'banner.tsx')).toEqual([])
+    expect(banner).not.toContain('${')
+    expect(files.get('app/actions/approvals.ts')).toContain('export async function approvalLocks(')
+
+    const plain = await build('postgres', [PLAIN_FLOW])
+    expect([...plain.files.values()].some(s => s.includes('ApprovalLockBanner') || s.includes('lockedPks'))).toBe(false)
+    expect(plain.files.has('components/ApprovalLockBanner.tsx')).toBe(false)
+  })
+
   it('o guia de implantação (DEPLOY.md) explica as aprovações só quando o app as leva', async () => {
     const withApproval = (await build('postgres', [APPROVAL_FLOW])).files.get('DEPLOY.md') || ''
     expect(withApproval).toContain('Minhas tarefas')

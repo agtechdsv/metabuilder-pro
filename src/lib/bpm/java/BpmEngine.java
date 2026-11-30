@@ -120,7 +120,32 @@ public class BpmEngine {
         if (ports == null || ports.db == null) throw new IllegalArgumentException("BpmEngine: a porta db é obrigatória.");
         if (ports.models == null) throw new IllegalArgumentException("BpmEngine: a porta models é obrigatória.");
         this.ports = ports;
+        this.hold = new BpmApprovalHold(new BpmApprovalHold.Host() {
+            public boolean approvalsEnabled() { return ports.approvals; }
+            public List<Map<String, Object>> query(String sql, List<Object> params) throws Exception { return executeQuery(sql, params); }
+            public List<Map<String, Object>> queryIfExists(String sql, List<Object> params) throws Exception {
+                try {
+                    return executeQuery(sql, params);
+                } catch (Exception e) {
+                    String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+                    if (m.contains("42p01") || m.contains("ora-00942") || m.contains("does not exist") || m.contains("não existe")) return new ArrayList<>();
+                    throw e;
+                }
+            }
+            public String ph(int i) { return BpmEngine.this.ph(i); }
+            public String idCol() { return BpmEngine.this.idCol(); }
+            public String limitSql(int n) { return BpmEngine.this.limitSql(n); }
+            public Map<String, Object> normRow(Map<String, Object> row) { return BpmEngine.this.normRow(row); }
+            public Map<String, Object> parseJsonMap(Object text) { return BpmEngine.this.parseJsonMap(text); }
+            public String requestApproval(JsonNode node, String table, Map<String, Object> data, Map<String, Object> extraCtx) throws Exception { return BpmEngine.this.requestApproval(node, table, data, extraCtx); }
+            public void processEvent(String table, String type, Map<String, Object> row, Map<String, Object> oldRow, Actor actor) { BpmEngine.this.processEvent(table, type, row, oldRow, actor); }
+            public Map<String, List<String>> assignees(JsonNode nodeData) { return approvalAssignees(nodeData); }
+            public String toJson(Object value) throws Exception { return mapper.writeValueAsString(value); }
+        });
     }
+
+    /** Modo "gravar como pendente" (nível 1) e trava de edição do registro que aguarda aprovação. */
+    private final BpmApprovalHold hold;
 
     // ───────────────────────── utilidades ─────────────────────────
 
@@ -1150,7 +1175,7 @@ public class BpmEngine {
                     // retomada: segue SÓ pela saída da decisão tomada
                     queue.addAll(next(flowData, current, resume));
                 } else {
-                    requestApproval(current, triggerTable, triggerData); // pede a aprovação e PARA: nenhuma saída é seguida agora
+                    requestApproval(current, triggerTable, triggerData, null); // pede a aprovação e PARA: nenhuma saída é seguida agora
                 }
             } else {
                 queue.addAll(next(flowData, current, null)); // gatilho
@@ -1182,7 +1207,7 @@ public class BpmEngine {
     }
 
     @SuppressWarnings("unchecked")
-    private SyncResult traverseGraphSync(JsonNode flowData, JsonNode start, String triggerTable, Map<String, Object> triggerData) throws Exception {
+    private SyncResult traverseGraphSync(JsonNode flowData, JsonNode start, String triggerTable, Map<String, Object> triggerData, String actionType) throws Exception {
         List<JsonNode> queue = new ArrayList<>();
         queue.add(start);
         int maxSteps = MAX_STEPS;
@@ -1221,8 +1246,24 @@ public class BpmEngine {
                 if (ctx == null || ctx.issues.size() == before) queueSuccessMessage(node, triggerTable, current);
                 queue.addAll(next(flowData, node, null));
             } else if ("approval".equals(type)) {
-                // a tela espera a resposta na hora: não há como aguardar uma pessoa aqui
-                noteIssue("\"Aguardar aprovação\" não funciona em fluxos \"antes de salvar\": use um gatilho depois de salvar.");
+                if ("pending".equals(str(node.path("data"), "approvalMode"))) {
+                    // "gravar como pendente": a edição entra, menos o campo de estado, que fica "aguardando" até a decisão
+                    BpmApprovalHold.Held held = hold.holdByState(node, triggerTable, current, actionType);
+                    if (held.block != null) {
+                        SyncResult r = new SyncResult();
+                        r.success = false;
+                        r.data = current;
+                        r.error = held.block;
+                        r.message = held.block;
+                        return r;
+                    }
+                    current = held.data;
+                    if (held.message != null) finalMessage = held.message;
+                    queue.addAll(next(flowData, node, null));
+                } else {
+                    // a tela espera a resposta na hora: não há como aguardar uma pessoa aqui
+                    noteIssue("\"Aguardar aprovação\" não funciona em fluxos \"antes de salvar\": use um gatilho depois de salvar (ou o modo \"gravar como pendente\" em \"Antes de editar\").");
+                }
             } else {
                 queue.addAll(next(flowData, node, null));
             }
@@ -1366,6 +1407,28 @@ public class BpmEngine {
             debug("[BPM-DEBUG] processSyncEvent chamado: tableName=" + tableName + ", actionType=" + actionType);
             Map<String, Object> current = new LinkedHashMap<>(row);
             String message = null;
+            // registro que aguarda aprovação (com a trava ligada) não é editado nem excluído até a decisão
+            String upper = String.valueOf(actionType).toUpperCase(Locale.ROOT);
+            if (ports.approvals && (upper.equals("BEFORE_UPDATE") || upper.equals("BEFORE_DELETE"))) {
+                try {
+                    BpmApprovalHold.Lock lock = hold.lockFor(tableName, row);
+                    if (lock != null) {
+                        String text = hold.lockMessage(lock);
+                        error("[BPM] " + text);
+                        SyncResult locked = new SyncResult();
+                        locked.success = false;
+                        locked.data = current;
+                        locked.error = text;
+                        return locked;
+                    }
+                } catch (Exception e) { // falha FECHADA: sem conseguir checar a trava, não deixa alterar
+                    SyncResult failed = new SyncResult();
+                    failed.success = false;
+                    failed.data = current;
+                    failed.error = "Não foi possível verificar se o registro aguarda aprovação: " + e.getMessage();
+                    return failed;
+                }
+            }
             for (Flow flow : workflows) {
                 JsonNode nodes = arr(flow.data, "nodes");
                 if (nodes == null) continue;
@@ -1380,7 +1443,7 @@ public class BpmEngine {
                         final SyncResult[] holder = new SyncResult[1];
                         final Map<String, Object> cur = current;
                         List<UserMessage> done = runReported(flow, tableName, "validação " + actionType.toUpperCase(Locale.ROOT), () -> {
-                            SyncResult r = traverseGraphSync(flow.data, trigger, tableName, cur);
+                            SyncResult r = traverseGraphSync(flow.data, trigger, tableName, cur, actionType);
                             holder[0] = r;
                             Walk w = new Walk();
                             w.steps = r.steps;
@@ -1719,18 +1782,18 @@ public class BpmEngine {
     }
 
     /** Chegou no nó "Aguardar aprovação": grava a tarefa, avisa os aprovadores e ENCERRA esta execução (o fluxo continua em decideApproval). */
-    private void requestApproval(JsonNode node, String table, Map<String, Object> data) throws Exception {
+    private String requestApproval(JsonNode node, String table, Map<String, Object> data, Map<String, Object> extraCtx) throws Exception {
         JsonNode d = node.path("data");
         RunCtx store = runCtx.get();
         if (!ports.approvals) {
             warn("[BPM] \"Aguardar aprovação\" não é suportado neste ambiente: o fluxo parou neste passo.");
             noteIssue("Aguardar aprovação não é suportado neste ambiente (o fluxo foi interrompido neste passo).");
-            return;
+            return null;
         }
         Map<String, List<String>> assignees = approvalAssignees(d);
         if (assignees.get("users").isEmpty() && assignees.get("groups").isEmpty()) {
             noteIssue("Aguardar aprovação sem aprovador definido (escolha um perfil ou usuários no bloco).");
-            return;
+            return null;
         }
         ensureApprovalTables();
         Actor actor = actorCtx.get();
@@ -1745,6 +1808,7 @@ public class BpmEngine {
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("datasets", new LinkedHashMap<>());
         if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
+        if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
         String pk = pkOfRow(data);
         List<Object> p = new ArrayList<>();
@@ -1772,6 +1836,7 @@ public class BpmEngine {
         if (store != null) store.waiting = true;
         info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
         notifyApprovers(d, title, actor, false);
+        return taskId;
     }
 
     /**
@@ -1926,6 +1991,7 @@ public class BpmEngine {
             case "approval_history": return approvalHistory(d.get("table") == null ? null : String.valueOf(d.get("table")), d.get("pk") == null ? null : String.valueOf(d.get("pk")));
             case "approval_admin_list": return adminListApprovals(d.get("status") == null ? null : String.valueOf(d.get("status")));
             case "approval_cancel": return cancelApproval(String.valueOf(d.get("taskId")), a);
+            case "approval_locks": return hold.listLocks(d, a);
             default: throw new IllegalArgumentException("Ação de aprovação desconhecida.");
         }
     }
@@ -2057,6 +2123,10 @@ public class BpmEngine {
         if (!a.id.equals(check.get("decided_by")) || !at.equals(check.get("decided_at"))) throw new IllegalStateException("Esta tarefa já foi decidida por outra pessoa.");
         addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), decision, a, note);
 
+        // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
+        Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
+        String stateWarning = "pending".equals(taskCtx.get("mode")) ? hold.applyStateDecision(task, taskCtx, decision, a) : null;
+
         Flow flow = null;
         for (Flow f : workflows) if (f.id.equals(String.valueOf(task.get("workflow_id")))) flow = f;
         JsonNode node = null;
@@ -2069,7 +2139,7 @@ public class BpmEngine {
             result.put("ok", true);
             result.put("resumed", false);
             result.put("messages", new ArrayList<>());
-            result.put("warning", "A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.");
+            result.put("warning", (stateWarning == null ? "" : stateWarning + " ") + "A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.");
             return result;
         }
         Map<String, Object> record = new LinkedHashMap<>(parseJsonMap(task.get("record_snapshot")));
@@ -2118,7 +2188,14 @@ public class BpmEngine {
             msgs.add(m);
         }
         result.put("messages", msgs);
+        if (stateWarning != null) result.put("warning", stateWarning);
         return result;
+    }
+
+    /** Antes de gravar (usado no Agente): barra a edição de um registro que aguarda aprovação. Lança o erro com a mensagem. */
+    public void assertWriteAllowed(String table, Map<String, Object> row, Object pk) throws Exception {
+        String message = hold.checkWrite(table, row, pk);
+        if (message != null) throw new IllegalStateException(message);
     }
 
     public List<Flow> getWorkflows() { return workflows; }

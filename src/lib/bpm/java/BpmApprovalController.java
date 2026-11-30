@@ -118,6 +118,21 @@ public class BpmApprovalController {
         return run(request, "approval_cancel", d);
     }
 
+    /** Travas da tabela (registros que aguardam aprovação): de um registro (pk) ou de todos. Alimenta o cadeado da lista e a tela somente leitura. */
+    @PostMapping("/locks")
+    public ResponseEntity<?> locks(HttpServletRequest request, @RequestBody JsonNode body) {
+        String table = text(body, "table");
+        String pk = text(body, "pk");
+        if (table == null || !TABLE.matcher(table).matches()) return bad("Tabela inválida.");
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("table", table);
+        if (pk != null && !pk.isEmpty()) {
+            if (!PK.matcher(pk).matches()) return bad("Registro inválido.");
+            d.put("pk", pk);
+        }
+        return run(request, "approval_locks", d);
+    }
+
     /** Histórico de aprovações de um registro (quem pediu, decidiu, comentou). */
     @PostMapping("/history")
     public ResponseEntity<?> history(HttpServletRequest request, @RequestBody JsonNode body) {

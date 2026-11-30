@@ -13,6 +13,7 @@ import DynamicIcon from '@/components/runtime/DynamicIcon'
 import { FileUploaderInput } from '@/components/runtime/FileUploaderInput'
 import { getActionContexts, getActionGroupFields } from '@/lib/customActionsHelper'
 import { ApprovalHistoryButton } from '@/components/runtime/ApprovalHistoryButton'
+import { ApprovalLockNotice, useApprovalLock } from '@/components/runtime/ApprovalLockNotice'
 
 import { useRecordFormLogic } from './hooks/useRecordFormLogic';
 import { RecordFormField } from './record-form/RecordFormField';
@@ -74,7 +75,7 @@ export interface RecordFormProps {
 }
 
 export default function RecordForm({
-  mode,
+  mode: modeProp,
   fields,
   initialData,
   onSave,
@@ -115,7 +116,17 @@ export default function RecordForm({
   projectRelations = []
 }: RecordFormProps) {
   const { t } = useI18n()
-  
+
+  // Registro que aguarda aprovação (trava ligada): a edição abre somente leitura, com aviso. A trava de verdade é a do servidor (na gravação).
+  const lockTable = (project?.models || []).find((m: any) => m.id === masterModelId)?.db_table_name || masterModelName
+  const { lock: approvalLock, clear: clearApprovalLock } = useApprovalLock({
+    enabled: modeProp === 'edit' && !!project?.hasApprovals,
+    projectId,
+    table: lockTable ? String(lockTable) : undefined,
+    pk: initialData?.id,
+  })
+  const mode = approvalLock && modeProp === 'edit' ? 'view' : modeProp
+
   // Calculate effective joins in case view_config.joins is empty or missing (e.g., dynamically created views)
   // Memoizado: calculateEffectiveJoins devolve um array NOVO a cada chamada. Sem o useMemo, as 'joins' mudavam de identidade
   // a cada render e o efeito que carrega os detalhes automaticamente (modal aberta pela lista) era refeito/cancelado
@@ -296,6 +307,10 @@ export default function RecordForm({
             )}
           </div>
         </div>
+      )}
+
+      {approvalLock && projectId && (
+        <ApprovalLockNotice projectId={projectId} lock={approvalLock} onCancelled={clearApprovalLock} />
       )}
 
       <form ref={formRef} onSubmit={handleSubmit} className="flex-1 flex flex-col">

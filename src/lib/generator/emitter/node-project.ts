@@ -4,7 +4,7 @@ import { generateActions } from '../layers/actions'
 import { generateAccessLayer } from '../layers/access'
 import { generateBiEngine } from '../layers/bi-engine'
 import { generateBpmLayer, patchBpmCustomActions } from '../layers/bpm'
-import { addApprovalsNavigation, patchApprovalsSidebar, patchApprovalsRecordHistory } from '../layers/approvals'
+import { addApprovalsNavigation, patchApprovalsSidebar, patchApprovalsRecordHistory, patchApprovalsRecordLock } from '../layers/approvals'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
 import { generateComponents } from '../layers/components'
 import { generateBaseFiles } from './base-files'
@@ -36,6 +36,7 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
   generateBpmLayer(ast, files)
   patchApprovalsSidebar(ast, files)
   patchApprovalsRecordHistory(ast, files)
+  patchApprovalsRecordLock(ast, files)
   generateComponents(ast, files)
   patchBpmCustomActions(ast, files)
 

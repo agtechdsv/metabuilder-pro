@@ -41,8 +41,8 @@ describe('motor de BPM em Java: arquivos embutidos', () => {
     expect(SOURCES.length).toBe(Object.keys(BPM_JAVA_FILES).length)
   })
 
-  it('o motor (BpmPorts e BpmEngine) não depende de Spring nem de Lombok: só Jackson e o JDK', () => {
-    for (const [name, src] of Object.entries(BPM_JAVA_FILES).filter(([n]) => n === 'BpmPorts.java' || n === 'BpmEngine.java')) {
+  it('o motor (BpmPorts, BpmEngine e BpmApprovalHold) não depende de Spring nem de Lombok: só Jackson e o JDK', () => {
+    for (const [name, src] of Object.entries(BPM_JAVA_FILES).filter(([n]) => ['BpmPorts.java', 'BpmEngine.java', 'BpmApprovalHold.java'].includes(n))) {
       expect(src, name).not.toMatch(/import (org\.springframework|lombok|jakarta)/)
       expect(src, name).toContain('package __GROUP__.bpm;')
     }
@@ -59,7 +59,7 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
       mkdirSync(pkg, { recursive: true })
       const out = join(dir, 'out')
       mkdirSync(out)
-      const core = Object.fromEntries(Object.entries(BPM_JAVA_FILES).filter(([n]) => n === 'BpmPorts.java' || n === 'BpmEngine.java')) // a ligação ao Spring é compilada pelo teste do backend gerado (javaBpmExport.test.ts)
+      const core = Object.fromEntries(Object.entries(BPM_JAVA_FILES).filter(([n]) => ['BpmPorts.java', 'BpmEngine.java', 'BpmApprovalHold.java'].includes(n))) // a ligação ao Spring é compilada pelo teste do backend gerado (javaBpmExport.test.ts)
       const runnerDir = join(__dirname, '..', '..', 'bpm', 'java')
       const files: Record<string, string> = {
         ...core,

@@ -108,6 +108,7 @@ export function BpmNodePropertiesSidebar(props: any) {
 
             {selectedNode.type === 'approval' && (
               <ApprovalPropertiesPanel
+                scope={props.scope}
                 selectedNode={selectedNode}
                 updateNodeData={updateNodeData}
                 dbModels={dbModels}

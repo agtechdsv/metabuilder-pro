@@ -199,6 +199,71 @@ export function patchApprovalsRecordHistory(ast: AppAST, files: Map<string, stri
   if (any) files.set('components/ApprovalHistoryButton.tsx', HISTORY_BUTTON)
 }
 
+const LOCK_IMPORT = "import { ApprovalLockBanner } from '@/components/ApprovalLockBanner'\n"
+const IS_VIEW_LINE = "  const isView = (searchParams?.get('mode') === 'view') || initialMode === 'view'\n"
+const FORM_LINE = '            <DetailMasterForm id={id} '
+const ACTIONS_ROW = '                  <div className="flex items-center justify-end gap-1.5">\n                    <Link href={'
+const PAGINATED_LINE = '  const paginatedData = filteredData.slice((page - 1) * limit, page * limit)\n'
+
+/** Tabela (minúscula) da tela cujo caminho gerado traz o slug (a rota mais específica). */
+function tableOfScreen(ast: AppAST, path: string): string {
+  const route = ast.routes
+    .filter(r => r.viewSlug && path.includes('/' + r.viewSlug + '/'))
+    .sort((a, b) => b.viewSlug.length - a.viewSlug.length)[0]
+  return String((route?.modelTable || route?.modelName || '')).split('.').pop()!.toLowerCase()
+}
+
+/**
+ * Travas de edição ("Bloquear edição e exclusão enquanto aguarda aprovação"), nas tabelas com fluxo de aprovação:
+ *  - tela do registro: avisa, abre somente leitura e deixa quem pediu cancelar o pedido;
+ *  - lista: cadeado nos registros que aguardam aprovação.
+ * Cada tela só é alterada quando TODAS as âncoras existem exatamente uma vez (senão fica como estava, nunca quebrada).
+ */
+export function patchApprovalsRecordLock(ast: AppAST, files: Map<string, string>): void {
+  if (!approvalsEnabledFor(ast)) return
+  const tables = approvalTables(ast.bpm)
+  if (tables.size === 0) return
+  let any = false
+  for (const [path, src] of [...files]) {
+    if (!path.endsWith('.tsx')) continue
+    const detail = src.includes('<DetailMasterForm id={id}')
+    const list = src.includes('TableContent({') && src.includes('const paginatedData = ')
+    if (!detail && !list) continue
+    const table = tableOfScreen(ast, path)
+    if (!table || !tables.has(table)) continue
+    let next = src
+    if (detail) {
+      if (src.split(IS_VIEW_LINE).length !== 2 || src.split(FORM_LINE).length !== 2) continue
+      next = next.replace(IS_VIEW_LINE, () => "  const [approvalLock, setApprovalLock] = useState<any>(null)\n  const isView = (searchParams?.get('mode') === 'view') || initialMode === 'view' || !!approvalLock\n")
+      next = next.replace(FORM_LINE, () => '            {!isNew && <ApprovalLockBanner table={' + JSON.stringify(table) + '} pk={id} onLock={setApprovalLock} />}\n' + FORM_LINE)
+      const m = next.match(/^(['"]use client['"]\n)/)
+      next = m ? m[1] + LOCK_IMPORT + next.slice(m[1].length) : LOCK_IMPORT + next
+    } else {
+      if (src.split(ACTIONS_ROW).length !== 2 || src.split(PAGINATED_LINE).length !== 2) continue
+      next = next.replace(PAGINATED_LINE, () => PAGINATED_LINE
+        + '  // registros que aguardam aprovação (com a trava ligada): cadeado na linha\n'
+        + '  let lockedPks = new Set<string>()\n'
+        + '  try {\n'
+        + '    const lk = await approvalLocks(' + JSON.stringify(table) + ')\n'
+        + '    if (lk.ok) lockedPks = new Set(lk.data.locks.map((l: any) => String(l.pk)))\n'
+        + '  } catch {}\n')
+      next = next.replace(ACTIONS_ROW, () => '                  <div className="flex items-center justify-end gap-1.5">\n'
+        + '                    {lockedPks.has(String(itemId)) && (\n'
+        + '                      <span title="Aguardando aprovação: o registro não pode ser alterado até a decisão" className="p-1.5 text-amber-600 dark:text-amber-400 flex items-center justify-center">\n'
+        + '                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>\n'
+        + '                      </span>\n'
+        + '                    )}\n'
+        + '                    <Link href={')
+      next = LOCK_ACTIONS_IMPORT + next
+    }
+    files.set(path, next)
+    any = true
+  }
+  if (any) files.set('components/ApprovalLockBanner.tsx', LOCK_BANNER)
+}
+
+const LOCK_ACTIONS_IMPORT = "import { approvalLocks } from '@/app/actions/approvals'\n"
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Arquivos gerados
 // ─────────────────────────────────────────────────────────────────────────────
@@ -295,6 +360,70 @@ export async function approvalHistory(table: string, pk: string | number): Promi
     if (typeof table !== 'string' || !TABLE.test(table) || typeof key !== 'string' || !PK.test(key)) throw new Error('Registro inválido.')
     return getBpm().approvalOp('approval_history', { table, pk: key }, await needActor())
   })
+}
+
+/** Travas (registros que aguardam aprovação) da tabela, ou só do registro quando vem a chave. */
+export async function approvalLocks(table: string, pk?: string | number): Promise<Result<{ locks: any[] }>> {
+  return run(async () => {
+    const actor = await needActor()
+    if (typeof table !== 'string' || !TABLE.test(table)) throw new Error('Tabela inválida.')
+    if (pk === undefined || pk === null || pk === '') return getBpm().approvalOp('approval_locks', { table }, actor)
+    const key = typeof pk === 'number' ? String(pk) : pk
+    if (typeof key !== 'string' || !PK.test(key)) throw new Error('Registro inválido.')
+    return getBpm().approvalOp('approval_locks', { table, pk: key }, actor)
+  })
+}
+`
+
+const LOCK_BANNER = `'use client'
+// ARQUIVO GERADO pelo MetaBuilder — aviso do registro que aguarda aprovação: a tela abre somente leitura e quem pediu pode cancelar o pedido.
+import { useEffect, useState } from 'react'
+import { approvalLocks, cancelApproval } from '@/app/actions/approvals'
+
+export function ApprovalLockBanner({ table, pk, onLock }: { table: string; pk: string | number; onLock: (lock: any) => void }) {
+  const [lock, setLock] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    approvalLocks(table, pk)
+      .then((r) => {
+        if (!alive || !r.ok) return
+        const found = (r.data.locks || [])[0] || null
+        setLock(found)
+        onLock(found)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [table, pk])
+
+  async function cancel() {
+    if (!lock) return
+    setBusy(true)
+    setError('')
+    const r = await cancelApproval(lock.taskId)
+    setBusy(false)
+    if (!r.ok) { setError(r.error); return }
+    setLock(null)
+    onLock(null)
+    window.location.reload()
+  }
+
+  if (!lock) return null
+  return (
+    <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/40 px-4 py-3 text-sm text-amber-900 dark:text-amber-200 flex flex-wrap items-center gap-3">
+      <span className="font-bold flex-1 min-w-[200px]">
+        Este registro aguarda aprovação{lock.requestedBy ? ' (pedido por ' + lock.requestedBy + ')' : ''} e não pode ser alterado até a decisão.
+      </span>
+      {lock.canCancel && (
+        <button type="button" disabled={busy} onClick={cancel} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black uppercase tracking-widest disabled:opacity-50">
+          {busy ? 'Cancelando...' : 'Cancelar pedido'}
+        </button>
+      )}
+      {error && <span className="w-full text-xs text-red-700">{error}</span>}
+    </div>
+  )
 }
 `
 

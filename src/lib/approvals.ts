@@ -9,7 +9,7 @@ const TASK_ID = /^[\w-]{8,64}$/
 const TABLE = /^[A-Za-z0-9_]{1,128}$/
 const PK = /^[\w\-.:@ ]{1,200}$/
 
-export type ApprovalOp = 'list' | 'decide' | 'history' | 'admin_list' | 'cancel'
+export type ApprovalOp = 'list' | 'decide' | 'history' | 'admin_list' | 'cancel' | 'locks'
 
 export interface ApprovalRequest {
   projectId: string
@@ -25,7 +25,7 @@ export interface ApprovalRequest {
   comment?: string
   /** cancel: cancelar como o próprio solicitante (aba "Meus pedidos"); só REDUZ privilégio, nunca eleva */
   asRequester?: boolean
-  /** history */
+  /** history e locks (locks: pk opcional; sem ele, todas as travas da tabela) */
   table?: string
   pk?: string
   /** admin_list */
@@ -39,6 +39,7 @@ export const APPROVAL_CLI_ACTION: Record<ApprovalOp, string> = {
   history: 'approval_history',
   admin_list: 'approval_admin_list',
   cancel: 'approval_cancel',
+  locks: 'approval_locks',
 }
 
 /** Operações que só o membro do projeto (dono/desenvolvedor) faz. */
@@ -50,7 +51,7 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Pedido inválido.' }
   const b = body as Record<string, unknown>
   if (typeof b.projectId !== 'string' || !UUID.test(b.projectId)) return { ok: false, error: 'Projeto inválido.' }
-  const ops: ApprovalOp[] = ['list', 'decide', 'history', 'admin_list', 'cancel']
+  const ops: ApprovalOp[] = ['list', 'decide', 'history', 'admin_list', 'cancel', 'locks']
   if (typeof b.op !== 'string' || !ops.includes(b.op as ApprovalOp)) return { ok: false, error: 'Operação inválida.' }
   const op = b.op as ApprovalOp
   const req: ApprovalRequest = { projectId: b.projectId, op }
@@ -87,6 +88,15 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
     if (typeof pk !== 'string' || !PK.test(pk)) return { ok: false, error: 'Registro inválido.' }
     req.table = b.table
     req.pk = pk
+  } else if (op === 'locks') {
+    // travas da tabela (lista com cadeado e tela do registro somente leitura): a chave é opcional
+    if (typeof b.table !== 'string' || !TABLE.test(b.table)) return { ok: false, error: 'Tabela inválida.' }
+    req.table = b.table
+    if (b.pk !== undefined && b.pk !== null && b.pk !== '') {
+      const pk = typeof b.pk === 'number' ? String(b.pk) : b.pk
+      if (typeof pk !== 'string' || !PK.test(pk)) return { ok: false, error: 'Registro inválido.' }
+      req.pk = pk
+    }
   } else if (op === 'admin_list') {
     if (b.status !== undefined && b.status !== null && b.status !== '') {
       if (b.status !== 'pending' && b.status !== 'approved' && b.status !== 'rejected' && b.status !== 'cancelled') return { ok: false, error: 'Situação inválida.' }
@@ -103,6 +113,7 @@ export function approvalCommandData(req: ApprovalRequest): Record<string, unknow
     case 'decide': return { taskId: req.taskId, decision: req.decision, comment: req.comment }
     case 'cancel': return { taskId: req.taskId }
     case 'history': return { table: req.table, pk: req.pk }
+    case 'locks': return { table: req.table, ...(req.pk ? { pk: req.pk } : {}) }
     case 'admin_list': return req.status ? { status: req.status } : {}
   }
 }

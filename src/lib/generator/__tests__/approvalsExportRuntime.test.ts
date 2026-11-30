@@ -107,7 +107,8 @@ function loadApp(files: Map<string, string>, stubs: Record<string, any>) {
     let out: any
     if (name === '@/lib/bpm/runtime') out = run(compile(source('lib/bpm/runtime.ts')), req)
     else if (name === '@/app/actions/approvals') out = run(compile(source('app/actions/approvals.ts')), req)
-    else if (name === './core') out = run(source('lib/bpm/core.js'), nodeRequire)
+    else if (name === './approvalHold') out = run(source('lib/bpm/approvalHold.js'), nodeRequire)
+    else if (name === './core') out = run(source('lib/bpm/core.js'), (n: string) => (n === './approvalHold' ? req(n) : nodeRequire(n)))
     else if (name === './recipients') out = run(source('lib/bpm/recipients.js'), nodeRequire)
     else if (name === './emailTemplates') out = run(source('lib/bpm/emailTemplates.js'), nodeRequire)
     else if (name === './workflows.json') out = JSON.parse(source('lib/bpm/workflows.json'))

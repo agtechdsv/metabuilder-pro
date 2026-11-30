@@ -27,6 +27,7 @@ import DynamicBlueprint from './DynamicBlueprint'
 import { useViewCustomActions } from './hooks/useViewCustomActions'
 import { useViewFilters } from './hooks/useViewFilters'
 import { useViewDataFetch } from './hooks/useViewDataFetch'
+import { useApprovalLockedPks } from './ApprovalLockNotice'
 
 interface ViewContainerProps {
   projectId: string
@@ -322,6 +323,14 @@ export default function ViewContainer({
     onCustomAction
   })
 
+  // Cadeado na lista: registros que aguardam aprovação (trava de edição). Só consulta nos apps com aprovações e na visão em lista.
+  const lockedPks = useApprovalLockedPks({
+    enabled: !!project?.hasApprovals && viewMode === 'list',
+    projectId,
+    table: modelName,
+    refreshKey: data,
+  })
+
   // Efeitos para Sincronizar Fetch com Filtros e Eventos
   const isFirstRender = useRef(true)
   const isTunnelMode = Boolean(tunnelChannel)
@@ -529,6 +538,7 @@ export default function ViewContainer({
           totalServerRows={totalServerRows} totalPages={totalPages} fetchData={fetchData} filterValues={filterValues} data={data}
           t={t} getFontFamily={getFontFamily} getFontSize={getFontSize}
           feedbackBase={{ projectId, screen: viewId }}
+          lockedPks={lockedPks}
         />
       ) : viewMode === 'kanban' ? (
         <div className={cn("space-y-6 transition-opacity duration-300", isFetchingBackground && "opacity-70")}>

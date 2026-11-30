@@ -178,6 +178,63 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 - **Conformidade:** 6 fixtures novas (SOMA, CONTAGEM, abaixo do valor, sem registro, Oracle, tabela fora do projeto) rodam no JavaScript e no Java (41 fixtures nos dois). Vale no Agente, no app Node e no app Java, em PostgreSQL e Oracle.
 - Falta: o `apply-sync` (renomear colunas) ainda não atualiza as colunas dentro do campo calculado da regra.
 
+### Decisões do dono (30/11/2026): H3, modos do bloco "Aguardar aprovação"
+
+**☑ Primeira entrega codada e verificada (30/11/2026; falta o teste do dono e a release da IDE: CLI primeiro).** Nível 2 e nível 1 em "Antes de criar" seguem como entrega própria. O modo é escolha de **quem monta o fluxo**, em cada bloco de aprovação. Os três ficam disponíveis; o padrão é o **informativo**, para não mudar nenhum fluxo existente.
+
+| Modo | O que faz | Quando usar |
+|---|---|---|
+| **Informativo** (hoje) | Grava e a aprovação só avisa e registra quem decidiu | O registro pode existir antes da decisão |
+| **Nível 1: gravar como pendente** | Grava e retém **só o campo de estado**; as demais edições entram na hora | A aprovação é sobre a **transição de estado** (ex.: STATUS = Aprovado) |
+| **Nível 2: só gravar após aprovar** (retenção) | **Nenhuma** alteração entra no banco até a aprovação; a proposta fica na tarefa (mestre + itens + subitens como um conjunto) | Nada pode valer sem aprovação |
+
+**Gatilhos "Antes de…" (únicos que seguram a gravação):** Antes de criar, Antes de editar e Antes de excluir. Hoje o bloco de aprovação não funciona neles (o motor avisa); o H3 cria o resultado novo "retido, aguardando aprovação". "Ao criar/editar/excluir" e "Ao carregar formulário" não seguram nada.
+
+| Gatilho | Nível 1 | Nível 2 |
+|---|---|---|
+| Antes de criar | Sim (cria já com o estado "Aguardando aprovação") | Sim |
+| Antes de editar | Sim, **só como transição de um campo de estado** | Sim |
+| Antes de excluir | Não (não há "gravar") | Sim |
+
+O seletor do Studio só mostra as opções que valem para o gatilho do fluxo.
+
+**Nível 1: o que o bloco configura e faz**
+- Configura: o **campo de estado** (ex.: `STATUS`) e o **valor enquanto aguarda** (ex.: "Aguardando aprovação"). O motor captura sozinho o valor que o usuário pediu e o valor anterior.
+- Pedido: troca o valor pedido pelo valor "aguardando" antes de gravar; o resto da edição grava normalmente; a tarefa guarda o valor pedido e o anterior.
+- **Aprova:** muda só o campo de estado para o valor pedido (aí disparam os fluxos "Ao editar"). **Rejeita:** devolve o valor anterior (ou um valor de rejeição configurado). As outras edições **não** voltam sozinhas.
+- Se o estado mudou durante a espera (ex.: pedido cancelado), o motor **não aplica** e avisa.
+
+**Opção "Bloquear edição e exclusão do registro enquanto aguarda aprovação"** (nos dois níveis; **marcada por padrão**)
+- Com tarefa pendente para o registro (tabela + chave), editar e excluir são barrados antes de gravar ("Este registro aguarda aprovação e não pode ser alterado"). Quem pediu pode **cancelar a tarefa**, o que libera o registro. A aplicação da própria decisão é isenta. A checagem é do motor (Agente, app Node e app Java); no app exportado a tabela precisa dos ganchos de "Antes de…" mesmo sem fluxo escutando a edição dela.
+- **Desmarcada:** no **nível 1** é o comportamento natural (as outras edições seguem possíveis). No **nível 2** aparece **"Se o registro mudar durante a espera"**, com **duas opções excludentes** (rádio): (1) **cancelar a tarefa** e avisar quem pediu (a mais segura); (2) **avisar o gerente** e mostrar o que mudou desde o pedido, para ele decidir. **"Aplicar por cima, sem checar" não será oferecido** (sobrescreve em silêncio o que outra pessoa gravou; só entra depois, se alguém pedir, com aviso fixo).
+- **O que conta como "mudou":** padrão **só os campos da proposta**; alternativa **qualquer campo**.
+- Em qualquer política, **quem pediu recebe sempre o e-mail** dizendo que o registro mudou e o que aconteceu com a tarefa (o aviso não é uma escolha).
+
+**Tela de quem tenta editar um registro travado (decidido com o dono em 30/11/2026):** a tela **entra somente leitura**, com um aviso no topo ("Este registro aguarda aprovação de [aprovadores], pedido por [nome] em [data]. Não pode ser alterado até a decisão."); o botão Excluir some; **quem pediu vê "Cancelar pedido"**. A validação do servidor **continua** por baixo (a tela pode estar aberta há tempo, e a regra de verdade é do motor). A **lista ganha um cadeado** nas linhas travadas, com a dica "aguarda aprovação de…".
+- **Operação "travas da tabela"** (`approval_locks`), uma só para os dois usos: devolve os registros pendentes da tabela (chave, quem pediu, quando, aprovadores); a lista usa tudo (uma consulta por página, não por linha) e a tela do registro filtra pela chave. Custo: um `SELECT` sobre as tarefas **pendentes** da tabela; só roda em tabelas com bloqueio ligado (os fluxos dizem quais); no Agente, a consulta vai **em paralelo** com a leitura do registro (o túnel custa uma ida e volta).
+- **Onde a trava é imposta:** no motor, em "Antes de editar" e "Antes de excluir" (apps exportados) e **no próprio Agente**, antes de gravar (atualizar, excluir e gravar documento), porque no Agente os "Antes de…" são orquestrados pela tela e não bastam como proteção.
+
+**Primeira entrega do H3 (30/11/2026):** seletor de modo + **nível 1 só em "Antes de editar"** + opção de bloqueio + travas (consulta, tela somente leitura e cadeado). "Antes de criar" no nível 1 **fica para junto do nível 2**: a tarefa precisa da chave do registro, que ainda não existe antes de gravar. Os valores do nível 1 (campo de estado, valor pedido, valor anterior, valor enquanto aguarda) ficam no `ctx` da tarefa: **sem coluna nova no banco do cliente**.
+
+**Estado da primeira entrega (o que existe)**
+- Motor JS (Agente e app Node) e Java: `approvalHold` (nível 1, trava, `approval_locks`, verificação de escrita), com os mesmos 15 cenários de `approvals.json`.
+- Agente: trava também na gravação (`update` e `save_document`), com "gravação de cortesia" para a que segue o pedido. Runtime: registro abre somente leitura com aviso e "Cancelar pedido" (`RecordForm` + `ApprovalLockNotice`), cadeado na grade (`DynamicGrid`).
+- Apps exportados Node e Java: ação `approvalLocks` (Java: endpoint `/api/bpm/approvals/locks`), `ApprovalLockBanner` na tela do registro (abre somente leitura) e cadeado na lista, só nas tabelas com fluxo de aprovação.
+- Studio: seção de modo no bloco (campo de estado, valores, bloqueio), i18n pt/en/es.
+
+**Roteiro de testes do dono (H3)**
+1. Fluxo "Antes de editar" em pedidos, bloco no modo "Gravar como pendente" (campo STATUS, valor "Aguardando aprovação"). Editar o pedido para STATUS = Aprovado: grava com "Aguardando aprovação", as outras edições entram, a tarefa aparece em Minhas tarefas.
+2. Reabrir o pedido: somente leitura, aviso no topo; lista com cadeado; quem pediu vê "Cancelar pedido" (outro usuário não).
+3. Aprovar: STATUS vira Aprovado e disparam os fluxos "Ao editar". Rejeitar: volta ao valor anterior (ou o de rejeição).
+4. Tentar gravar pelo Agente/API um registro travado: recusado com a mensagem. Desmarcar "Bloquear edição": o registro volta a ser editável e o estado continua "aguardando".
+5. Repetir 1 a 4 no app Node e no app Java exportados (PostgreSQL e Oracle).
+
+**Limites a declarar**
+- Em "Antes de editar" o campo calculado (H2) enxerga os itens como estavam **antes** da gravação: se o total é a **soma dos itens** e o usuário os altera na mesma tela, a regra pode ser contornada. Se o total é uma coluna do pedido, funciona. Para somar itens editados junto, só o **nível 2** (avalia o documento em memória).
+- A trava só vale pelos caminhos do MetaBuilder: alterar direto no banco ou por outro sistema não é barrado.
+
+**Ordem de entrega:** (1) seletor de modo no bloco (informativo como padrão) + **nível 1** + **opção de bloqueio**; (2) **nível 2** como entrega própria (guardar o documento na tarefa, aplicar na aprovação pelo comando "gravar documento" do H1 sem pedir aprovação de novo e disparando "Ao criar/editar", descartar na rejeição, política de conflito, e a tela Minhas tarefas mostrando atual contra proposto). Cada parte só é dada como pronta nos dois motores, nos dois bancos e nos três lugares onde roda (Agente, app Node e app Java).
+
 ---
 
 ## 5. Ordem sugerida

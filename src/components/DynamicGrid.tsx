@@ -1,6 +1,6 @@
 'use client'
 
-import { Pencil, Trash2, Search, Zap, Link, Database, Globe } from 'lucide-react'
+import { Pencil, Trash2, Search, Zap, Link, Database, Globe, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import DynamicIcon from '@/components/runtime/DynamicIcon'
 import { useI18n } from '@/i18n/I18nContext'
@@ -17,6 +17,8 @@ interface DynamicGridProps {
   customActions?: any[]
   onCustomAction?: (action: any, row: any) => void
   relationalOptions?: Record<string, any[]>
+  /** chaves dos registros que aguardam aprovação (trava de edição): ganham um cadeado nas ações */
+  lockedPks?: Set<string>
 }
 
 const getActionColorClasses = (color: string) => {
@@ -112,7 +114,8 @@ export default function DynamicGrid({
   onDelete,
   customActions = [],
   onCustomAction,
-  relationalOptions = {}
+  relationalOptions = {},
+  lockedPks
 }: DynamicGridProps) {
   const { t } = useI18n()
   const canView = buttonsConfig.find((b: any) => b.id === 'view')?.visible === true
@@ -218,6 +221,14 @@ export default function DynamicGrid({
             rowIndex % 2 === 0 ? "bg-white dark:bg-neutral-900" : "bg-neutral-100/90 dark:bg-neutral-800"
           )}>
             <div className="flex items-center justify-end gap-1.5">
+              {lockedPks && lockedPks.has(String(row?.id ?? row?.ID)) && (
+                <span
+                  title={t('approvals.lock_row', 'Aguardando aprovação: o registro não pode ser alterado até a decisão')}
+                  className="p-1.5 text-amber-600 dark:text-amber-400 flex items-center justify-center"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              )}
               {canView && (
                 <button 
                   title={btnView?.custom_label !== undefined && btnView.custom_label !== '' ? btnView.custom_label : t('runtime.view')}

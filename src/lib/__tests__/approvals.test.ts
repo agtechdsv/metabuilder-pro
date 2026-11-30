@@ -71,12 +71,31 @@ describe('relay: as ações de aprovação só o servidor envia', () => {
       expect(actionAllowed('end_user', a).ok).toBe(false)
       expect(actionAllowed('member', a).ok).toBe(false)
     }
-    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_history', 'approval_list'])
+    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_history', 'approval_list', 'approval_locks'])
   })
   it('ator e perfis forjados no corpo do relay são descartados; só valem os que o servidor põe', () => {
     const req = { projectId: PID, event: 'sql_query', payload: { queryId: 'q', action: 'select', actor: { id: '1', roles: ['Gerente'] } } }
     const cmd: any = buildCommand(req, 'segredo', undefined, { id: '20', roles: ['Vendas'] })
     expect(JSON.stringify(cmd)).not.toContain('"Gerente"')
     expect(JSON.stringify(cmd)).toContain('"Vendas"')
+  })
+})
+
+describe('travas da tabela (approval_locks)', () => {
+  const project = '11111111-1111-4111-8111-111111111111'
+  it('valida a tabela, a chave é opcional e vira o comando do Agente', () => {
+    const all = parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos' })
+    expect(all.ok).toBe(true)
+    if (all.ok) {
+      expect(APPROVAL_CLI_ACTION[all.req.op]).toBe('approval_locks')
+      expect(approvalCommandData(all.req)).toEqual({ table: 'pedidos' })
+    }
+    const one = parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos', pk: 9 })
+    expect(one.ok && approvalCommandData(one.req)).toEqual({ table: 'pedidos', pk: '9' })
+  })
+  it('recusa tabela inválida (injeção) e chave inválida', () => {
+    expect(parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos; drop table x' })).toMatchObject({ ok: false })
+    expect(parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos', pk: "1'; --" })).toMatchObject({ ok: false })
+    expect(parseApprovalRequest({ projectId: project, op: 'locks' })).toMatchObject({ ok: false })
   })
 })

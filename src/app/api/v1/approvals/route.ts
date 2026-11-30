@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     if (!perUser.allow(`${r.projectId}:${identity.id}`)) return fail(429, 'Muitas chamadas. Aguarde um instante.')
 
     // histórico de um registro: o usuário final só vê o de tabelas que o projeto cadastrou e que não estão fechadas para ele
-    if (r.op === 'history' && actor.kind === 'end_user') {
+    if ((r.op === 'history' || r.op === 'locks') && actor.kind === 'end_user') {
       const configs = await loadTableAccess(r.projectId).catch(() => null)
       const cfg = configs?.find(c => c.table.split('.').pop()!.toLowerCase() === String(r.table).toLowerCase())
       if (!cfg || cfg.closed) return fail(403, 'Acesso a estes dados não permitido.')

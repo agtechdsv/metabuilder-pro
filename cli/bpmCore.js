@@ -325,6 +325,9 @@ const pkOfRow = (row) => {
 /** Resumo curto do registro para a lista de tarefas (a lista não leva o registro inteiro). */
 const approvalSummary = (snapshot) => Object.entries(snapshot || {}).slice(0, 6).map(([k, v]) => [k, v === null || v === undefined ? '' : String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 80)])
 
+// modo "gravar como pendente" (nível 1) e trava de edição do registro que aguarda aprovação (módulo à parte, para o núcleo não crescer)
+const hold = require('./approvalHold')({ approvalAssignees, safeIdent, pkOfRow, parseJson })
+
 class BpmCore {
   constructor(ports) {
     if (!ports || !ports.db || typeof ports.db.query !== 'function') throw new Error('BpmCore: a porta "db" é obrigatória.')
@@ -1594,7 +1597,7 @@ class BpmCore {
   /**
    * Chegou no nó "Aguardar aprovação": grava a tarefa, avisa os aprovadores e ENCERRA esta execução (o fluxo continua em decideApproval).
    */
-  async requestApproval(node, table, data) {
+  async requestApproval(node, table, data, extraCtx = null) {
     const d = node.data || {}
     const store = this.runCtx.getStore() || {}
     if (!this.approvalsEnabled()) {
@@ -1616,8 +1619,8 @@ class BpmCore {
     const dueAt = Number.isFinite(hours) && hours > 0 ? new Date(Date.now() + Math.min(hours, 8760) * 3600 * 1000).toISOString() : null
     const repeatHours = Number(d.approvalRepeatHours)
     const repeat = Number.isFinite(repeatHours) && repeatHours > 0 ? { repeatHours: Math.min(repeatHours, 8760) } : {}
-    let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat })
-    if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify(repeat) // consulta grande demais para guardar: o fluxo retoma sem ela
+    let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat, ...(extraCtx || {}) })
+    if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify({ ...repeat, ...(extraCtx || {}) }) // consulta grande demais para guardar: o fluxo retoma sem ela
     const task = {
       id: this.newId(), table_name: table, record_pk: pkOfRow(data),
     }
@@ -1630,6 +1633,7 @@ class BpmCore {
     store.waiting = true
     this.log.info(`[BPM] Aprovação pedida: "${title}" (aguardando ${assignees.groups.length} perfil(is) e ${assignees.users.length} usuário(s)).`)
     await this.notifyApprovers(d, title, actor)
+    return { taskId: task.id, title }
   }
 
   /**
@@ -1725,6 +1729,7 @@ class BpmCore {
       case 'approval_decide': return await this.decideApproval({ ...(data || {}), actor: a })
       case 'approval_history': return await this.approvalHistory(data || {})
       case 'approval_admin_list': return await this.adminListApprovals(data || {})
+      case 'approval_locks': return await hold.listLocks(this, data || {}, a)
       case 'approval_cancel': return await this.cancelApproval(data || {}, a)
       default: throw new Error('Ação de aprovação desconhecida.')
     }
@@ -1821,11 +1826,16 @@ class BpmCore {
     if (check.decided_by !== a.id || check.decided_at !== at) throw new Error('Esta tarefa já foi decidida por outra pessoa.')
     await this.addApprovalHistory(task, decision, a, note)
 
+    // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
+    const taskCtx = parseJson(task.ctx, {})
+    const stateWarning = taskCtx.mode === 'pending' ? await hold.applyStateDecision(this, task, taskCtx, decision, a) : null
+    const withWarning = (r) => (stateWarning ? { ...r, warning: [stateWarning, r.warning].filter(Boolean).join(' ') } : r)
+
     const flow = (this.workflows || []).find(w => w.id === task.workflow_id)
     const node = flow && flow.flow_data && Array.isArray(flow.flow_data.nodes) ? flow.flow_data.nodes.find(n => n.id === task.node_id && n.type === 'approval') : null
     if (!node) {
       this.log.warn('[BPM] Decisão registrada, mas o fluxo (ou o bloco de aprovação) não existe mais ou está inativo.')
-      return { ok: true, resumed: false, messages: [], warning: 'A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.' }
+      return withWarning({ ok: true, resumed: false, messages: [], warning: 'A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.' })
     }
     let record = parseJson(task.record_snapshot, {})
     try { // registro como está hoje (pode ter mudado desde o pedido); sem o registro, vale o guardado
@@ -1844,7 +1854,7 @@ class BpmCore {
       const result = await this.traverseGraph(flow.flow_data, { ...node, __resume: decision }, task.table_name, record)
       return { steps: result?.steps || 0, loop: !!result?.loop }
     }))
-    return { ok: true, resumed: true, messages: messages || [] }
+    return withWarning({ ok: true, resumed: true, messages: messages || [] })
   }
 
   /** Como normRow, mas mantém o caso das chaves (o registro do app usa os nomes de coluna como estão). */
@@ -1852,6 +1862,12 @@ class BpmCore {
     const o = {}
     for (const [k, v] of Object.entries(r || {})) o[k] = (v && typeof v.getData === 'function') ? await v.getData() : v
     return o
+  }
+
+  /** Antes de gravar (Agente): barra a edição de um registro que aguarda aprovação (veja approvalHold.checkWrite). Lança o erro com a mensagem. */
+  async assertWriteAllowed(table, row, pk) {
+    const message = await hold.checkWrite(this, table, row, pk)
+    if (message) throw new Error(message)
   }
 
   /** `actor` = quem agiu (sessão assinada): habilita {{usuario.*}} nos fluxos deste evento. */
@@ -1985,7 +2001,7 @@ class BpmCore {
     }
   }
 
-  async traverseGraphSync(flowData, startNode, triggerTable, triggerData) {
+  async traverseGraphSync(flowData, startNode, triggerTable, triggerData, actionType = '') {
     const queue = [startNode]
     let maxSteps = MAX_STEPS
 
@@ -2045,8 +2061,21 @@ class BpmCore {
         }
       }
       else if (currentNode.type === 'approval') {
+        if (currentNode.data && currentNode.data.approvalMode === 'pending') {
+          // "gravar como pendente": a edição entra, menos o campo de estado, que fica "aguardando" até a decisão
+          const held = await hold.holdByState(this, currentNode, triggerTable, currentData, actionType)
+          if (held.block) return { success: false, data: currentData, error: held.block, message: held.block }
+          currentData = held.data
+          if (held.message) finalMessage = held.message
+          const edges = flowData.edges.filter(e => e.source === currentNode.id)
+          for (const edge of edges) {
+            const targetNode = flowData.nodes.find(n => n.id === edge.target)
+            if (targetNode) queue.push(targetNode)
+          }
+          continue
+        }
         // a tela espera a resposta na hora: não há como aguardar uma pessoa aqui
-        this.noteIssue('"Aguardar aprovação" não funciona em fluxos "antes de salvar": use um gatilho depois de salvar.')
+        this.noteIssue('"Aguardar aprovação" não funciona em fluxos "antes de salvar": use um gatilho depois de salvar (ou o modo "gravar como pendente" em "Antes de editar").')
         continue
       }
       else {
@@ -2072,6 +2101,16 @@ class BpmCore {
     const success = true
     let message = null
 
+    // registro que aguarda aprovação (com a trava ligada) não é editado nem excluído até a decisão
+    if (/^BEFORE_(UPDATE|DELETE)$/.test(String(actionType).toUpperCase()) && this.approvalsEnabled()) {
+      const lock = await hold.lockFor(this, tableName, rowData)
+      if (lock) {
+        const text = hold.lockMessage(lock)
+        this.log.error(`[BPM] ${text}`)
+        return { success: false, data: currentData, error: text, message: null }
+      }
+    }
+
     if (!this.workflows || this.workflows.length === 0) {
       return { success, data: currentData, message, error: null }
     }
@@ -2093,7 +2132,7 @@ class BpmCore {
             let doneMessages = []
             // reporta a execução; bloquear a ação é um resultado normal do fluxo (vai nos detalhes), não uma falha
             doneMessages = await this.runReported(flow, tableName, `validação ${actionType.toUpperCase()}`, async () => {
-              result = await this.traverseGraphSync(flowData, triggerNode, tableName, currentData)
+              result = await this.traverseGraphSync(flowData, triggerNode, tableName, currentData, actionType)
               return { steps: result.steps, loop: result.loop, details: { sync: true, blocked: !result.success, ...(result.success ? {} : { message: result.error }) } }
             }, { awaitReport: false })
             if (!result) throw new Error('fluxo síncrono sem resultado')

@@ -2,7 +2,7 @@ import type { AppAST, ModelNode } from '../ast'
 import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../layers/bpm'
-import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, patchApprovalsSidebar, patchApprovalsRecordHistory } from '../layers/approvals'
+import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, patchApprovalsSidebar, patchApprovalsRecordHistory, patchApprovalsRecordLock } from '../layers/approvals'
 
 /**
  * Automações (BPM) no app Java exportado (docs/bpm-plano-evolucao.md, item 3.3):
@@ -316,6 +316,11 @@ export async function cancelApproval(id: string): Promise<Result<any>> {
 export async function approvalHistory(table: string, pk: string | number): Promise<Result<{ events: any[] }>> {
   return call('/api/bpm/approvals/history', { table, pk: String(pk) })
 }
+
+/** Travas (registros que aguardam aprovação) da tabela, ou só do registro quando vem a chave. */
+export async function approvalLocks(table: string, pk?: string | number): Promise<Result<{ locks: any[] }>> {
+  return call('/api/bpm/approvals/locks', pk === undefined || pk === null || pk === '' ? { table } : { table, pk: String(pk) })
+}
 `
 
 /** Frontend do app Java: ações REST, telas Minhas tarefas, bolinha no menu e botão de histórico no registro (arquivos sem o prefixo frontend/). */
@@ -325,6 +330,7 @@ export function generateJavaApprovalsFrontend(ast: AppAST, files: Map<string, st
   generateApprovalsScreens(files)
   patchApprovalsSidebar(ast, files)
   patchApprovalsRecordHistory(ast, files)
+  patchApprovalsRecordLock(ast, files)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

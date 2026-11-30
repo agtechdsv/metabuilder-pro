@@ -12,7 +12,8 @@ const { BpmCore } = require('../../../../cli/bpmCore.js') as { BpmCore: new (por
 
 type Step = any
 
-function fakeDb(created0 = false) {
+function fakeDb(initialTables: Record<string, any[]> = {}, created0 = false) {
+  const tables: Record<string, any[]> = JSON.parse(JSON.stringify(initialTables))
   const tasks: any[] = []
   const history: any[] = []
   const queries: { sql: string; params: any[] }[] = []
@@ -36,6 +37,7 @@ function fakeDb(created0 = false) {
     if (/^SELECT decided_by, decided_at FROM mb_approval_tasks/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ decided_by: t.decided_by, decided_at: t.decided_at }))
     if (/^SELECT reminded_at, reminder_count FROM mb_approval_tasks/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ reminded_at: t.reminded_at, reminder_count: t.reminder_count }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE id =/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending' AND table_name =/.test(sql)) return tasks.filter(t => t.status === 'pending' && t.table_name === params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL/.test(sql)) return tasks.filter(t => t.status === 'pending' && t.due_at && t.due_at <= params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending'/.test(sql)) return tasks.filter(t => t.status === 'pending').map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE requested_by =/.test(sql)) return tasks.filter(t => t.requested_by === params[0]).map(t => ({ ...t }))
@@ -54,10 +56,15 @@ function fakeDb(created0 = false) {
       for (const m of set.matchAll(/(\w+) = ([:$]\d+|'[^']*')/g)) t[m[1]] = m[2].startsWith('$') || m[2].startsWith(':') ? params[Number(m[2].slice(1)) - 1] : m[2].slice(1, -1)
       return []
     }
+    // o registro da tabela do cenário (lido pelo motor) e o UPDATE do campo de estado
+    const rec = /^SELECT \* FROM "(\w+)" WHERE (?:"id"|id) = [:$]1/.exec(sql)
+    if (rec) return (tables[rec[1]] || []).filter(r => String(r.id) === String(params[0])).map(r => ({ ...r }))
+    const upd = /^UPDATE "(\w+)" SET "(\w+)" = [:$]1 WHERE (?:"id"|id) = [:$]2$/.exec(sql)
+    if (upd) { for (const r of tables[upd[1]] || []) if (String(r.id) === String(params[1])) r[upd[2]] = params[0]; return [] }
     void marker
     return []
   }
-  return { tasks, history, queries, query }
+  return { tasks, history, queries, query, tables }
 }
 
 const isApprovalSql = (sql: string) => /mb_approval_|mb_bpm_/.test(sql)
@@ -92,7 +99,7 @@ function sortKeys(v: any): any {
 }
 
 async function runScenario(sc: any) {
-  const db = fakeDb()
+  const db = fakeDb(sc.tables || {})
   const mails: any[] = []
   const runs: any[] = []
   const models = scenariosFile.models as Record<string, string>
@@ -123,6 +130,10 @@ async function runScenario(sc: any) {
       else if (step.op === 'decide') result = await core.approvalOp('approval_decide', { taskId: db.tasks[step.task]?.id, decision: step.decision, comment: step.comment }, actor)
       else if (step.op === 'cancel') result = await core.approvalOp('approval_cancel', { taskId: db.tasks[step.task]?.id }, actor)
       else if (step.op === 'history') result = await core.approvalOp('approval_history', { table: step.table, pk: step.pk }, null)
+      else if (step.op === 'sync') result = await core.processSyncEvent(step.table, step.type, step.row, step.oldRow || null, actor)
+      else if (step.op === 'write') await core.assertWriteAllowed(step.table, step.data || {}, step.id)
+      else if (step.op === 'locks') result = await core.approvalOp('approval_locks', { table: step.table, pk: step.pk }, actor)
+      else if (step.op === 'setRow') { for (const r of db.tables[step.table] || []) if (String(r.id) === String(step.id)) Object.assign(r, step.set) }
       else if (step.op === 'sweep') result = { sent: await core.sweepApprovalReminders(new Date(Date.now() + step.nowPlusHours * 3600 * 1000)) }
     } catch (e: any) {
       error = e.message
@@ -132,6 +143,8 @@ async function runScenario(sc: any) {
     if (ex.error !== undefined) { if (error !== ex.error) fail(`erro esperado "${ex.error}" e veio "${error}"`) }
     else if (error) fail(`erro inesperado: ${error}`)
     if (ex.result) { const r = subset(ex.result, result, 'result'); if (r) fail(r) }
+    if (ex.sync) { const r = subset(ex.sync, result, 'sync'); if (r) fail(r) }
+    if (ex.tableRows) for (const [t, rows] of Object.entries<any[]>(ex.tableRows)) { const r = subset(rows, db.tables[t], 'tableRows.' + t); if (r) fail(r) }
     if (ex.sent !== undefined && result?.sent !== ex.sent) fail(`lembretes enviados ${result?.sent} em vez de ${ex.sent}`)
     if (ex.count !== undefined && result?.count !== ex.count) fail(`contagem ${result?.count} em vez de ${ex.count}`)
     if (ex.titles) {
@@ -143,7 +156,8 @@ async function runScenario(sc: any) {
       else ex.tasks.forEach((want: any, ti: number) => {
         for (const [k, v] of Object.entries(want)) {
           const got = db.tasks[ti][k]
-          if (v !== null && typeof v === 'object') { if (!exactJson(v, got)) fail(`tarefa ${ti} ${k}: ${JSON.stringify(got)} em vez de ${JSON.stringify(v)}`) }
+          if (k === 'ctx') { const r = subset(v, got, 'ctx'); if (r) fail(`tarefa ${ti} ${r}`) }
+          else if (v !== null && typeof v === 'object') { if (!exactJson(v, got)) fail(`tarefa ${ti} ${k}: ${JSON.stringify(got)} em vez de ${JSON.stringify(v)}`) }
           else if (String(v) !== String(got)) fail(`tarefa ${ti} ${k}: ${JSON.stringify(got)} em vez de ${JSON.stringify(v)}`)
         }
       })

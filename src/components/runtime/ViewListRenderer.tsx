@@ -10,7 +10,7 @@ export function ViewListRenderer({
   relationalOptions, handleSort, sortConfig, onView, onEdit, onDelete,
   isFetchingBackground, isLoading, itemsPerPage, setItemsPerPage, currentPage, setCurrentPage,
   totalServerRows, totalPages, fetchData, filterValues, data,
-  t, getFontFamily, getFontSize, feedbackBase
+  t, getFontFamily, getFontSize, feedbackBase, lockedPks
 }: any) {
   return (
         <div className={cn("bg-white dark:bg-neutral-900/30 border border-neutral-200 dark:border-neutral-800 rounded-[2rem] overflow-hidden shadow-xl dark:shadow-none backdrop-blur-sm flex flex-col w-full transition-opacity duration-300", isFetchingBackground && "opacity-70")}>
@@ -68,6 +68,7 @@ export function ViewListRenderer({
                   customActions={customActions}
                   onCustomAction={handleCustomAction}
                   relationalOptions={relationalOptions}
+                  lockedPks={lockedPks}
                 />
               </tbody>
             </table>
