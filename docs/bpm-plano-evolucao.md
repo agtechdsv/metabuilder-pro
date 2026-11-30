@@ -55,7 +55,23 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 **Riscos:** comportamentos do Oracle que só aparecem com dados reais; regressão no PostgreSQL (mitigada pelos testes nos dois dialetos).
 **Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono. ☑ *(roteiro aprovado no Oracle 26ai Free do dono em 30/11/2026)*
 
-### 3.2 Aprovação no app exportado Node  ·  esforço **G**
+### 3.2 Aprovação no app exportado Node  ·  esforço **G**  ·  **andamento: ◐ CODADA (30/11/2026), falta o teste do dono num app exportado de verdade**
+
+**O que foi feito (30/11/2026):**
+- **Núcleo e portas:** `features.approvals`, `ids` e os destinatários (`cli/recipients.js` agora também vai no app, com as chaves próprias `users_pk_column` e `groups_pk_column`) ligados no `lib/bpm/runtime.ts` **só** quando algum fluxo tem o bloco de aprovação **e** o app tem login. O ator vem da sessão assinada (`mb_session`), e o id dele da tabela de usuários pelo e-mail; os perfis, de `acc.gr` (Gestão de acesso).
+- **Tabelas:** `mb_approval_tasks` e `mb_approval_history` no `db/automacoes.json` (`npm run db:setup`), no `db/automacoes.sql` (com GRANT incluindo UPDATE) e criadas sozinhas na primeira aprovação (o núcleo as cria). DDL igual ao do núcleo, conferido por teste.
+- **Ações de servidor** (`app/actions/approvals.ts`): listar, detalhar, contar, decidir, cancelar e histórico. Nenhuma recebe o ator do navegador; erros voltam como resultado (o Next esconde a mensagem de um erro lançado em produção).
+- **Telas:** `Minhas tarefas` (para decidir, meus pedidos, decididas por mim, com detalhe, comentário e histórico), item no menu com a bolinha de pendentes e o botão **Histórico de aprovações** no registro das tabelas com fluxo de aprovação.
+- **Lembretes:** o varredor roda no agendador do app (mesmas travas de `mb_bpm_locks`); o aviso sai pelo SMTP do cliente.
+- **Selo e guia:** o aviso "aprovação não funciona" saiu; fica só um aviso quando o bloco aprova por **perfil** (precisa da Gestão de acesso). `DEPLOY.md` explica as aprovações.
+- **Testes:** `approvalsExport.test.ts` (geração, sintaxe, segurança, DDL, destinatários) e `approvalsExportRuntime.test.ts`, que **executa o código gerado** com banco e sessão de mentira: Ana cria um pedido, o aprovador vê e decide, quem não é aprovador é recusado, o fluxo continua, o histórico fica e o solicitante cancela.
+
+**Limites declarados:**
+- Aprovar por **perfil** exige a opção **Gestão de acesso** na exportação; sem ela só valem usuários específicos (a tabela de login não diz quem é de cada perfil).
+- App **sem login** não liga as aprovações (não há quem decida).
+- O app exportado **não tem o dono do projeto** (`member:`): quem cancela é só o solicitante.
+- O texto das telas do app é em português (o app exportado é só português).
+- **Não verificado:** a aparência das telas num navegador, um app exportado rodando de verdade e o Oracle real (o SQL é o mesmo do roteiro Oracle do Agente, e o gerador é testado nos dois bancos, mas ninguém executou o app exportado no Oracle).
 
 **Objetivo:** o app Node exportado executa o bloco "Aguardar aprovação" e tem a tela Minhas tarefas, sem depender do MetaBuilder.
 
@@ -191,7 +207,7 @@ Hoje existe **um motor** em JavaScript, que roda no Agente e no app Node exporta
 | Onde roda | **Agente CLI**, **app Node exportado** e **app Java exportado** |
 
 - Enquanto uma combinação aplicável faltar, o recurso **não é anunciado como pronto** (nem entra nos release notes como entregue).
-- Se uma combinação **não puder** existir por natureza (exemplo atual: a ação "Download" depende da pasta do Agente e não funciona no app exportado), isso é uma **exceção declarada**: fica registrada numa tabela de exceções neste documento, decidida pelo dono, e o selo "Vai no app exportado" a mostra ao desenvolvedor. Hoje as exceções são: Download (não vai no app exportado); aprovação (ainda não vai no app exportado; sai do rol de exceções quando os itens 3.2 e 3.3 forem concluídos).
+- Se uma combinação **não puder** existir por natureza (exemplo atual: a ação "Download" depende da pasta do Agente e não funciona no app exportado), isso é uma **exceção declarada**: fica registrada numa tabela de exceções neste documento, decidida pelo dono, e o selo "Vai no app exportado" a mostra ao desenvolvedor. Hoje as exceções são: Download (não vai no app exportado); aprovação no **app Java** (o app Node já tem, aguardando o teste do dono; sai do rol quando o item 3.3 for concluído); **gravação atômica do documento (H1)** nos apps exportados (Node e Java) até as ondas 2 e 3.
 - O custo dos itens do catálogo (seção 4) **passa a incluir o Java e o Oracle**: cada item custa quase o dobro do que está na tabela se ele precisar existir nos dois motores. Os esforços da seção 4 são estimados para o motor JavaScript em PostgreSQL; some o Java e o Oracle ao planejar.
 
 **Ordem (decidido em 28/11/2026): opção 1.** Como a definição de pronto exige o Java, o **porte do motor Java sobe para antes dos recursos novos**. A sequência fica: 1) Oracle, 2) aprovação no app Node, 3) Java (porte do motor e aprovação), 4) painel, indicadores, sequência e delegação, 5) espera e escalonamento. Cada recurso novo é construído **uma vez em cada motor** (JavaScript e Java) e **nos dois bancos**, sem retrabalho, e só então é anunciado.

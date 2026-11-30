@@ -8,6 +8,8 @@
  *  - Grupos "legados" (tabelas do próprio cliente, ex.: perfis / perfis_usuarios): lê o banco do cliente.
  *  - Sem grupos legados: usa os perfis da plataforma (`config.roles` e `config.userRoles`).
  *  - Os e-mails vêm da tabela de usuários do login (`config.auth.db_table_name` / `db_email_column`).
+ *  - Chaves próprias (opcionais; o app exportado as informa): `config.auth.users_pk_column` (chave da tabela de usuários, padrão "id")
+ *    e `config.auth.groups_pk_column` (chave da tabela de grupos, padrão "id").
  */
 
 const safeIdent = (s) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(s || '')) ? String(s) : null)
@@ -24,7 +26,9 @@ const col = (row, name) => {
 async function collectUserIds({ data, config, query, dialect = 'postgres', log = {} }) {
   const auth = (config && config.auth) || {}
   const ph = (i) => (dialect === 'oracle' ? `:${i}` : `$${i}`)
-  const idq = dialect === 'oracle' ? 'id' : '"id"' // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
+  const userPk = safeIdent(auth.users_pk_column) || 'id'
+  const groupPk = safeIdent(auth.groups_pk_column) || 'id'
+  const idq = dialect === 'oracle' ? userPk : `"${userPk}"` // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
   const limit1 = dialect === 'oracle' ? 'FETCH FIRST 1 ROWS ONLY' : 'LIMIT 1'
   const warn = typeof log.warn === 'function' ? log.warn : () => {}
   const userIds = []
@@ -41,19 +45,19 @@ async function collectUserIds({ data, config, query, dialect = 'postgres', log =
         const nameCol = safeIdent(auth.groups_name_column) || 'name'
         const roleCol = safeIdent(auth.user_role_column)
         const groupRows = await query(`SELECT * FROM "${groupsTable}" WHERE "${nameCol}" = ${ph(1)} ${limit1}`, [groupName])
-        const groupId = groupRows[0] && (col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
+        const groupId = groupRows[0] && (col(groupRows[0], groupPk) ?? col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
         if (groupId === undefined || groupId === null) {
           warn(`[BPM] Grupo "${groupName}" não encontrado na tabela ${groupsTable}.`)
           continue
         }
         const members = await query(`SELECT ${idq} FROM "${safeIdent(auth.db_table_name)}" WHERE "${roleCol}" = ${ph(1)}`, [groupId])
-        userIds.push(...members.map((r) => col(r, 'id')))
+        userIds.push(...members.map((r) => col(r, userPk)))
       } else if (auth.sync_legacy_groups && groupsTable && linkTable) {
         const nameCol = safeIdent(auth.groups_name_column) || 'name'
         const userCol = safeIdent(auth.user_roles_user_col) || 'user_id'
         const roleCol = safeIdent(auth.user_roles_role_col) || 'group_id'
         const groupRows = await query(`SELECT * FROM "${groupsTable}" WHERE "${nameCol}" = ${ph(1)} ${limit1}`, [groupName])
-        const groupId = groupRows[0] && (col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
+        const groupId = groupRows[0] && (col(groupRows[0], groupPk) ?? col(groupRows[0], 'id') ?? col(groupRows[0], groupsTable + '_id') ?? col(groupRows[0], 'id_' + groupsTable))
         if (groupId === undefined || groupId === null) {
           warn(`[BPM] Grupo "${groupName}" não encontrado na tabela ${groupsTable}.`)
           continue
@@ -78,7 +82,7 @@ async function collectUserIds({ data, config, query, dialect = 'postgres', log =
 async function resolveSystemRecipientEmails({ data, config, query, dialect = 'postgres', log = {} }) {
   const auth = (config && config.auth) || {}
   const ph = (i) => (dialect === 'oracle' ? `:${i}` : `$${i}`)
-  const idq = dialect === 'oracle' ? 'id' : '"id"' // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
+  const idq = dialect === 'oracle' ? (safeIdent(auth.users_pk_column) || 'id') : `"${safeIdent(auth.users_pk_column) || 'id'}"` // Oracle: id sem aspas (o banco guarda em MAIÚSCULAS)
   const warn = typeof log.warn === 'function' ? log.warn : () => {}
   const ids = await collectUserIds({ data, config, query, dialect, log })
   if (ids.length === 0) return ''

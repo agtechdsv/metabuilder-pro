@@ -43,7 +43,7 @@ export interface BpmPorts {
   runs?: { report(run: BpmRunReport): Promise<void> }
   log?: Partial<Record<'debug' | 'info' | 'ok' | 'warn' | 'error' | 'sql' | 'danger' | 'mail', (msg: string) => void>>
   verbose?: boolean
-  /** Recursos que só alguns ambientes têm: `approvals` liga o bloco "Aguardar aprovação" (só o Agente CLI; o app exportado não o tem). */
+  /** Recursos que só alguns ambientes têm: `approvals` liga o bloco "Aguardar aprovação" (o Agente CLI e o app Node exportado com login). */
   features?: { approvals?: boolean }
   /** Gerador de ids (uuid) das tarefas de aprovação; sem ele o núcleo usa um id aleatório próprio. */
   ids?: { next(): string }

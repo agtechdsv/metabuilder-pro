@@ -4,6 +4,7 @@ import { generateActions } from '../layers/actions'
 import { generateAccessLayer } from '../layers/access'
 import { generateBiEngine } from '../layers/bi-engine'
 import { generateBpmLayer, patchBpmCustomActions } from '../layers/bpm'
+import { addApprovalsNavigation, patchApprovalsSidebar, patchApprovalsRecordHistory } from '../layers/approvals'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
 import { generateComponents } from '../layers/components'
 import { generateBaseFiles } from './base-files'
@@ -21,6 +22,9 @@ import { addNodeDeployPack } from './deploy-pack'
 export function generateNodeProject(ast: AppAST): Map<string, string> {
   const files = new Map<string, string>()
 
+  // 0. Aprovações (Aguardar aprovação): o item Minhas tarefas entra no menu ANTES de o menu ser gerado
+  addApprovalsNavigation(ast)
+
   // 1. Arquivos Base do Projeto
   generateBaseFiles(ast, files)
 
@@ -30,6 +34,8 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
   generateActions(ast, files)
   generateBiEngine(ast, files)
   generateBpmLayer(ast, files)
+  patchApprovalsSidebar(ast, files)
+  patchApprovalsRecordHistory(ast, files)
   generateComponents(ast, files)
   patchBpmCustomActions(ast, files)
 

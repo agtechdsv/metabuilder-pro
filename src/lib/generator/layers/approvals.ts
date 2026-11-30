@@ -1,0 +1,596 @@
+import type { AppAST, BpmExport, NavigationItem } from '../ast'
+
+/**
+ * "Aguardar aprovação" no app Node exportado (docs/bpm-plano-evolucao.md, item 3.2).
+ *
+ * O núcleo (lib/bpm/core.js) é o MESMO do Agente CLI: grava as tarefas em mb_approval_tasks e mb_approval_history no banco do app, avisa
+ * os aprovadores por e-mail (SMTP do cliente) e retoma o fluxo na decisão. Aqui entram só as pontas que o app precisa:
+ *  - as tabelas (DDL, db:setup e db/automacoes.sql);
+ *  - quem age: vem SEMPRE da sessão assinada do app (mb_session), nunca do navegador;
+ *  - as ações de servidor (app/actions/approvals.ts) e a tela Minhas tarefas (app/(protected)/minhas-tarefas);
+ *  - o item de menu com a bolinha de tarefas pendentes.
+ *
+ * Só existe quando algum fluxo ativo tem o bloco "Aguardar aprovação" e o app tem login (sem sessão não há quem decida).
+ */
+
+export const APPROVALS_SLUG = 'minhas-tarefas'
+export const APPROVAL_TABLES = ['mb_approval_tasks', 'mb_approval_history']
+
+/** Algum fluxo do app tem o bloco "Aguardar aprovação"? */
+export function bpmHasApproval(bpm: BpmExport | undefined): boolean {
+  return !!bpm && bpm.flows.some(f => (f.flow_data?.nodes || []).some((n: any) => n?.type === 'approval'))
+}
+
+/** O app exportado liga as aprovações: há bloco de aprovação e login (a decisão precisa de quem decide). */
+export function approvalsEnabledFor(ast: AppAST): boolean {
+  if (!bpmHasApproval(ast.bpm)) return false
+  const t = ast.authConfig?.authType
+  return !!ast.authConfig && !!t && t !== 'none'
+}
+
+/**
+ * DDL das tabelas de aprovação. É o MESMO texto de approvalDdl() do núcleo (cli/bpmCore.js); o teste approvalsExport.test.ts confere a igualdade.
+ * Datas em texto ISO e ids em texto: o mesmo SQL de leitura e gravação serve a PostgreSQL e a Oracle.
+ */
+export function approvalTableDdl(dialect: string): string[] {
+  const o = dialect === 'oracle'
+  const id = o ? 'VARCHAR2(64)' : 'TEXT'
+  const s = (n: number) => (o ? `VARCHAR2(${n})` : 'TEXT')
+  const big = o ? 'CLOB' : 'TEXT'
+  const ts = o ? 'VARCHAR2(30)' : 'TEXT'
+  const flag = o ? 'NUMBER(1) DEFAULT 0 NOT NULL' : 'SMALLINT NOT NULL DEFAULT 0'
+  const count = o ? 'NUMBER(10) DEFAULT 0 NOT NULL' : 'INTEGER NOT NULL DEFAULT 0'
+  const ifNot = o ? '' : 'IF NOT EXISTS '
+  return [
+    `CREATE TABLE ${ifNot}mb_approval_tasks (
+  id ${id} PRIMARY KEY,
+  workflow_id ${s(64)},
+  workflow_name ${s(300)},
+  node_id ${s(100)},
+  table_name ${s(200)},
+  record_pk ${s(200)},
+  record_snapshot ${big},
+  ctx ${big},
+  assignees ${big},
+  status ${s(20)} NOT NULL,
+  title ${s(500)},
+  allow_self ${flag},
+  requested_by ${s(200)},
+  requested_by_name ${s(200)},
+  created_at ${ts} NOT NULL,
+  decided_by ${s(200)},
+  decided_by_name ${s(200)},
+  decided_at ${ts},
+  decision_comment ${s(2000)},
+  due_at ${ts},
+  reminded_at ${o ? 'VARCHAR2(60)' : 'TEXT'},
+  reminder_count ${count}
+)`,
+    `CREATE INDEX ${ifNot}idx_mb_apr_tasks_st ON mb_approval_tasks (status, created_at)`,
+    `CREATE TABLE ${ifNot}mb_approval_history (
+  id ${id} PRIMARY KEY,
+  task_id ${id} NOT NULL,
+  table_name ${s(200)},
+  record_pk ${s(200)},
+  event ${s(30)} NOT NULL,
+  actor_id ${s(200)},
+  actor_name ${s(200)},
+  comment_text ${s(2000)},
+  created_at ${ts} NOT NULL
+)`,
+    `CREATE INDEX ${ifNot}idx_mb_apr_hist_rec ON mb_approval_history (table_name, record_pk, created_at)`,
+  ]
+}
+
+const bare = (t: string) => String(t || '').split('.').pop() as string
+
+/**
+ * Configuração de "quem são os usuários e os grupos" para o núcleo (cli/recipients.js): a gestão de acesso do app diz qual é a tabela de
+ * usuários, a de grupos e como se ligam. Sem gestão de acesso só há a tabela de login: dá para achar pessoas, não perfis.
+ */
+export function approvalAuthConfig(ast: AppAST): Record<string, any> | null {
+  const a = ast.accessAdmin
+  if (a) {
+    const base: Record<string, any> = {
+      db_table_name: bare(a.usersTable), db_email_column: a.emailCol, users_pk_column: a.usersPk,
+      groups_table: bare(a.groups.table), groups_name_column: a.groups.nameCol, groups_pk_column: a.groups.pk,
+      sync_legacy_groups: true,
+    }
+    return a.link.kind === 'table'
+      ? { ...base, user_groups_type: 'n_to_n', user_roles_table: bare(a.link.table), user_roles_user_col: a.link.userCol, user_roles_role_col: a.link.roleCol }
+      : { ...base, user_groups_type: 'n_to_1', user_role_column: a.link.col }
+  }
+  const t = ast.authConfig?.tableName
+  if (t) return { db_table_name: bare(t), db_email_column: ast.authConfig?.emailColumn || 'email' }
+  return null
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Menu: item "Minhas tarefas"
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Acrescenta o item Minhas tarefas ao menu (antes de gerar o menu). Sem menu definido, parte das telas do projeto. */
+export function addApprovalsNavigation(ast: AppAST): void {
+  if (!approvalsEnabledFor(ast)) return
+  const has = (items: NavigationItem[]): boolean => items.some(i => i.id === APPROVALS_SLUG || (i.children ? has(i.children) : false))
+  if (has(ast.navigation)) return
+  const item: NavigationItem = { id: APPROVALS_SLUG, label: 'Minhas tarefas', icon: 'ClipboardCheck', type: 'view', target: APPROVALS_SLUG }
+  if (ast.navigation.length === 0) {
+    // o menu padrão do app vem das rotas: vira explícito para a nova entrada poder entrar sem apagar as demais
+    ast.navigation = ast.routes.map(r => ({ id: r.viewSlug, label: r.title, icon: r.icon || 'Layout', type: 'view' as const, target: r.viewSlug }))
+  }
+  ast.navigation = [...ast.navigation, item]
+}
+
+/** Bolinha com a quantidade de tarefas pendentes no item do menu. Só mexe no menu quando as âncoras existem (senão, sem bolinha, nunca quebrado). */
+export function patchApprovalsSidebar(ast: AppAST, files: Map<string, string>): void {
+  if (!approvalsEnabledFor(ast)) return
+  const path = 'app/components/AppSidebar.tsx'
+  let src = files.get(path)
+  if (!src) return
+  const importAnchor = "import { DynamicIcon } from '@/app/components/DynamicIcon'\n"
+  const stateAnchor = '  const visibleItems = filterNav(navItems)\n'
+  const labelAnchor = '        {!isCollapsed && <span className="text-sm font-bold truncate">{item.label}</span>}\n'
+  if (![importAnchor, stateAnchor, labelAnchor].every(a => src!.split(a).length === 2)) return
+  src = src.replace(importAnchor, () => importAnchor + "import { countApprovals } from '@/app/actions/approvals'\n")
+  src = src.replace(stateAnchor, () => stateAnchor + `
+  // Minhas tarefas: quantas aprovações aguardam a decisão de quem está logado (atualiza a cada minuto e ao trocar de tela)
+  const [pendingApprovals, setPendingApprovals] = useState(0)
+  useEffect(() => {
+    let alive = true
+    const load = () => countApprovals().then(n => { if (alive) setPendingApprovals(n) }).catch(() => {})
+    load()
+    const timer = setInterval(load, 60000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [pathname])
+`)
+  src = src.replace(labelAnchor, () => labelAnchor + `        {item.id === '${APPROVALS_SLUG}' && pendingApprovals > 0 && (
+          isCollapsed
+            ? <span className="absolute top-2 right-4 w-2.5 h-2.5 rounded-full bg-red-500" />
+            : <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center">{pendingApprovals > 99 ? '99+' : pendingApprovals}</span>
+        )}
+`)
+  files.set(path, src)
+}
+
+/** Tabelas (minúsculas) cujos fluxos têm bloco de aprovação: só nelas o registro mostra o botão "Histórico de aprovações". */
+export function approvalTables(bpm: BpmExport | undefined): Set<string> {
+  const out = new Set<string>()
+  for (const f of bpm?.flows || []) {
+    const nodes: any[] = f.flow_data?.nodes || []
+    if (!nodes.some(n => n?.type === 'approval')) continue
+    for (const n of nodes) {
+      if (n?.type !== 'trigger') continue
+      const table = bpm!.models[n.data?.triggerModelId]
+      if (table) out.add(String(table).toLowerCase())
+    }
+  }
+  return out
+}
+
+const HISTORY_IMPORT = "import { ApprovalHistoryButton } from '@/components/ApprovalHistoryButton'\n"
+const HEADER_BACK_LINK = '          <Link\n            href={backPath}\n            onClick={(e) => {\n              if (isEmbedded) {\n'
+
+/**
+ * Botão "Histórico de aprovações" no registro (cabeçalho da tela de edição), nas tabelas que têm fluxo de aprovação. Só mexe na tela quando
+ * a âncora existe exatamente uma vez (senão fica sem o botão, nunca quebrada).
+ */
+export function patchApprovalsRecordHistory(ast: AppAST, files: Map<string, string>): void {
+  if (!approvalsEnabledFor(ast)) return
+  const tables = approvalTables(ast.bpm)
+  if (tables.size === 0) return
+  let any = false
+  for (const [path, src] of [...files]) {
+    if (!path.endsWith('.tsx') || !src.includes('<DetailMasterForm id={id}') || src.split(HEADER_BACK_LINK).length !== 2) continue
+    // a tela do registro é a da rota cujo slug está no caminho (a mais específica)
+    const route = ast.routes
+      .filter(r => r.viewSlug && path.includes('/' + r.viewSlug + '/'))
+      .sort((a, b) => b.viewSlug.length - a.viewSlug.length)[0]
+    const table = String((route?.modelTable || route?.modelName || '')).split('.').pop()!.toLowerCase()
+    if (!table || !tables.has(table)) continue
+    let next = src.replace(HEADER_BACK_LINK, () => '          {!isNew && <ApprovalHistoryButton table={' + JSON.stringify(table) + '} pk={id} />}\n' + HEADER_BACK_LINK)
+    const m = next.match(/^(['"]use client['"]\n)/)
+    next = m ? m[1] + HISTORY_IMPORT + next.slice(m[1].length) : HISTORY_IMPORT + next
+    files.set(path, next)
+    any = true
+  }
+  if (any) files.set('components/ApprovalHistoryButton.tsx', HISTORY_BUTTON)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Arquivos gerados
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function generateApprovalsLayer(ast: AppAST, files: Map<string, string>): void {
+  if (!approvalsEnabledFor(ast)) return
+  files.set('app/actions/approvals.ts', APPROVALS_ACTIONS)
+  files.set(`app/(protected)/${APPROVALS_SLUG}/page.tsx`, TASKS_PAGE)
+  files.set(`app/(protected)/${APPROVALS_SLUG}/TasksClient.tsx`, TASKS_CLIENT)
+}
+
+// Obs.: o código gerado abaixo não usa crase nem ${} (sem escapes dentro destes textos).
+
+const APPROVALS_ACTIONS = `'use server'
+// ARQUIVO GERADO pelo MetaBuilder — ações de servidor das aprovações (Aguardar aprovação).
+// Quem age vem SEMPRE da sessão assinada do app (mb_session): nada que o navegador mande decide quem aprova.
+// O resultado volta como { ok, data } ou { ok: false, error }: em produção o Next esconde a mensagem de um erro lançado numa action.
+import { approvalActor, getBpm } from '@/lib/bpm/runtime'
+
+type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+
+const TASK_ID = /^[\\w-]{8,64}$/
+const TABLE = /^[A-Za-z0-9_]{1,128}$/
+const PK = /^[\\w\\-.:@ ]{1,200}$/
+
+async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, data: await fn() }
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? String(e.message) : 'Não foi possível concluir.' }
+  }
+}
+
+async function needActor() {
+  const actor = await approvalActor()
+  if (!actor) throw new Error('Sessão expirada. Entre novamente.')
+  return actor
+}
+
+function taskId(v: unknown): string {
+  if (typeof v !== 'string' || !TASK_ID.test(v)) throw new Error('Tarefa inválida.')
+  return v
+}
+
+/** Lista: pendentes (as que o usuário pode decidir), as que ele pediu ou as que ele decidiu. */
+export async function listApprovals(view: 'pending' | 'requested' | 'decided' = 'pending'): Promise<Result<{ tasks: any[] }>> {
+  return run(async () => {
+    const v = view === 'requested' || view === 'decided' ? view : 'pending'
+    return getBpm().approvalOp('approval_list', { view: v }, await needActor())
+  })
+}
+
+/** Detalhe de uma tarefa (com o registro). Só quem é aprovador, solicitante ou decisor a enxerga. */
+export async function getApprovalTask(id: string): Promise<Result<{ tasks: any[] }>> {
+  return run(async () => getBpm().approvalOp('approval_list', { taskId: taskId(id) }, await needActor()))
+}
+
+/** Só a quantidade de pendentes (a bolinha do menu). Nunca lança: sem sessão ou sem tabelas, zero. */
+export async function countApprovals(): Promise<number> {
+  try {
+    const actor = await approvalActor()
+    if (!actor) return 0
+    const r: any = await getBpm().approvalOp('approval_list', { view: 'pending', countOnly: true }, actor)
+    return Number(r && r.count) || 0
+  } catch {
+    return 0
+  }
+}
+
+export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string): Promise<Result<any>> {
+  return run(async () => {
+    if (decision !== 'approved' && decision !== 'rejected') throw new Error('Decisão inválida.')
+    const text = typeof comment === 'string' ? comment.trim().slice(0, 1000) : ''
+    return getBpm().approvalOp('approval_decide', { taskId: taskId(id), decision, comment: text || undefined }, await needActor())
+  })
+}
+
+/** Cancelar um pedido que o próprio usuário fez (e ainda está pendente). */
+export async function cancelApproval(id: string): Promise<Result<any>> {
+  return run(async () => getBpm().approvalOp('approval_cancel', { taskId: taskId(id) }, await needActor()))
+}
+
+/** Histórico de aprovações de um registro (quem pediu, decidiu, comentou). */
+export async function approvalHistory(table: string, pk: string | number): Promise<Result<{ events: any[] }>> {
+  return run(async () => {
+    await needActor()
+    const key = typeof pk === 'number' ? String(pk) : pk
+    if (typeof table !== 'string' || !TABLE.test(table) || typeof key !== 'string' || !PK.test(key)) throw new Error('Registro inválido.')
+    return getBpm().approvalOp('approval_history', { table, pk: key }, await needActor())
+  })
+}
+`
+
+const HISTORY_BUTTON = `'use client'
+// ARQUIVO GERADO pelo MetaBuilder — botão "Histórico de aprovações" do registro: quem pediu, decidiu e comentou.
+import { useState } from 'react'
+import { approvalHistory } from '@/app/actions/approvals'
+
+const EVENT: Record<string, string> = {
+  requested: 'Solicitada', approved: 'Aprovada', rejected: 'Rejeitada', cancelled: 'Cancelada', reminded: 'Lembrete enviado',
+}
+
+function when(v: any): string {
+  if (!v) return ''
+  const d = new Date(v)
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR')
+}
+
+export function ApprovalHistoryButton({ table, pk }: { table: string; pk: string | number }) {
+  const [open, setOpen] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [events, setEvents] = useState<any[]>([])
+  const [error, setError] = useState('')
+
+  async function show() {
+    setOpen(true)
+    setLoading(true)
+    setError('')
+    const r = await approvalHistory(table, pk)
+    if (r.ok) setEvents(r.data.events || [])
+    else setError(r.error)
+    setLoading(false)
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={show}
+        className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[10px] font-black tracking-widest uppercase hover:bg-indigo-500/20 transition-colors"
+      >
+        Histórico de aprovações
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[300] bg-black/50 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl bg-white dark:bg-neutral-900 shadow-2xl p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <h2 className="text-lg font-black text-neutral-900 dark:text-white">Histórico de aprovações</h2>
+            {loading && <div className="text-sm text-neutral-500">Carregando...</div>}
+            {error && <div className="rounded-xl bg-red-50 text-red-700 text-sm px-4 py-3">{error}</div>}
+            {!loading && !error && events.length === 0 && <div className="text-sm text-neutral-500">Nenhuma aprovação registrada para este registro.</div>}
+            <ul className="space-y-2">
+              {events.map((ev, i) => (
+                <li key={i} className="text-sm border-l-2 border-indigo-300 pl-3">
+                  <div className="font-bold text-neutral-800 dark:text-neutral-100">{EVENT[ev.event] || ev.event}{ev.by ? ' · ' + ev.by : ''}</div>
+                  <div className="text-xs text-neutral-500">{when(ev.at)}</div>
+                  {ev.comment && <div className="text-neutral-600 dark:text-neutral-300">{ev.comment}</div>}
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-xl text-sm font-bold text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800">Fechar</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+`
+
+const TASKS_PAGE = `// ARQUIVO GERADO pelo MetaBuilder — Minhas tarefas (aprovações).
+import TasksClient from './TasksClient'
+
+export const dynamic = 'force-dynamic'
+
+export default function MinhasTarefasPage() {
+  return <TasksClient />
+}
+`
+
+const TASKS_CLIENT = `'use client'
+// ARQUIVO GERADO pelo MetaBuilder — Minhas tarefas: aprovações que aguardam a sua decisão, as que você pediu e as que você decidiu.
+import { useCallback, useEffect, useState } from 'react'
+import { listApprovals, getApprovalTask, decideApproval, cancelApproval, approvalHistory } from '@/app/actions/approvals'
+
+type View = 'pending' | 'requested' | 'decided'
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'pending', label: 'Para decidir' },
+  { id: 'requested', label: 'Meus pedidos' },
+  { id: 'decided', label: 'Decididas por mim' },
+]
+
+const STATUS: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'Pendente', cls: 'bg-amber-100 text-amber-700' },
+  approved: { label: 'Aprovada', cls: 'bg-emerald-100 text-emerald-700' },
+  rejected: { label: 'Rejeitada', cls: 'bg-red-100 text-red-700' },
+  cancelled: { label: 'Cancelada', cls: 'bg-neutral-200 text-neutral-600' },
+}
+
+const EVENT: Record<string, string> = {
+  requested: 'Solicitada', approved: 'Aprovada', rejected: 'Rejeitada', cancelled: 'Cancelada', reminded: 'Lembrete enviado',
+}
+
+function when(v: any): string {
+  if (!v) return ''
+  const d = new Date(v)
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR')
+}
+
+function text(v: any): string {
+  if (v === null || v === undefined) return ''
+  return typeof v === 'object' ? JSON.stringify(v) : String(v)
+}
+
+export default function TasksClient() {
+  const [view, setView] = useState<View>('pending')
+  const [tasks, setTasks] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [open, setOpen] = useState<any | null>(null)
+  const [events, setEvents] = useState<any[]>([])
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [modalError, setModalError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    const r = await listApprovals(view)
+    if (r.ok) setTasks(r.data.tasks || [])
+    else { setTasks([]); setError(r.error) }
+    setLoading(false)
+  }, [view])
+
+  useEffect(() => { load() }, [load])
+
+  async function openTask(t: any) {
+    setModalError('')
+    setComment('')
+    setEvents([])
+    setOpen(t)
+    const r = await getApprovalTask(t.id)
+    const full = r.ok && r.data.tasks && r.data.tasks[0] ? r.data.tasks[0] : t
+    setOpen(full)
+    if (full.table && full.recordPk) {
+      const h = await approvalHistory(full.table, full.recordPk)
+      if (h.ok) setEvents(h.data.events || [])
+    }
+  }
+
+  async function decide(decision: 'approved' | 'rejected') {
+    if (!open) return
+    setBusy(true)
+    setModalError('')
+    const r = await decideApproval(open.id, decision, comment)
+    setBusy(false)
+    if (!r.ok) { setModalError(r.error); return }
+    const warning = r.data && r.data.warning ? ' ' + r.data.warning : ''
+    setNotice((decision === 'approved' ? 'Aprovação registrada.' : 'Rejeição registrada.') + warning)
+    setOpen(null)
+    load()
+  }
+
+  async function cancel() {
+    if (!open) return
+    setBusy(true)
+    setModalError('')
+    const r = await cancelApproval(open.id)
+    setBusy(false)
+    if (!r.ok) { setModalError(r.error); return }
+    setNotice('Pedido cancelado.')
+    setOpen(null)
+    load()
+  }
+
+  const canDecide = !!open && open.status === 'pending' && view === 'pending'
+  const canCancel = !!open && open.status === 'pending' && view === 'requested'
+
+  return (
+    <div className="p-6 md:p-10 max-w-5xl mx-auto space-y-6">
+      <div>
+        <h1 className="text-2xl font-black text-neutral-900 dark:text-white">Minhas tarefas</h1>
+        <p className="text-sm text-neutral-500 mt-1">Aprovações que aguardam a sua decisão e o andamento dos seus pedidos.</p>
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        {VIEWS.map(v => (
+          <button
+            key={v.id}
+            onClick={() => { setNotice(''); setView(v.id) }}
+            className={'px-4 py-2 rounded-xl text-sm font-bold transition-colors ' + (view === v.id ? 'bg-indigo-600 text-white' : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700')}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+
+      {notice && <div className="rounded-xl bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 text-sm px-4 py-3">{notice}</div>}
+      {error && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm px-4 py-3">{error}</div>}
+
+      {loading ? (
+        <div className="text-sm text-neutral-500 py-10 text-center">Carregando...</div>
+      ) : tasks.length === 0 ? (
+        <div className="text-sm text-neutral-500 py-10 text-center rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700">Nenhuma tarefa por aqui.</div>
+      ) : (
+        <div className="space-y-3">
+          {tasks.map(t => {
+            const st = STATUS[t.status] || { label: t.status, cls: 'bg-neutral-200 text-neutral-600' }
+            return (
+              <button
+                key={t.id}
+                onClick={() => openTask(t)}
+                className="w-full text-left rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 hover:border-indigo-400 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-bold text-neutral-900 dark:text-white truncate">{t.title}</div>
+                    <div className="text-xs text-neutral-500 mt-1">
+                      {t.workflow ? t.workflow + ' · ' : ''}{t.requestedBy ? 'Pedido por ' + t.requestedBy + ' · ' : ''}{when(t.createdAt)}
+                    </div>
+                  </div>
+                  <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + st.cls}>{st.label}</span>
+                </div>
+                {t.dueAt && t.status === 'pending' && <div className="text-xs text-amber-600 mt-2">Prazo: {when(t.dueAt)}</div>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {open && (
+        <div className="fixed inset-0 z-[300] bg-black/50 flex items-center justify-center p-4" onClick={() => !busy && setOpen(null)}>
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-neutral-900 shadow-2xl p-6 space-y-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-black text-neutral-900 dark:text-white">{open.title}</h2>
+                <div className="text-xs text-neutral-500 mt-1">
+                  {open.workflow ? open.workflow + ' · ' : ''}{open.requestedBy ? 'Pedido por ' + open.requestedBy + ' · ' : ''}{when(open.createdAt)}
+                </div>
+              </div>
+              <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + ((STATUS[open.status] || STATUS.cancelled).cls)}>{(STATUS[open.status] || { label: open.status }).label}</span>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-2">Registro</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {Object.entries(open.record || Object.fromEntries(open.summary || [])).map(([k, v]) => (
+                  <div key={k} className="rounded-xl bg-neutral-50 dark:bg-neutral-800/60 px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">{k}</div>
+                    <div className="text-sm text-neutral-800 dark:text-neutral-100 break-words">{text(v)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {open.status !== 'pending' && (open.decidedBy || open.comment) && (
+              <div className="rounded-xl bg-neutral-50 dark:bg-neutral-800/60 px-4 py-3 text-sm">
+                {open.decidedBy && <div><b>{open.decidedBy}</b>{open.decidedAt ? ' em ' + when(open.decidedAt) : ''}</div>}
+                {open.comment && <div className="text-neutral-600 dark:text-neutral-300 mt-1">{open.comment}</div>}
+              </div>
+            )}
+
+            {events.length > 0 && (
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-2">Histórico de aprovações</div>
+                <ul className="space-y-2">
+                  {events.map((ev, i) => (
+                    <li key={i} className="text-sm border-l-2 border-indigo-300 pl-3">
+                      <div className="font-bold text-neutral-800 dark:text-neutral-100">{EVENT[ev.event] || ev.event}{ev.by ? ' · ' + ev.by : ''}</div>
+                      <div className="text-xs text-neutral-500">{when(ev.at)}</div>
+                      {ev.comment && <div className="text-neutral-600 dark:text-neutral-300">{ev.comment}</div>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {canDecide && (
+              <div>
+                <label className="text-[11px] font-black uppercase tracking-widest text-neutral-400 block mb-2">Comentário (opcional)</label>
+                <textarea
+                  value={comment}
+                  onChange={e => setComment(e.target.value)}
+                  maxLength={1000}
+                  rows={3}
+                  className="w-full rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {modalError && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm px-4 py-3">{modalError}</div>}
+
+            <div className="flex justify-end gap-2 flex-wrap">
+              <button onClick={() => setOpen(null)} disabled={busy} className="px-4 py-2 rounded-xl text-sm font-bold text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800">Fechar</button>
+              {canCancel && <button onClick={cancel} disabled={busy} className="px-4 py-2 rounded-xl text-sm font-bold bg-neutral-200 text-neutral-700 hover:bg-neutral-300 disabled:opacity-50">Cancelar pedido</button>}
+              {canDecide && <button onClick={() => decide('rejected')} disabled={busy} className="px-4 py-2 rounded-xl text-sm font-bold bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">Rejeitar</button>}
+              {canDecide && <button onClick={() => decide('approved')} disabled={busy} className="px-4 py-2 rounded-xl text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">Aprovar</button>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+`

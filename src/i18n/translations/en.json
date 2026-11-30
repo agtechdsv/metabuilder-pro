@@ -3701,7 +3701,7 @@
       "download_recipients": "Who receives the file",
       "download_recipients_desc": "Choose access groups (all users in the group) or specific users. The file only appears in their Download Center, and they need access to it. Users whose id is not a UUID do not receive it.",
       "download_notify": "Notify the recipients by email when the file reaches the Download Center",
-      "export_warn_approval": "Wait for approval does not work in the exported app: the flow stops at that step.",
+      "export_warn_approval": "Wait for approval works in the exported app (My tasks screen). Approving by profile requires the Access management option when exporting; without it, only specific users work.",
       "export_warn_download": "Download does not work in the exported app: the flow stops at that step."
     },
     "approval": {

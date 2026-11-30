@@ -30,8 +30,10 @@ describe('o que do fluxo vai no app exportado', () => {
     expect(bpmExportSupport([trig('INSERT'), email('custom'), email('table')]).warnings).toEqual([])
   })
 
-  it('"Aguardar aprovação" e "Download" só existem no Agente: avisam que no app exportado o fluxo para neles', () => {
-    expect(bpmExportSupport([trig('INSERT'), { type: 'approval', data: {} }]).warnings).toEqual(['approval'])
+  it('"Aguardar aprovação" vai no app exportado: só avisa quando aprova por PERFIL (precisa da Gestão de acesso); "Download" só existe no Agente', () => {
+    expect(bpmExportSupport([trig('INSERT'), { type: 'approval', data: {} }]).warnings).toEqual([])
+    expect(bpmExportSupport([trig('INSERT'), { type: 'approval', data: { emailGroupsUsers: { __usuarios: ['1'] } } }]).warnings).toEqual([])
+    expect(bpmExportSupport([trig('INSERT'), { type: 'approval', data: { emailGroupsUsers: { Gerentes: 'all' } } }]).warnings).toEqual(['approval'])
     expect(bpmExportSupport([trig('INSERT'), { type: 'action', data: { actionType: 'download' } }]).warnings).toEqual(['download'])
     expect(bpmExportSupport([trig('INSERT'), { type: 'action', data: { actionType: 'update' } }]).warnings).toEqual([])
   })

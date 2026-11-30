@@ -1,4 +1,10 @@
 import { AppAST } from '../ast'
+import { approvalsEnabledFor } from '../layers/approvals'
+
+/** Parágrafo do guia (DEPLOY.md) quando o app leva fluxos com "Aguardar aprovação". */
+const APPROVALS_DEPLOY_NOTE = `- **Aprovações ("Aguardar aprovação"):** o app tem a tela **Minhas tarefas** (no menu, com a quantidade de pendentes) e o botão **Histórico de aprovações** nos registros das tabelas com fluxo de aprovação. Quem aprova é a pessoa **logada no app** (sessão assinada). **Aprovar por perfil exige a opção Gestão de acesso na exportação** (é ela que diz quem é de cada perfil); sem ela, só valem usuários específicos. As tarefas ficam nas tabelas \`mb_approval_tasks\` e \`mb_approval_history\` do banco do app (criadas sozinhas na primeira aprovação, se o usuário do banco puder criar tabelas; senão, \`npm run db:setup\` ou \`db/automacoes.sql\`, com UPDATE concedido). Os lembretes de prazo saem pelo SMTP da empresa, pelo mesmo agendador dos fluxos agendados (\`BPM_SCHEDULER\` não pode estar \`off\` em todas as instâncias). "Usuários e perfis do sistema" como destinatários do e-mail de aprovação são resolvidos pelas tabelas de usuários e grupos do app.
+`
+
 
 /**
  * deploy-pack.ts
@@ -169,7 +175,7 @@ Este app leva **${n} fluxo${n === 1 ? '' : 's'} de automação**, um *retrato* d
 - **E-mail:** sai pelo SMTP da empresa (\`SMTP_HOST\`, \`SMTP_PORT\`, \`SMTP_USER\`, \`SMTP_PASSWORD\` no \`.env\`). Sem SMTP, o fluxo continua e a execução fica registrada com erro. "Usuários e grupos do sistema" como destinatários não são resolvidos aqui: use e-mail fixo, campo da tabela ou \`BPM_MAIL_FALLBACK\`.
 - **Histórico:** cada execução é gravada na tabela \`mb_bpm_runs\` do banco do app (criada sozinha na primeira execução, se o usuário do banco puder criar tabelas). \`BPM_RUNS_RETENTION_DAYS\` define por quantos dias fica; \`BPM_ERROR_EMAIL\` recebe aviso de falhas.
 - **Tabelas de apoio (quem executa é o cliente):** as automações usam duas tabelas no banco do app, \`mb_bpm_runs\` (histórico) e \`mb_bpm_locks\` (trava dos agendamentos). Se o usuário do banco do app **não** pode criar tabelas, elas precisam ser criadas **uma vez** pelo administrador do banco: rode \`npm run db:setup\` (com \`DB_SETUP_URL\` apontando para um administrador) ou execute o arquivo \`db/automacoes.sql\` no banco. **Sem elas, os fluxos agendados não disparam** (o app avisa no console).
-- **Log:** por padrão os dados dos registros não vão para o log (são dados pessoais); \`BPM_VERBOSE=1\` liga o modo detalhado, só para investigação.
+${approvalsEnabledFor(ast) ? APPROVALS_DEPLOY_NOTE : ''}- **Log:** por padrão os dados dos registros não vão para o log (são dados pessoais); \`BPM_VERBOSE=1\` liga o modo detalhado, só para investigação.
 
 `
 }

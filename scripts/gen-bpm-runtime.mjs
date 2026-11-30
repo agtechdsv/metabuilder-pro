@@ -13,6 +13,9 @@ export const BPM_RUNTIME_FILES = [
   ['lib/bpm/core.d.ts', 'src/lib/bpm/bpmCore.d.ts'],
   ['lib/bpm/emailTemplates.js', 'cli/emailTemplates.js'],
   ['lib/bpm/emailTemplates.d.ts', 'src/lib/bpm/emailTemplates.d.ts'],
+  // destinatários "usuários e grupos do sistema" (aprovação por perfil e e-mail do sistema no app exportado)
+  ['lib/bpm/recipients.js', 'cli/recipients.js'],
+  ['lib/bpm/recipients.d.ts', 'src/lib/bpm/recipients.d.ts'],
 ]
 
 const read = rel => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')

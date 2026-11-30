@@ -19,7 +19,7 @@
  *   downloads  { deliver({ dataset, format, fileName, recipientIds, title }) -> { delivered } }  ação "Download": gera o arquivo e o põe na
  *              Central de Downloads de cada usuário (só o Agente CLI tem; sem a porta, a ação para com aviso)
  *   recipients também pode ter resolveIds(nodeData) -> Promise<string[]>  ids dos usuários e grupos do sistema (para o Download)
- *   features   { approvals }  liga o bloco "Aguardar aprovação" (só o Agente CLI; as tarefas moram no banco do cliente)
+ *   features   { approvals }  liga o bloco "Aguardar aprovação" (o Agente CLI e o app Node exportado com login; as tarefas moram no banco do cliente)
  *   ids        { next() -> uuid }  gerador de ids das tarefas de aprovação (opcional)
  *   log        { debug, info, ok, warn, error, sql, danger, mail }  (todas opcionais)
  *   verbose    false = registro mínimo: os dados dos registros (dados pessoais) não vão para o log (padrão: true, como no CLI)
@@ -1493,7 +1493,7 @@ class BpmCore {
 
   // ===== Aguardar aprovação =====
 
-  /** Só o Agente CLI liga as aprovações (as tabelas moram no banco do cliente); o app exportado não as tem e o nó é ignorado com aviso. */
+  /** O Agente CLI e o app Node exportado (com login) ligam as aprovações (as tabelas moram no banco do cliente); onde não estão ligadas, o nó é ignorado com aviso. */
   approvalsEnabled() { return !!(this.ports.features && this.ports.features.approvals) }
 
   /** Id novo (uuid). O núcleo só usa módulos nativos mínimos: quem tem `crypto` (o Agente) entrega o gerador pela porta `ids`. */
