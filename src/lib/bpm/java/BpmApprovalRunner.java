@@ -1,0 +1,342 @@
+package __GROUP__.bpm;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Roda os cenários de aprovação (src/lib/bpm/conformance/approvals.json) no motor Java. É o MESMO arquivo que o motor JavaScript roda
+ * (src/lib/bpm/__tests__/bpmApprovalConformance.test.ts). Não vai para o app exportado.
+ *
+ * Uso: java BpmApprovalRunner caminho/approvals.json  (imprime "OK nome" ou "FALHOU nome: motivo"; sai com 1 se algo falhou)
+ */
+public class BpmApprovalRunner {
+
+    static final ObjectMapper M = new ObjectMapper();
+
+    public static void main(String[] args) throws Exception {
+        JsonNode fx = M.readTree(Files.readString(Path.of(args[0])));
+        int failed = 0;
+        int total = 0;
+        for (JsonNode sc : fx.get("scenarios")) {
+            total++;
+            String name = sc.get("name").asText();
+            try {
+                List<String> why = run(fx, sc);
+                if (why.isEmpty()) System.out.println("OK " + name);
+                else { failed++; System.out.println("FALHOU " + name + ": " + String.join(" | ", why)); }
+            } catch (Throwable t) {
+                failed++;
+                System.out.println("FALHOU " + name + ": exceção " + t);
+                t.printStackTrace(System.out);
+            }
+        }
+        // o DDL das tabelas tem de ser o mesmo do motor JavaScript: o teste do vitest compara esta saída
+        for (String d : new String[]{"postgres", "oracle"}) System.out.println("DDL " + d + " " + M.writeValueAsString(BpmEngine.approvalDdl(d)));
+        System.out.println("TOTAL " + total + " FALHAS " + failed);
+        System.exit(failed == 0 ? 0 : 1);
+    }
+
+    static class Db implements BpmPorts.Db {
+        final String dialect;
+        final List<Map<String, Object>> tasks = new ArrayList<>();
+        final List<Map<String, Object>> history = new ArrayList<>();
+        final List<JsonNode> queries = new ArrayList<>();
+        final List<String> sqls = new ArrayList<>();
+        boolean created;
+
+        Db(String dialect) { this.dialect = dialect; }
+
+        public String dialect() { return dialect; }
+
+        void insert(String sql, List<Object> params, List<Map<String, Object>> into) {
+            Matcher m = Pattern.compile("\\(([^)]+)\\) VALUES").matcher(sql);
+            m.find();
+            String[] cols = m.group(1).split(",");
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (int i = 0; i < cols.length; i++) row.put(cols[i].trim(), params.get(i));
+            into.add(row);
+        }
+
+        List<Map<String, Object>> copy(java.util.function.Predicate<Map<String, Object>> keep) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Map<String, Object> t : tasks) if (keep.test(t)) out.add(new LinkedHashMap<>(t));
+            return out;
+        }
+
+        Map<String, Object> pick(Map<String, Object> t, String... keys) {
+            Map<String, Object> o = new LinkedHashMap<>();
+            for (String k : keys) o.put(k, t.get(k));
+            return o;
+        }
+
+        static boolean eq(Object a, Object b) { return a == null ? b == null : a.equals(b); }
+
+        public List<Map<String, Object>> query(String sql, List<Object> params) throws Exception {
+            Map<String, Object> q = new LinkedHashMap<>();
+            q.put("sql", sql);
+            q.put("params", params);
+            queries.add(M.valueToTree(q));
+            sqls.add(sql);
+            if (sql.startsWith("CREATE ")) { created = true; return new ArrayList<>(); }
+            if (sql.matches("^SELECT 1 FROM mb_approval_.*")) {
+                if (!created) throw new IllegalStateException("relation \"mb_approval_tasks\" does not exist (42P01)");
+                return new ArrayList<>();
+            }
+            if (sql.startsWith("INSERT INTO mb_approval_tasks")) { insert(sql, params, tasks); return new ArrayList<>(); }
+            if (sql.startsWith("INSERT INTO mb_approval_history")) { insert(sql, params, history); return new ArrayList<>(); }
+            if (sql.startsWith("SELECT decided_by, decided_at FROM mb_approval_tasks")) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (Map<String, Object> t : tasks) if (eq(t.get("id"), params.get(0))) out.add(pick(t, "decided_by", "decided_at"));
+                return out;
+            }
+            if (sql.startsWith("SELECT reminded_at, reminder_count FROM mb_approval_tasks")) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (Map<String, Object> t : tasks) if (eq(t.get("id"), params.get(0))) out.add(pick(t, "reminded_at", "reminder_count"));
+                return out;
+            }
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE id =")) return copy(t -> eq(t.get("id"), params.get(0)));
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL")) {
+                return copy(t -> "pending".equals(t.get("status")) && t.get("due_at") != null && String.valueOf(t.get("due_at")).compareTo(String.valueOf(params.get(0))) <= 0);
+            }
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending'")) return copy(t -> "pending".equals(t.get("status")));
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE requested_by =")) return copy(t -> eq(t.get("requested_by"), params.get(0)));
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE decided_by =")) return copy(t -> eq(t.get("decided_by"), params.get(0)));
+            if (sql.startsWith("SELECT event, actor_name")) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (Map<String, Object> h : history) if (eq(h.get("table_name"), params.get(0)) && eq(h.get("record_pk"), params.get(1))) out.add(new LinkedHashMap<>(h));
+                return out;
+            }
+            if (sql.startsWith("UPDATE mb_approval_tasks SET")) {
+                Matcher idm = Pattern.compile("WHERE id = [:$](\\d+)").matcher(sql);
+                idm.find();
+                Object id = params.get(Integer.parseInt(idm.group(1)) - 1);
+                Map<String, Object> t = null;
+                for (Map<String, Object> x : tasks) if (eq(x.get("id"), id)) t = x;
+                if (t == null) return new ArrayList<>();
+                if (sql.contains("AND status = 'pending'") && !"pending".equals(t.get("status"))) return new ArrayList<>();
+                Matcher due = Pattern.compile("AND due_at = [:$](\\d+)").matcher(sql);
+                if (due.find() && !eq(t.get("due_at"), params.get(Integer.parseInt(due.group(1)) - 1))) return new ArrayList<>(); // outra instância já lembrou
+                Matcher rem = Pattern.compile("AND reminded_at = [:$](\\d+)").matcher(sql);
+                if (rem.find() && !eq(t.get("reminded_at"), params.get(Integer.parseInt(rem.group(1)) - 1))) return new ArrayList<>();
+                Matcher set = Pattern.compile("SET (.+?) WHERE").matcher(sql);
+                set.find();
+                Matcher a = Pattern.compile("(\\w+) = ([:$]\\d+|'[^']*')").matcher(set.group(1));
+                while (a.find()) {
+                    String v = a.group(2);
+                    t.put(a.group(1), v.startsWith("$") || v.startsWith(":") ? params.get(Integer.parseInt(v.substring(1)) - 1) : v.substring(1, v.length() - 1));
+                }
+                return new ArrayList<>();
+            }
+            return new ArrayList<>();
+        }
+    }
+
+    static boolean isApprovalSql(String sql) {
+        return sql.contains("mb_approval_") || sql.contains("mb_bpm_");
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<String> run(JsonNode fx, JsonNode sc) throws Exception {
+        Db db = new Db(sc.get("dialect").asText());
+        List<JsonNode> mails = new ArrayList<>();
+        List<Map<String, Object>> runs = new ArrayList<>();
+        JsonNode models = fx.get("models");
+
+        BpmPorts ports = new BpmPorts();
+        ports.verbose = false;
+        ports.db = db;
+        ports.models = new BpmPorts.Models() {
+            public String tableOf(String id) { return models.has(id) ? models.get(id).asText() : null; }
+            public boolean isKnownTable(String t) {
+                for (JsonNode v : models) if (v.asText().equals(t)) return true;
+                return false;
+            }
+        };
+        ports.mail = new BpmPorts.Mail() {
+            public void send(String to, String subject, String body, String template) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("to", to);
+                m.put("subject", subject);
+                m.put("template", template);
+                mails.add(M.valueToTree(m));
+            }
+            public String fallbackTo() { return ""; }
+        };
+        final String recipients = fx.get("recipients").asText();
+        ports.recipients = nodeData -> recipients;
+        ports.runs = runs::add;
+        ports.approvals = true;
+
+        BpmEngine engine = new BpmEngine(ports);
+        List<BpmEngine.Flow> flows = new ArrayList<>();
+        flows.add(new BpmEngine.Flow("f1", "Fluxo", fx.get("flows").get(sc.get("flow").asText())));
+        engine.setWorkflows(flows);
+
+        List<String> failures = new ArrayList<>();
+        int i = 0;
+        for (JsonNode step : sc.get("steps")) {
+            i++;
+            String op = step.get("op").asText();
+            String label = "passo " + i + " (" + op + ")";
+            int mailsBefore = mails.size();
+            int queriesBefore = db.queries.size();
+            JsonNode result = null;
+            String error = null;
+            BpmEngine.Actor actor = null;
+            if (step.has("actor")) {
+                JsonNode a = fx.get("actors").get(step.get("actor").asText());
+                List<String> roles = new ArrayList<>();
+                for (JsonNode r : a.get("roles")) roles.add(r.asText());
+                actor = new BpmEngine.Actor(a.get("id").asText(), null, a.get("name").asText(), roles);
+            }
+            String taskId = step.has("task") && step.get("task").asInt() < db.tasks.size() ? String.valueOf(db.tasks.get(step.get("task").asInt()).get("id")) : null;
+            try {
+                if (op.equals("event")) {
+                    engine.processEvent(step.get("table").asText(), step.get("type").asText(), M.convertValue(step.get("row"), Map.class), null, actor);
+                } else if (op.equals("list")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    if (step.has("view")) d.put("view", step.get("view").asText());
+                    if (step.has("countOnly")) d.put("countOnly", step.get("countOnly").asBoolean());
+                    result = M.valueToTree(engine.approvalOp("approval_list", d, actor));
+                } else if (op.equals("decide")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("taskId", taskId);
+                    d.put("decision", step.get("decision").asText());
+                    if (step.has("comment")) d.put("comment", step.get("comment").asText());
+                    result = M.valueToTree(engine.approvalOp("approval_decide", d, actor));
+                } else if (op.equals("cancel")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("taskId", taskId);
+                    result = M.valueToTree(engine.approvalOp("approval_cancel", d, actor));
+                } else if (op.equals("history")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("table", step.get("table").asText());
+                    d.put("pk", step.get("pk").asText());
+                    result = M.valueToTree(engine.approvalOp("approval_history", d, null));
+                } else if (op.equals("sweep")) {
+                    int sent = engine.sweepApprovalReminders(new Date(System.currentTimeMillis() + (long) (step.get("nowPlusHours").asDouble() * 3600 * 1000)));
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("sent", sent);
+                    result = M.valueToTree(r);
+                }
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            JsonNode ex = step.has("expect") ? step.get("expect") : M.createObjectNode();
+            if (ex.has("error")) { if (!ex.get("error").asText().equals(error)) failures.add(label + ": erro esperado \"" + ex.get("error").asText() + "\" e veio \"" + error + "\""); }
+            else if (error != null) failures.add(label + ": erro inesperado: " + error);
+            if (ex.has("result") && !subset(ex.get("result"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": resultado esperado " + ex.get("result") + " e veio " + result);
+            if (ex.has("sent") && (result == null || result.path("sent").asInt(-1) != ex.get("sent").asInt())) failures.add(label + ": lembretes " + result + " em vez de " + ex.get("sent"));
+            if (ex.has("count") && (result == null || result.path("count").asInt(-1) != ex.get("count").asInt())) failures.add(label + ": contagem " + result + " em vez de " + ex.get("count"));
+            if (ex.has("titles")) {
+                List<String> got = new ArrayList<>();
+                if (result != null && result.has("tasks")) for (JsonNode t : result.get("tasks")) got.add(t.path("title").asText());
+                List<String> want = new ArrayList<>();
+                for (JsonNode t : ex.get("titles")) want.add(t.asText());
+                if (!got.equals(want)) failures.add(label + ": títulos " + got + " em vez de " + want);
+            }
+            if (ex.has("events") && step.get("op").asText().equals("history")) {
+                List<String> got = new ArrayList<>();
+                if (result != null) for (JsonNode e : result.path("events")) got.add(e.path("event").asText());
+                List<String> want = new ArrayList<>();
+                for (JsonNode e : ex.get("events")) want.add(e.asText());
+                if (!got.equals(want)) failures.add(label + ": histórico " + got + " em vez de " + want);
+            } else if (ex.has("events")) {
+                List<String> got = new ArrayList<>();
+                for (Map<String, Object> h : db.history) got.add(String.valueOf(h.get("event")));
+                List<String> want = new ArrayList<>();
+                for (JsonNode e : ex.get("events")) want.add(e.asText());
+                if (!got.equals(want)) failures.add(label + ": histórico " + got + " em vez de " + want);
+            }
+            if (ex.has("tasks")) {
+                JsonNode want = ex.get("tasks");
+                if (db.tasks.size() != want.size()) failures.add(label + ": " + db.tasks.size() + " tarefa(s) em vez de " + want.size());
+                else for (int ti = 0; ti < want.size(); ti++) {
+                    Iterator<Map.Entry<String, JsonNode>> it = want.get(ti).fields();
+                    while (it.hasNext()) {
+                        Map.Entry<String, JsonNode> e = it.next();
+                        Object got = db.tasks.get(ti).get(e.getKey());
+                        if (e.getValue().isObject() || e.getValue().isArray()) {
+                            JsonNode g = got == null ? NullNode.getInstance() : M.readTree(String.valueOf(got));
+                            if (!same(e.getValue(), g)) failures.add(label + ": tarefa " + ti + " " + e.getKey() + ": " + g + " em vez de " + e.getValue());
+                        } else if (!e.getValue().asText().equals(String.valueOf(got))) {
+                            failures.add(label + ": tarefa " + ti + " " + e.getKey() + ": " + got + " em vez de " + e.getValue().asText());
+                        }
+                    }
+                }
+            }
+            if (ex.has("mails")) {
+                List<JsonNode> got = mails.subList(mailsBefore, mails.size());
+                JsonNode want = ex.get("mails");
+                if (got.size() != want.size()) failures.add(label + ": " + got.size() + " e-mail(s) em vez de " + want.size());
+                else for (int mi = 0; mi < want.size(); mi++) {
+                    JsonNode w = want.get(mi);
+                    if (w.has("to") && !w.get("to").asText().equals(got.get(mi).path("to").asText())) failures.add(label + ": e-mail " + mi + " para " + got.get(mi).path("to").asText());
+                    if (w.has("template") && !w.get("template").asText().equals(got.get(mi).path("template").asText())) failures.add(label + ": e-mail " + mi + " com modelo " + got.get(mi).path("template").asText());
+                    if (w.has("subjectStarts") && !got.get(mi).path("subject").asText().startsWith(w.get("subjectStarts").asText())) failures.add(label + ": e-mail " + mi + " com assunto " + got.get(mi).path("subject").asText());
+                }
+            }
+            if (ex.has("queries")) {
+                List<JsonNode> got = new ArrayList<>();
+                for (int qi = queriesBefore; qi < db.queries.size(); qi++) {
+                    String sql = db.sqls.get(qi);
+                    if (!isApprovalSql(sql) && !sql.startsWith("SELECT * FROM \"")) got.add(db.queries.get(qi));
+                }
+                if (!same(ex.get("queries"), M.valueToTree(got))) failures.add(label + ": consultas " + got + " em vez de " + ex.get("queries"));
+            }
+            if (ex.has("sqlHas")) for (JsonNode s : ex.get("sqlHas")) if (!db.sqls.contains(s.asText())) failures.add(label + ": faltou o SQL: " + s.asText());
+            if (ex.has("runStatus")) {
+                String last = runs.isEmpty() ? null : String.valueOf(runs.get(runs.size() - 1).get("status"));
+                if (!ex.get("runStatus").asText().equals(last)) failures.add(label + ": execução " + last + " em vez de " + ex.get("runStatus").asText());
+            }
+        }
+        return failures;
+    }
+
+    static boolean same(JsonNode a, JsonNode b) {
+        if (a.isNumber() && b.isNumber()) return a.decimalValue().compareTo(b.decimalValue()) == 0;
+        if (a.isArray() && b.isArray()) {
+            if (a.size() != b.size()) return false;
+            for (int i = 0; i < a.size(); i++) if (!same(a.get(i), b.get(i))) return false;
+            return true;
+        }
+        if (a.isObject() && b.isObject()) {
+            if (a.size() != b.size()) return false;
+            Iterator<String> it = a.fieldNames();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (!b.has(k) || !same(a.get(k), b.get(k))) return false;
+            }
+            return true;
+        }
+        return a.equals(b);
+    }
+
+    /** Tudo o que está em `want` tem de estar em `got`. */
+    static boolean subset(JsonNode want, JsonNode got) {
+        if (want.isObject()) {
+            if (!got.isObject()) return false;
+            Iterator<String> it = want.fieldNames();
+            while (it.hasNext()) {
+                String k = it.next();
+                JsonNode g = got.get(k);
+                if (g == null) g = NullNode.getInstance();
+                if (!subset(want.get(k), g)) return false;
+            }
+            return true;
+        }
+        return same(want, got);
+    }
+}

@@ -27,6 +27,9 @@ export const BPM_JAVA_FILES = [
   ['BpmEmailTemplates.java', 'src/lib/bpm/java/BpmEmailTemplates.java'],
   ['BpmService.java', 'src/lib/bpm/java/BpmService.java'],
   ['BpmController.java', 'src/lib/bpm/java/BpmController.java'],
+  // aprovações (só vão no app quando há bloco de aprovação e JWT): destinatários e REST das tarefas
+  ['BpmRecipients.java', 'src/lib/bpm/java/BpmRecipients.java'],
+  ['BpmApprovalController.java', 'src/lib/bpm/java/BpmApprovalController.java'],
 ]
 
 const read = rel => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')

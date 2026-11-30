@@ -1,0 +1,180 @@
+import { describe, it, expect } from 'vitest'
+import { createRequire } from 'node:module'
+import scenariosFile from '../conformance/approvals.json'
+
+/**
+ * Conformidade do bloco "Aguardar aprovação": os MESMOS cenários (src/lib/bpm/conformance/approvals.json) rodam no motor JavaScript (aqui) e no motor
+ * Java (BpmApprovalRunner.java, no JDK). Cada cenário é uma sequência de passos (evento, lista, decisão, cancelamento, histórico, lembrete) sobre um
+ * banco de mentira que entende só o SQL das aprovações.
+ */
+const require = createRequire(import.meta.url)
+const { BpmCore } = require('../../../../cli/bpmCore.js') as { BpmCore: new (ports: any) => any }
+
+type Step = any
+
+function fakeDb(created0 = false) {
+  const tasks: any[] = []
+  const history: any[] = []
+  const queries: { sql: string; params: any[] }[] = []
+  let created = created0
+  const insert = (sql: string, params: any[], into: any[]) => {
+    const cols = /\(([^)]+)\) VALUES/.exec(sql)![1].split(',').map(s => s.trim())
+    const row: any = {}
+    cols.forEach((c, i) => { row[c] = params[i] })
+    into.push(row)
+  }
+  const marker = /[:$](\d+)/
+  async function query(sql: string, params: any[] = []) {
+    queries.push({ sql, params })
+    if (/^CREATE /.test(sql)) { created = true; return [] }
+    if (/^SELECT 1 FROM mb_approval_/.test(sql)) {
+      if (!created) { const e: any = new Error('relation "mb_approval_tasks" does not exist'); e.code = '42P01'; throw e }
+      return []
+    }
+    if (/^INSERT INTO mb_approval_tasks/.test(sql)) { insert(sql, params, tasks); return [] }
+    if (/^INSERT INTO mb_approval_history/.test(sql)) { insert(sql, params, history); return [] }
+    if (/^SELECT decided_by, decided_at FROM mb_approval_tasks/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ decided_by: t.decided_by, decided_at: t.decided_at }))
+    if (/^SELECT reminded_at, reminder_count FROM mb_approval_tasks/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ reminded_at: t.reminded_at, reminder_count: t.reminder_count }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE id =/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL/.test(sql)) return tasks.filter(t => t.status === 'pending' && t.due_at && t.due_at <= params[0]).map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending'/.test(sql)) return tasks.filter(t => t.status === 'pending').map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE requested_by =/.test(sql)) return tasks.filter(t => t.requested_by === params[0]).map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE decided_by =/.test(sql)) return tasks.filter(t => t.decided_by === params[0]).map(t => ({ ...t }))
+    if (/^SELECT event, actor_name/.test(sql)) return history.filter(h => h.table_name === params[0] && h.record_pk === params[1]).map(h => ({ ...h }))
+    if (/^UPDATE mb_approval_tasks SET/.test(sql)) {
+      const id = params[Number(/WHERE id = [:$](\d+)/.exec(sql)![1]) - 1]
+      const t = tasks.find(x => x.id === id)
+      if (!t) return []
+      if (/AND status = 'pending'/.test(sql) && t.status !== 'pending') return []
+      const dueGuard = /AND due_at = [:$](\d+)/.exec(sql)
+      if (dueGuard && t.due_at !== params[Number(dueGuard[1]) - 1]) return [] // outra instância já lembrou
+      const remGuard = /AND reminded_at = [:$](\d+)/.exec(sql)
+      if (remGuard && t.reminded_at !== params[Number(remGuard[1]) - 1]) return []
+      const set = /SET (.+?) WHERE/.exec(sql)![1]
+      for (const m of set.matchAll(/(\w+) = ([:$]\d+|'[^']*')/g)) t[m[1]] = m[2].startsWith('$') || m[2].startsWith(':') ? params[Number(m[2].slice(1)) - 1] : m[2].slice(1, -1)
+      return []
+    }
+    void marker
+    return []
+  }
+  return { tasks, history, queries, query }
+}
+
+const isApprovalSql = (sql: string) => /mb_approval_|mb_bpm_/.test(sql)
+
+/** O que está em `want` tem de estar em `got` (objetos campo a campo; texto JSON do banco é lido antes). */
+function subset(want: any, got: any, path = ''): string | null {
+  if (want !== null && typeof want === 'object' && !Array.isArray(want)) {
+    let g = got
+    if (typeof g === 'string') { try { g = JSON.parse(g) } catch { /* texto */ } }
+    if (g === null || typeof g !== 'object') return `${path}: esperava objeto e veio ${JSON.stringify(got)}`
+    for (const [k, v] of Object.entries(want)) { const r = subset(v, g[k], `${path}.${k}`); if (r) return r }
+    return null
+  }
+  if (Array.isArray(want)) {
+    if (!Array.isArray(got) || got.length !== want.length) return `${path}: esperava ${JSON.stringify(want)} e veio ${JSON.stringify(got)}`
+    for (let i = 0; i < want.length; i++) { const r = subset(want[i], got[i], `${path}[${i}]`); if (r) return r }
+    return null
+  }
+  return String(want) === String(got) ? null : `${path}: esperava ${JSON.stringify(want)} e veio ${JSON.stringify(got)}`
+}
+
+/** Mesma regra do Java: objeto esperado dentro de um campo de texto JSON vale por igualdade exata (o snapshot não pode ter coluna a mais). */
+function exactJson(want: any, got: any): boolean {
+  let g = got
+  if (typeof g === 'string') { try { g = JSON.parse(g) } catch { return false } }
+  return JSON.stringify(sortKeys(want)) === JSON.stringify(sortKeys(g))
+}
+function sortKeys(v: any): any {
+  if (Array.isArray(v)) return v.map(sortKeys)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map(k => [k, sortKeys(v[k])]))
+  return v
+}
+
+async function runScenario(sc: any) {
+  const db = fakeDb()
+  const mails: any[] = []
+  const runs: any[] = []
+  const models = scenariosFile.models as Record<string, string>
+  const actors = scenariosFile.actors as Record<string, any>
+  const core = new BpmCore({
+    db: { dialect: sc.dialect, query: db.query },
+    models: { tableOf: async (id: string) => models[id] || null, isKnownTable: async (n: string) => Object.values(models).includes(n) },
+    mail: { async send(m: any) { mails.push(m) } },
+    recipients: { async resolveSystem() { return scenariosFile.recipients } },
+    scheduler: undefined,
+    runs: { async report(r: any) { runs.push(r) } },
+    verbose: false,
+    features: { approvals: true },
+  })
+  core.setWorkflows([{ id: 'f1', name: 'Fluxo', flow_data: (scenariosFile.flows as any)[sc.flow] }])
+
+  const failures: string[] = []
+  for (const [i, step] of (sc.steps as Step[]).entries()) {
+    const label = `passo ${i + 1} (${step.op})`
+    const mailsBefore = mails.length
+    const queriesBefore = db.queries.length
+    let result: any = null
+    let error: string | null = null
+    try {
+      const actor = step.actor ? actors[step.actor] : null
+      if (step.op === 'event') result = await core.processEvent(step.table, step.type, step.row, null, actor)
+      else if (step.op === 'list') result = await core.approvalOp('approval_list', { view: step.view, countOnly: step.countOnly || undefined }, actor)
+      else if (step.op === 'decide') result = await core.approvalOp('approval_decide', { taskId: db.tasks[step.task]?.id, decision: step.decision, comment: step.comment }, actor)
+      else if (step.op === 'cancel') result = await core.approvalOp('approval_cancel', { taskId: db.tasks[step.task]?.id }, actor)
+      else if (step.op === 'history') result = await core.approvalOp('approval_history', { table: step.table, pk: step.pk }, null)
+      else if (step.op === 'sweep') result = { sent: await core.sweepApprovalReminders(new Date(Date.now() + step.nowPlusHours * 3600 * 1000)) }
+    } catch (e: any) {
+      error = e.message
+    }
+    const ex = step.expect || {}
+    const fail = (m: string) => failures.push(`${label}: ${m}`)
+    if (ex.error !== undefined) { if (error !== ex.error) fail(`erro esperado "${ex.error}" e veio "${error}"`) }
+    else if (error) fail(`erro inesperado: ${error}`)
+    if (ex.result) { const r = subset(ex.result, result, 'result'); if (r) fail(r) }
+    if (ex.sent !== undefined && result?.sent !== ex.sent) fail(`lembretes enviados ${result?.sent} em vez de ${ex.sent}`)
+    if (ex.count !== undefined && result?.count !== ex.count) fail(`contagem ${result?.count} em vez de ${ex.count}`)
+    if (ex.titles) {
+      const got = (result?.tasks || []).map((t: any) => t.title)
+      if (JSON.stringify(got) !== JSON.stringify(ex.titles)) fail(`títulos ${JSON.stringify(got)} em vez de ${JSON.stringify(ex.titles)}`)
+    }
+    if (ex.tasks) {
+      if (db.tasks.length !== ex.tasks.length) fail(`${db.tasks.length} tarefa(s) em vez de ${ex.tasks.length}`)
+      else ex.tasks.forEach((want: any, ti: number) => {
+        for (const [k, v] of Object.entries(want)) {
+          const got = db.tasks[ti][k]
+          if (v !== null && typeof v === 'object') { if (!exactJson(v, got)) fail(`tarefa ${ti} ${k}: ${JSON.stringify(got)} em vez de ${JSON.stringify(v)}`) }
+          else if (String(v) !== String(got)) fail(`tarefa ${ti} ${k}: ${JSON.stringify(got)} em vez de ${JSON.stringify(v)}`)
+        }
+      })
+    }
+    if (ex.events) {
+      const got = db.history.map(h => h.event)
+      if (JSON.stringify(got) !== JSON.stringify(ex.events)) fail(`histórico ${JSON.stringify(got)} em vez de ${JSON.stringify(ex.events)}`)
+    }
+    if (ex.mails) {
+      const got = mails.slice(mailsBefore)
+      if (got.length !== ex.mails.length) fail(`${got.length} e-mail(s) em vez de ${ex.mails.length}`)
+      else ex.mails.forEach((want: any, mi: number) => {
+        if (want.to !== undefined && got[mi].to !== want.to) fail(`e-mail ${mi} para ${got[mi].to}`)
+        if (want.template !== undefined && got[mi].template !== want.template) fail(`e-mail ${mi} com modelo ${got[mi].template}`)
+        if (want.subjectStarts !== undefined && !String(got[mi].subject).startsWith(want.subjectStarts)) fail(`e-mail ${mi} com assunto "${got[mi].subject}"`)
+      })
+    }
+    if (ex.queries) {
+      const got = db.queries.slice(queriesBefore).filter(q => !isApprovalSql(q.sql) && !/^SELECT \* FROM "/.test(q.sql))
+      if (JSON.stringify(got) !== JSON.stringify(ex.queries)) fail(`consultas ${JSON.stringify(got)} em vez de ${JSON.stringify(ex.queries)}`)
+    }
+    if (ex.sqlHas) for (const s of ex.sqlHas) if (!db.queries.some(q => q.sql === s)) fail(`faltou o SQL: ${s}`)
+    if (ex.runStatus !== undefined && runs[runs.length - 1]?.status !== ex.runStatus) fail(`execução ${runs[runs.length - 1]?.status} em vez de ${ex.runStatus}`)
+  }
+  return failures
+}
+
+describe('núcleo do BPM: conformidade das aprovações', () => {
+  for (const sc of scenariosFile.scenarios as any[]) {
+    it(sc.name, async () => {
+      expect(await runScenario(sc)).toEqual([])
+    })
+  }
+})

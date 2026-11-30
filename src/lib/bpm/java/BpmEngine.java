@@ -38,6 +38,7 @@ public class BpmEngine {
 
     public static final int MAX_STEPS = 100;
     public static final int WEBHOOK_TIMEOUT_MS = 10000;
+    static final String APPROVAL_SWEEP_CRON = "*/15 * * * *"; // o varredor de lembretes roda a cada 15 minutos
 
     /** "Não existe": o campo ausente do registro (diferente de nulo), como o undefined do JavaScript. */
     static final Object UNDEF = new Object() {
@@ -101,6 +102,8 @@ public class BpmEngine {
         final List<UserMessage> messages = new ArrayList<>();
         Flow flow;
         boolean waiting;
+        /** Decisão que retomou o fluxo: {{aprovacao.decisao}}, {{aprovacao.comentario}} e {{aprovacao.por}}. */
+        Map<String, String> approval;
     }
 
     protected final BpmPorts ports;
@@ -318,7 +321,7 @@ public class BpmEngine {
         return "";
     }
 
-    private static double jsNumberOr0(String s) {
+    private static double jsNumberOr0(Object s) {
         double d = jsNumber(s);
         return Double.isNaN(d) ? 0 : d;
     }
@@ -388,6 +391,22 @@ public class BpmEngine {
             }
         }
         if (count > 0) info("[BPM] " + count + " gatilho(s) agendado(s) configurado(s) com sucesso.");
+
+        // lembretes de aprovação (prazo): um varredor próprio, só quando algum fluxo ativo tem o bloco "Aguardar aprovação"
+        boolean hasApproval = false;
+        for (Flow flow : workflows) {
+            JsonNode ns = arr(flow.data, "nodes");
+            if (ns != null) for (JsonNode n : ns) if ("approval".equals(str(n, "type"))) hasApproval = true;
+        }
+        if (hasApproval && ports.approvals && ports.scheduler != null) {
+            scheduledJobs.add(ports.scheduler.schedule(APPROVAL_SWEEP_CRON, () -> {
+                try {
+                    sweepApprovalReminders(new Date());
+                } catch (Exception e) {
+                    error("[BPM] Erro ao enviar lembretes de aprovação: " + e.getMessage());
+                }
+            }));
+        }
     }
 
     private static LocalDateTime parseLocalDateTime(String s) {
@@ -471,6 +490,13 @@ public class BpmEngine {
 
     /** Valor de uma variável do sistema ({{sistema.*}}, {{usuario.*}}); UNDEF se não é uma delas. */
     private Object specialVariable(String table, String field, boolean human) {
+        if ("aprovacao".equals(table)) {
+            RunCtx ctx = runCtx.get();
+            boolean known = "decisao".equals(field) || "comentario".equals(field) || "por".equals(field);
+            if (ctx != null && ctx.approval != null && known) return ctx.approval.getOrDefault(field, "");
+            if (human && known) return "";
+            return UNDEF;
+        }
         if ("sistema".equals(table)) {
             LocalDateTime now = LocalDateTime.now();
             String iso = now.getYear() + "-" + pad(now.getMonthValue()) + "-" + pad(now.getDayOfMonth());
@@ -882,9 +908,20 @@ public class BpmEngine {
                     to = replaceVariables(str(data, "customEmailField"), triggerTable, triggerData);
                     if (to == null) to = "";
                 } else if ("system".equals(recipientType)) {
-                    // usuários e grupos do sistema: sem resolução nesta versão do app Java, vale o e-mail de reserva
-                    String fallback = ports.mail != null ? ports.mail.fallbackTo() : "";
-                    if (fallback != null && !fallback.isEmpty()) to = fallback;
+                    if (ports.recipients != null) {
+                        try {
+                            String r = ports.recipients.resolveSystem(data);
+                            to = r == null ? "" : r;
+                        } catch (Exception e) {
+                            error("[BPM] Erro ao resolver destinatários do sistema: " + e.getMessage());
+                        }
+                    }
+                    String specific = replaceVariables(str(data, "emailSpecificUsers"), triggerTable, triggerData, src.table, targetRow, false);
+                    if (specific != null && !specific.isEmpty()) to = to.isEmpty() ? specific : to + "," + specific;
+                    if (to.isEmpty()) {
+                        String fallback = ports.mail != null ? ports.mail.fallbackTo() : "";
+                        if (fallback != null && !fallback.isEmpty()) to = fallback;
+                    }
                 }
 
                 if (to.isEmpty()) {
@@ -964,6 +1001,11 @@ public class BpmEngine {
     }
 
     private Walk traverseGraph(JsonNode flowData, JsonNode start, String triggerTable, Map<String, Object> triggerData) throws Exception {
+        return traverseGraph(flowData, start, triggerTable, triggerData, null);
+    }
+
+    /** `resume` = "approved" ou "rejected": o nó inicial é um bloco de aprovação já decidido, e o fluxo segue SÓ pela saída da decisão. */
+    private Walk traverseGraph(JsonNode flowData, JsonNode start, String triggerTable, Map<String, Object> triggerData, String resume) throws Exception {
         List<JsonNode> queue = new ArrayList<>();
         queue.add(start);
         int maxSteps = MAX_STEPS;
@@ -991,8 +1033,12 @@ public class BpmEngine {
                 if (!allow) continue; // bloqueou: o fluxo não segue por esta saída
                 queue.addAll(next(flowData, current, null));
             } else if ("approval".equals(type)) {
-                warn("[BPM] \"Aguardar aprovação\" não é suportado neste ambiente: o fluxo parou neste passo.");
-                noteIssue("Aguardar aprovação não é suportado neste ambiente (o fluxo foi interrompido neste passo).");
+                if (resume != null && current == start) {
+                    // retomada: segue SÓ pela saída da decisão tomada
+                    queue.addAll(next(flowData, current, resume));
+                } else {
+                    requestApproval(current, triggerTable, triggerData); // pede a aprovação e PARA: nenhuma saída é seguida agora
+                }
             } else {
                 queue.addAll(next(flowData, current, null)); // gatilho
             }
@@ -1143,8 +1189,8 @@ public class BpmEngine {
             run.put("workflow_name", flow.name);
             run.put("status", status);
             run.put("trigger_source", details.get("source"));
-            run.put("started_at", java.time.Instant.ofEpochMilli(startedAt).toString());
-            run.put("finished_at", java.time.Instant.ofEpochMilli(finished).toString());
+            run.put("started_at", iso(java.time.Instant.ofEpochMilli(startedAt)));
+            run.put("finished_at", iso(java.time.Instant.ofEpochMilli(finished)));
             run.put("duration_ms", finished - startedAt);
             if (errorMessage != null) run.put("error_message", errorMessage);
             run.put("details", details);
@@ -1322,6 +1368,643 @@ public class BpmEngine {
         } finally {
             actorCtx.set(prevActor);
         }
+    }
+
+    // ───────────────────────── Aguardar aprovação ─────────────────────────
+
+    static final int APPROVAL_SNAPSHOT_BYTES = 40000; // tamanho máximo do registro guardado na tarefa
+    static final Pattern APPROVAL_SENSITIVE = Pattern.compile("(senha|password|passwd|pwd|hash|secret|totp|mfa|token)", Pattern.CASE_INSENSITIVE);
+    static final List<String> APPROVAL_STATUSES = List.of("pending", "approved", "rejected", "cancelled");
+    static final int APPROVAL_MAX_REMINDERS = 3; // lembretes por tarefa (o primeiro no prazo; os demais, se houver "repetir a cada")
+
+    /**
+     * Tabelas das aprovações, no banco do app. Uma instrução por item. Datas em texto ISO-8601 e ids em texto: o mesmo SQL de leitura e gravação
+     * serve a PostgreSQL e a Oracle (só o DDL muda). Em Oracle, "comment" é palavra reservada: a coluna é comment_text. É o MESMO texto de approvalDdl()
+     * do motor JavaScript (o teste de conformidade confere a igualdade).
+     */
+    public static List<String> approvalDdl(String dialect) {
+        boolean o = "oracle".equals(dialect);
+        String id = o ? "VARCHAR2(64)" : "TEXT";
+        java.util.function.IntFunction<String> s = n -> o ? "VARCHAR2(" + n + ")" : "TEXT";
+        String big = o ? "CLOB" : "TEXT";
+        String ts = o ? "VARCHAR2(30)" : "TEXT";
+        String flag = o ? "NUMBER(1) DEFAULT 0 NOT NULL" : "SMALLINT NOT NULL DEFAULT 0";
+        String count = o ? "NUMBER(10) DEFAULT 0 NOT NULL" : "INTEGER NOT NULL DEFAULT 0";
+        String ifNot = o ? "" : "IF NOT EXISTS ";
+        List<String> out = new ArrayList<>();
+        out.add("CREATE TABLE " + ifNot + "mb_approval_tasks (\n"
+            + "  id " + id + " PRIMARY KEY,\n"
+            + "  workflow_id " + s.apply(64) + ",\n"
+            + "  workflow_name " + s.apply(300) + ",\n"
+            + "  node_id " + s.apply(100) + ",\n"
+            + "  table_name " + s.apply(200) + ",\n"
+            + "  record_pk " + s.apply(200) + ",\n"
+            + "  record_snapshot " + big + ",\n"
+            + "  ctx " + big + ",\n"
+            + "  assignees " + big + ",\n"
+            + "  status " + s.apply(20) + " NOT NULL,\n"
+            + "  title " + s.apply(500) + ",\n"
+            + "  allow_self " + flag + ",\n"
+            + "  requested_by " + s.apply(200) + ",\n"
+            + "  requested_by_name " + s.apply(200) + ",\n"
+            + "  created_at " + ts + " NOT NULL,\n"
+            + "  decided_by " + s.apply(200) + ",\n"
+            + "  decided_by_name " + s.apply(200) + ",\n"
+            + "  decided_at " + ts + ",\n"
+            + "  decision_comment " + s.apply(2000) + ",\n"
+            + "  due_at " + ts + ",\n"
+            + "  reminded_at " + (o ? "VARCHAR2(60)" : "TEXT") + ",\n"
+            + "  reminder_count " + count + "\n"
+            + ")");
+        out.add("CREATE INDEX " + ifNot + "idx_mb_apr_tasks_st ON mb_approval_tasks (status, created_at)");
+        out.add("CREATE TABLE " + ifNot + "mb_approval_history (\n"
+            + "  id " + id + " PRIMARY KEY,\n"
+            + "  task_id " + id + " NOT NULL,\n"
+            + "  table_name " + s.apply(200) + ",\n"
+            + "  record_pk " + s.apply(200) + ",\n"
+            + "  event " + s.apply(30) + " NOT NULL,\n"
+            + "  actor_id " + s.apply(200) + ",\n"
+            + "  actor_name " + s.apply(200) + ",\n"
+            + "  comment_text " + s.apply(2000) + ",\n"
+            + "  created_at " + ts + " NOT NULL\n"
+            + ")");
+        out.add("CREATE INDEX " + ifNot + "idx_mb_apr_hist_rec ON mb_approval_history (table_name, record_pk, created_at)");
+        return out;
+    }
+
+    /** Quem pode decidir, a partir dos usuários e grupos escolhidos no nó (emailGroupsUsers = { grupo: "all" | [ids] }). */
+    static Map<String, List<String>> approvalAssignees(JsonNode data) {
+        Set<String> users = new java.util.LinkedHashSet<>();
+        Set<String> groups = new java.util.LinkedHashSet<>();
+        JsonNode sel = data == null ? null : data.get("emailGroupsUsers");
+        if (sel != null && sel.isObject()) {
+            sel.fields().forEachRemaining(e -> {
+                if (e.getValue().isArray()) {
+                    for (JsonNode u : e.getValue()) if (!u.isNull() && !u.asText().isEmpty()) users.add(u.asText());
+                } else if (e.getValue().isTextual() && "all".equals(e.getValue().asText()) && !e.getKey().isEmpty()) {
+                    groups.add(e.getKey());
+                }
+            });
+        }
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        out.put("users", new ArrayList<>(users));
+        out.put("groups", new ArrayList<>(groups));
+        return out;
+    }
+
+    /** O ator (da sessão) é um dos aprovadores? Pessoa pelo id; perfil pelos nomes de grupo da sessão. */
+    static boolean approvalAllows(Map<String, List<String>> assignees, Actor actor) {
+        if (actor == null || actor.id == null || actor.id.isEmpty() || assignees == null) return false;
+        if (assignees.getOrDefault("users", List.of()).contains(actor.id)) return true;
+        for (String g : assignees.getOrDefault("groups", List.of())) if (actor.roles.contains(g)) return true;
+        return false;
+    }
+
+    /** Registro guardado na tarefa: sem colunas sensíveis, binários nem textos enormes, e dentro do limite de tamanho. */
+    String approvalSnapshot(Map<String, Object> row) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        int size = 2;
+        if (row != null) {
+            for (Map.Entry<String, Object> e : row.entrySet()) {
+                String k = e.getKey();
+                Object v = e.getValue();
+                if (APPROVAL_SENSITIVE.matcher(k).find()) continue;
+                if (v instanceof byte[] || v instanceof java.sql.Blob || v instanceof java.sql.Clob) continue;
+                if (v instanceof String && ((String) v).length() > 2000) continue;
+                Object stored = v instanceof BigDecimal ? ((BigDecimal) v).toPlainString() : (isDate(v) ? humanIso(v) : v);
+                String piece;
+                try { piece = mapper.writeValueAsString(stored); } catch (Exception ex) { continue; }
+                size += k.length() + piece.length() + 6;
+                if (size > APPROVAL_SNAPSHOT_BYTES) break;
+                out.put(k, stored);
+            }
+        }
+        try { return mapper.writeValueAsString(out); } catch (Exception ex) { return "{}"; }
+    }
+
+    /** Data como texto ISO (o que o JSON.stringify do JavaScript faz com um Date). */
+    private static String humanIso(Object v) {
+        if (v instanceof java.sql.Timestamp) return ((java.sql.Timestamp) v).toInstant().toString();
+        if (v instanceof Date) return ((Date) v).toInstant().toString();
+        return String.valueOf(v);
+    }
+
+    static String pkOfRow(Map<String, Object> row) {
+        if (row == null) return null;
+        Object v = row.containsKey("id") ? row.get("id") : (row.containsKey("ID") ? row.get("ID") : row.get("Id"));
+        return v == null ? null : jsString(v);
+    }
+
+    protected Map<String, Object> parseJsonMap(Object text) {
+        if (text instanceof Map) {
+            @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) text;
+            return m;
+        }
+        try {
+            Object v = mapper.readValue(String.valueOf(text), Object.class);
+            if (v instanceof Map) {
+                @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) v;
+                return m;
+            }
+        } catch (Exception e) { /* texto inválido: vazio */ }
+        return new LinkedHashMap<>();
+    }
+
+    private Map<String, List<String>> assigneesOf(Object text) {
+        Map<String, Object> raw = parseJsonMap(text);
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (String k : List.of("users", "groups")) {
+            List<String> l = new ArrayList<>();
+            Object v = raw.get(k);
+            if (v instanceof List) for (Object x : (List<?>) v) if (x != null) l.add(String.valueOf(x));
+            out.put(k, l);
+        }
+        return out;
+    }
+
+    protected String newId() {
+        return ports.ids != null ? String.valueOf(ports.ids.get()) : java.util.UUID.randomUUID().toString();
+    }
+
+    private String idCol() { return oracle() ? "id" : "\"id\""; }
+    private String limitSql(int n) { return oracle() ? "FETCH FIRST " + n + " ROWS ONLY" : "LIMIT " + n; }
+
+    /** Linha do banco com chaves em minúsculas (o Oracle devolve MAIÚSCULAS) e CLOB já lido como texto. */
+    protected Map<String, Object> normRow(Map<String, Object> r) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        if (r == null) return o;
+        for (Map.Entry<String, Object> e : r.entrySet()) {
+            Object v = e.getValue();
+            if (v instanceof java.sql.Clob) {
+                try { v = ((java.sql.Clob) v).getSubString(1, (int) ((java.sql.Clob) v).length()); } catch (Exception ex) { v = null; }
+            }
+            o.put(e.getKey().toLowerCase(Locale.ROOT), v);
+        }
+        return o;
+    }
+
+    private boolean approvalsReady;
+
+    /** Cria as tabelas na primeira vez que são precisas. Sem permissão, o erro traz o caminho do script para o DBA. */
+    protected void ensureApprovalTables() throws Exception {
+        if (approvalsReady) return;
+        // já existem (o DBA rodou o script)? então não tenta criar: criar exige permissão que o usuário do app costuma não ter
+        try {
+            executeQuery("SELECT 1 FROM mb_approval_tasks WHERE 1 = 0", new ArrayList<>());
+            executeQuery("SELECT 1 FROM mb_approval_history WHERE 1 = 0", new ArrayList<>());
+            approvalsReady = true;
+            return;
+        } catch (Exception e) { /* falta alguma tabela (ou sem acesso): segue para a criação, que explica o que fazer */ }
+        for (String stmt : approvalDdl(dialect())) {
+            try {
+                executeQuery(stmt, new ArrayList<>());
+            } catch (Exception e) {
+                String m = String.valueOf(e.getMessage());
+                if (m.contains("ORA-00955") || m.contains("ORA-01408") || m.toLowerCase(Locale.ROOT).contains("already exists")) continue; // o Oracle não tem IF NOT EXISTS
+                StringBuilder script = new StringBuilder();
+                for (String d : approvalDdl(dialect())) script.append(d).append(";\n\n");
+                warn("[BPM] Peça ao DBA para executar no banco do app:\n" + script);
+                throw new IllegalStateException("Não foi possível criar as tabelas de aprovação (" + m + "). Peça ao DBA para executar o script db/automacoes.sql.");
+            }
+        }
+        approvalsReady = true;
+    }
+
+    /** Leitura que não cria nada: sem as tabelas ainda (ninguém pediu aprovação), o resultado é vazio. */
+    private interface Reader {
+        Map<String, Object> read() throws Exception;
+    }
+
+    private Map<String, Object> approvalRead(Reader fn, Map<String, Object> empty) throws Exception {
+        try {
+            return fn.read();
+        } catch (Exception e) {
+            String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+            if (m.contains("42p01") || m.contains("ora-00942") || m.contains("does not exist") || m.contains("não existe")) return empty;
+            throw e;
+        }
+    }
+
+    private void addApprovalHistory(String taskId, String table, String recordPk, String event, Actor actor, String comment) throws Exception {
+        List<Object> p = new ArrayList<>();
+        p.add(newId());
+        p.add(taskId);
+        p.add(table);
+        p.add(recordPk);
+        p.add(event);
+        p.add(actor != null && actor.id != null ? clip(actor.id, 200) : null);
+        p.add(actor != null && actor.name != null ? clip(actor.name, 200) : null);
+        p.add(comment != null ? clip(comment, 2000) : null);
+        p.add(iso(java.time.Instant.now()));
+        executeQuery("INSERT INTO mb_approval_history (id, task_id, table_name, record_pk, event, actor_id, actor_name, comment_text, created_at) VALUES ("
+            + String.join(", ", ph(1), ph(2), ph(3), ph(4), ph(5), ph(6), ph(7), ph(8), ph(9)) + ")", p);
+    }
+
+    private static String clip(String s, int n) {
+        return s.length() > n ? s.substring(0, n) : s;
+    }
+
+    /** Chegou no nó "Aguardar aprovação": grava a tarefa, avisa os aprovadores e ENCERRA esta execução (o fluxo continua em decideApproval). */
+    private void requestApproval(JsonNode node, String table, Map<String, Object> data) throws Exception {
+        JsonNode d = node.path("data");
+        RunCtx store = runCtx.get();
+        if (!ports.approvals) {
+            warn("[BPM] \"Aguardar aprovação\" não é suportado neste ambiente: o fluxo parou neste passo.");
+            noteIssue("Aguardar aprovação não é suportado neste ambiente (o fluxo foi interrompido neste passo).");
+            return;
+        }
+        Map<String, List<String>> assignees = approvalAssignees(d);
+        if (assignees.get("users").isEmpty() && assignees.get("groups").isEmpty()) {
+            noteIssue("Aguardar aprovação sem aprovador definido (escolha um perfil ou usuários no bloco).");
+            return;
+        }
+        ensureApprovalTables();
+        Actor actor = actorCtx.get();
+        String rawTitle = replaceVariables(str(d, "approvalTitle") == null ? "" : str(d, "approvalTitle"), table, data, null, null, true);
+        String title = htmlToText(rawTitle);
+        if (title.isEmpty()) title = str(d, "label") != null && !str(d, "label").isEmpty() ? str(d, "label") : "Aprovação em " + table;
+        title = clip(title, 500);
+        Flow flow = store != null ? store.flow : null;
+        double hours = jsNumber(fromJson(d.get("approvalDueHours")));
+        String dueAt = !Double.isNaN(hours) && hours > 0 ? iso(java.time.Instant.now().plusMillis((long) (Math.min(hours, 8760) * 3600 * 1000))) : null;
+        double repeatHours = jsNumber(fromJson(d.get("approvalRepeatHours")));
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        ctx.put("datasets", new LinkedHashMap<>());
+        if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
+        String taskId = newId();
+        String pk = pkOfRow(data);
+        List<Object> p = new ArrayList<>();
+        p.add(taskId);
+        p.add(flow != null ? flow.id : null);
+        p.add(flow != null ? flow.name : null);
+        p.add(str(node, "id"));
+        p.add(table);
+        p.add(pk);
+        p.add(approvalSnapshot(data));
+        p.add(mapper.writeValueAsString(ctx));
+        p.add(mapper.writeValueAsString(assignees));
+        p.add("pending");
+        p.add(title);
+        p.add(truthy(d.get("approvalAllowSelf")) ? 1 : 0);
+        p.add(actor != null ? actor.id : null);
+        p.add(actor != null ? (actor.name != null ? actor.name : actor.email) : null);
+        p.add(iso(java.time.Instant.now()));
+        p.add(dueAt);
+        List<String> marks = new ArrayList<>();
+        for (int i = 1; i <= 16; i++) marks.add(ph(i));
+        executeQuery("INSERT INTO mb_approval_tasks (id, workflow_id, workflow_name, node_id, table_name, record_pk, record_snapshot, ctx, assignees, status, title, allow_self, requested_by, requested_by_name, created_at, due_at) VALUES ("
+            + String.join(", ", marks) + ")", p);
+        addApprovalHistory(taskId, table, pk, "requested", actor, title);
+        if (store != null) store.waiting = true;
+        info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
+        notifyApprovers(d, title, actor, false);
+    }
+
+    /**
+     * Lembretes (prazo): tarefa pendente cujo due_at venceu volta a avisar os aprovadores. Depois de cada lembrete, due_at passa a ser agora + "repetir a
+     * cada N horas" (guardado em ctx.repeatHours), até APPROVAL_MAX_REMINDERS lembretes; sem repetição, due_at fica vazio e não há novo lembrete.
+     * Só avisa; não escala nem decide nada. Devolve quantos lembretes enviou.
+     */
+    public int sweepApprovalReminders(Date now) throws Exception {
+        if (!ports.approvals) return 0;
+        String nowIso = iso(now.toInstant());
+        List<Object> p0 = new ArrayList<>();
+        p0.add(nowIso);
+        List<Map<String, Object>> rows;
+        try {
+            rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL AND due_at <= " + ph(1) + " ORDER BY due_at ASC " + limitSql(100), p0);
+        } catch (Exception e) {
+            String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+            if (m.contains("42p01") || m.contains("ora-00942") || m.contains("does not exist") || m.contains("não existe")) return 0;
+            throw e;
+        }
+        int sent = 0;
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> t = normRow(r);
+            int next = (int) jsNumberOr0(t.get("reminder_count")) + 1;
+            double repeat = jsNumber(parseJsonMap(t.get("ctx")).get("repeatHours"));
+            String nextDue = !Double.isNaN(repeat) && repeat > 0 && next < APPROVAL_MAX_REMINDERS ? iso(new Date(now.getTime() + (long) (repeat * 3600 * 1000)).toInstant()) : null;
+            // atômico: se outra instância já lembrou (due_at mudou), esta linha não é nossa. A marca é única por tentativa e logo vira só a data
+            String id = String.valueOf(t.get("id"));
+            String mark = nowIso + "~" + newId().substring(Math.max(0, newId().length() - 8));
+            List<Object> up = new ArrayList<>();
+            up.add(mark); up.add(next); up.add(nextDue); up.add(id); up.add(t.get("due_at"));
+            executeQuery("UPDATE mb_approval_tasks SET reminded_at = " + ph(1) + ", reminder_count = " + ph(2) + ", due_at = " + ph(3) + " WHERE id = " + ph(4) + " AND status = 'pending' AND due_at = " + ph(5), up);
+            List<Object> cp = new ArrayList<>();
+            cp.add(id);
+            List<Map<String, Object>> check = executeQuery("SELECT reminded_at, reminder_count FROM mb_approval_tasks WHERE id = " + ph(1), cp);
+            Map<String, Object> c = check.isEmpty() ? null : normRow(check.get(0));
+            if (c == null || !mark.equals(c.get("reminded_at"))) continue;
+            List<Object> fin = new ArrayList<>();
+            fin.add(nowIso); fin.add(id); fin.add(mark);
+            executeQuery("UPDATE mb_approval_tasks SET reminded_at = " + ph(1) + " WHERE id = " + ph(2) + " AND reminded_at = " + ph(3), fin);
+            addApprovalHistory(id, str(t, "table_name"), str(t, "record_pk"), "reminded", null, null);
+            Map<String, List<String>> a = assigneesOf(t.get("assignees"));
+            // mesma escolha do bloco (perfis inteiros e usuários), remontada a partir da tarefa
+            com.fasterxml.jackson.databind.node.ObjectNode sel = mapper.createObjectNode();
+            for (String g : a.get("groups")) sel.put(g, "all");
+            if (!a.get("users").isEmpty()) {
+                com.fasterxml.jackson.databind.node.ArrayNode arr = sel.putArray("__usuarios");
+                for (String u : a.get("users")) arr.add(u);
+            }
+            com.fasterxml.jackson.databind.node.ObjectNode fake = mapper.createObjectNode();
+            fake.set("emailGroupsUsers", sel);
+            Object by = t.get("requested_by");
+            Actor requester = by == null ? null : new Actor(String.valueOf(by), null, t.get("requested_by_name") == null ? null : String.valueOf(t.get("requested_by_name")), null);
+            notifyApprovers(fake, String.valueOf(t.get("title")), requester, true);
+            sent++;
+        }
+        return sent;
+    }
+
+    private static String str(Map<String, Object> m, String k) {
+        Object v = m.get(k);
+        return v == null ? null : String.valueOf(v);
+    }
+
+    /** E-mail aos aprovadores (o mesmo seletor de usuários e grupos do nó de e-mail). Falha no envio não desfaz a tarefa. */
+    private void notifyApprovers(JsonNode d, String title, Actor actor, boolean reminder) {
+        try {
+            String resolved = ports.recipients != null ? ports.recipients.resolveSystem(d) : null;
+            String to = resolved == null ? "" : resolved;
+            if (to.isEmpty()) { noteIssue("Aprovação criada, mas nenhum e-mail de aprovador foi encontrado para avisar."); return; }
+            if (ports.mail == null) { noteIssue("Aprovação criada, mas o envio de e-mail não está configurado."); return; }
+            String who = actor != null && ((actor.name != null && !actor.name.isEmpty()) || (actor.email != null && !actor.email.isEmpty())) ? (actor.name != null && !actor.name.isEmpty() ? actor.name : actor.email) : "";
+            String lead = reminder ? "Esta aprovação ainda aguarda a sua decisão." : "Uma nova aprovação aguarda a sua decisão.";
+            String row = who.isEmpty() ? "" : "<p style=\"margin: 0 0 6px 0; font-size: 13px; color: #6b7280;\">Solicitado por <b style=\"color: #374151;\">" + escapeHtml(who) + "</b></p>";
+            // moldura do MetaBuilder ("modern"; o lembrete usa "alert"): o corpo é só o conteúdo do cartão
+            String body = "<p style=\"margin: 0 0 20px 0; font-size: 16px;\">" + lead + "</p>"
+                + "<div style=\"border-left: 4px solid " + (reminder ? "#ef4444" : "#3b82f6") + "; background-color: #f9fafb; border-radius: 8px; padding: 16px 18px; margin: 0 0 24px 0;\">"
+                + "<p style=\"margin: 0 0 8px 0; font-size: 11px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; color: #9ca3af;\">Aprovação</p>"
+                + "<p style=\"margin: 0 0 10px 0; font-size: 18px; font-weight: bold; color: #111827;\">" + escapeHtml(title) + "</p>"
+                + row
+                + "</div>"
+                + "<p style=\"margin: 0 0 6px 0;\">Para aprovar ou rejeitar, abra <b>Minhas tarefas</b> no aplicativo.</p>"
+                + "<p style=\"margin: 0; font-size: 13px; color: #6b7280;\">Você pode incluir um comentário ao decidir.</p>";
+            String subject = (reminder ? "Lembrete: aprovação pendente" : "Aprovação pendente") + ": " + title;
+            ports.mail.send(to, clip(subject, 200), body, reminder ? "alert" : "modern");
+        } catch (Exception e) {
+            error("[BPM] Erro ao avisar os aprovadores: " + e.getMessage());
+            noteIssue("Aviso de aprovação por e-mail: " + e.getMessage());
+        }
+    }
+
+    private static final DateTimeFormatter ISO_MILLIS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC);
+
+    /** Instante como texto ISO-8601 com milissegundos, igual ao toISOString() do JavaScript (as datas das tarefas são texto e se comparam como texto). */
+    static String iso(java.time.Instant i) {
+        return ISO_MILLIS.format(i);
+    }
+
+    static String escapeHtml(String s) {
+        return String.valueOf(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /** Tarefa do banco para a tela (a lista leva só um resumo do registro; o detalhe leva o registro todo). */
+    protected Map<String, Object> taskView(Map<String, Object> r, boolean full) {
+        Map<String, Object> snapshot = parseJsonMap(r.get("record_snapshot"));
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("id", r.get("id"));
+        v.put("title", r.get("title"));
+        v.put("status", r.get("status"));
+        v.put("table", r.get("table_name"));
+        v.put("recordPk", r.get("record_pk"));
+        v.put("workflow", r.get("workflow_name"));
+        v.put("requestedBy", r.get("requested_by_name") != null && !String.valueOf(r.get("requested_by_name")).isEmpty() ? r.get("requested_by_name") : (r.get("requested_by") == null ? "" : r.get("requested_by")));
+        v.put("requestedById", r.get("requested_by") == null ? "" : r.get("requested_by"));
+        v.put("createdAt", r.get("created_at"));
+        v.put("decidedBy", r.get("decided_by_name") != null && !String.valueOf(r.get("decided_by_name")).isEmpty() ? r.get("decided_by_name") : (r.get("decided_by") == null ? "" : r.get("decided_by")));
+        v.put("decidedAt", r.get("decided_at"));
+        v.put("comment", r.get("decision_comment") == null ? "" : r.get("decision_comment"));
+        v.put("dueAt", r.get("due_at"));
+        v.put("allowSelf", jsNumberOr0(r.get("allow_self")) != 0);
+        List<List<String>> summary = new ArrayList<>();
+        int n = 0;
+        for (Map.Entry<String, Object> e : snapshot.entrySet()) {
+            if (n++ >= 6) break;
+            Object val = e.getValue();
+            String text = val == null ? "" : (val instanceof Map || val instanceof List ? safeJson(val) : jsString(val));
+            summary.add(List.of(e.getKey(), clip(text, 80)));
+        }
+        v.put("summary", summary);
+        if (full) v.put("record", snapshot);
+        return v;
+    }
+
+    private String safeJson(Object o) {
+        try { return mapper.writeValueAsString(o); } catch (Exception e) { return String.valueOf(o); }
+    }
+
+    private static Actor cleanActor(Actor a) {
+        if (a == null || a.id == null || a.id.isEmpty()) return null;
+        List<String> roles = new ArrayList<>();
+        for (String r : a.roles) if (r != null && !r.isEmpty() && roles.size() < 50) roles.add(clip(r, 200));
+        return new Actor(clip(a.id, 200), a.email == null ? null : clip(a.email, 200), a.name == null ? null : clip(a.name, 200), roles);
+    }
+
+    /** Despacha as ações de aprovação. `actor` vem SEMPRE da sessão do app, nunca do corpo do pedido. */
+    public Map<String, Object> approvalOp(String action, Map<String, Object> data, Actor actor) throws Exception {
+        Actor a = cleanActor(actor);
+        Map<String, Object> d = data == null ? new LinkedHashMap<>() : data;
+        switch (action) {
+            case "approval_list": return listApprovals(d, a);
+            case "approval_decide": return decideApproval(String.valueOf(d.get("taskId")), String.valueOf(d.get("decision")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a);
+            case "approval_history": return approvalHistory(d.get("table") == null ? null : String.valueOf(d.get("table")), d.get("pk") == null ? null : String.valueOf(d.get("pk")));
+            case "approval_admin_list": return adminListApprovals(d.get("status") == null ? null : String.valueOf(d.get("status")));
+            case "approval_cancel": return cancelApproval(String.valueOf(d.get("taskId")), a);
+            default: throw new IllegalArgumentException("Ação de aprovação desconhecida.");
+        }
+    }
+
+    private Map<String, Object> mapOf(String k, Object v) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(k, v);
+        return m;
+    }
+
+    protected Map<String, Object> listApprovals(Map<String, Object> d, Actor actor) throws Exception {
+        if (actor == null) throw new IllegalStateException("Usuário não identificado.");
+        Object taskId = d.get("taskId");
+        String view = d.get("view") == null ? null : String.valueOf(d.get("view"));
+        boolean countOnly = Boolean.TRUE.equals(d.get("countOnly"));
+        return approvalRead(() -> {
+            if (taskId != null && !String.valueOf(taskId).isEmpty()) {
+                List<Object> p = new ArrayList<>();
+                p.add(String.valueOf(taskId));
+                List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), p);
+                if (rows.isEmpty()) return mapOf("tasks", new ArrayList<>());
+                Map<String, Object> t = normRow(rows.get(0));
+                boolean mine = approvalAllows(assigneesOf(t.get("assignees")), actor) || actor.id.equals(t.get("requested_by")) || actor.id.equals(t.get("decided_by"));
+                List<Object> out = new ArrayList<>();
+                if (mine) out.add(taskView(t, true));
+                return mapOf("tasks", out);
+            }
+            if ("requested".equals(view) || "decided".equals(view)) {
+                String col = "requested".equals(view) ? "requested_by" : "decided_by";
+                String order = "requested".equals(view) ? "created_at" : "decided_at";
+                List<Object> p = new ArrayList<>();
+                p.add(actor.id);
+                List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE " + col + " = " + ph(1) + " ORDER BY " + order + " DESC " + limitSql(100), p);
+                List<Object> out = new ArrayList<>();
+                for (Map<String, Object> r : rows) out.add(taskView(normRow(r), false));
+                return mapOf("tasks", out);
+            }
+            List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at DESC " + limitSql(300), new ArrayList<>());
+            List<Object> out = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                Map<String, Object> t = normRow(r);
+                if (!approvalAllows(assigneesOf(t.get("assignees")), actor)) continue;
+                if (jsNumberOr0(t.get("allow_self")) == 0 && t.get("requested_by") != null && actor.id.equals(t.get("requested_by"))) continue; // quem pediu não decide (sem a opção do bloco)
+                out.add(taskView(t, false));
+            }
+            // só a quantidade (o contador do cabeçalho): não leva as tarefas pela rede
+            if (countOnly) return mapOf("count", out.size());
+            return mapOf("tasks", out);
+        }, countOnly ? mapOf("count", 0) : mapOf("tasks", new ArrayList<>()));
+    }
+
+    protected Map<String, Object> approvalHistory(String table, String pk) throws Exception {
+        if (table == null || pk == null) return mapOf("events", new ArrayList<>());
+        return approvalRead(() -> {
+            List<Object> p = new ArrayList<>();
+            p.add(table);
+            p.add(pk);
+            List<Map<String, Object>> rows = executeQuery("SELECT event, actor_name, comment_text, created_at FROM mb_approval_history WHERE table_name = " + ph(1) + " AND record_pk = " + ph(2) + " ORDER BY created_at ASC " + limitSql(200), p);
+            List<Object> events = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                Map<String, Object> h = normRow(r);
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("event", h.get("event"));
+                e.put("by", h.get("actor_name") == null ? "" : h.get("actor_name"));
+                e.put("comment", h.get("comment_text") == null ? "" : h.get("comment_text"));
+                e.put("at", h.get("created_at"));
+                events.add(e);
+            }
+            return mapOf("events", events);
+        }, mapOf("events", new ArrayList<>()));
+    }
+
+    protected Map<String, Object> adminListApprovals(String status) throws Exception {
+        return approvalRead(() -> {
+            String where = status != null && APPROVAL_STATUSES.contains(status) ? "WHERE status = '" + status + "'" : "";
+            List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks " + where + " ORDER BY created_at DESC " + limitSql(300), new ArrayList<>());
+            List<Object> out = new ArrayList<>();
+            for (Map<String, Object> r : rows) out.add(taskView(normRow(r), false));
+            return mapOf("tasks", out);
+        }, mapOf("tasks", new ArrayList<>()));
+    }
+
+    protected Map<String, Object> cancelApproval(String taskId, Actor actor) throws Exception {
+        ensureApprovalTables();
+        List<Object> p = new ArrayList<>();
+        p.add(taskId == null ? "" : taskId);
+        List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), p);
+        if (rows.isEmpty()) throw new IllegalStateException("Tarefa não encontrada.");
+        Map<String, Object> t = normRow(rows.get(0));
+        if (!"pending".equals(t.get("status"))) throw new IllegalStateException("Só tarefas pendentes podem ser canceladas.");
+        // só quem pediu pode cancelar (o app não tem o "dono do projeto" do Agente)
+        if (!(actor != null && t.get("requested_by") != null && actor.id.equals(t.get("requested_by")))) throw new IllegalStateException("Só quem pediu a aprovação, ou o dono do projeto, pode cancelá-la.");
+        List<Object> up = new ArrayList<>();
+        up.add(actor.id); up.add(actor.name); up.add(iso(java.time.Instant.now())); up.add(String.valueOf(t.get("id")));
+        executeQuery("UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = " + ph(1) + ", decided_by_name = " + ph(2) + ", decided_at = " + ph(3) + " WHERE id = " + ph(4) + " AND status = 'pending'", up);
+        addApprovalHistory(String.valueOf(t.get("id")), str(t, "table_name"), str(t, "record_pk"), "cancelled", actor, null);
+        return mapOf("ok", true);
+    }
+
+    /**
+     * Decisão do aprovador: confere quem é (sessão), grava de forma atômica (só a primeira decisão vale) e RETOMA o fluxo pela saída "approved" ou
+     * "rejected" do bloco.
+     */
+    protected Map<String, Object> decideApproval(String taskId, String decision, String comment, Actor actor) throws Exception {
+        Actor a = cleanActor(actor);
+        if (a == null) throw new IllegalStateException("Usuário não identificado.");
+        if (!"approved".equals(decision) && !"rejected".equals(decision)) throw new IllegalArgumentException("Decisão inválida.");
+        ensureApprovalTables();
+        List<Object> p = new ArrayList<>();
+        p.add(taskId == null ? "" : taskId);
+        List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), p);
+        if (rows.isEmpty()) throw new IllegalStateException("Tarefa não encontrada.");
+        Map<String, Object> task = normRow(rows.get(0));
+        if (!"pending".equals(task.get("status"))) throw new IllegalStateException("Esta tarefa já foi decidida.");
+        if (!approvalAllows(assigneesOf(task.get("assignees")), a)) throw new IllegalStateException("Você não é aprovador desta tarefa.");
+        if (jsNumberOr0(task.get("allow_self")) == 0 && task.get("requested_by") != null && a.id.equals(task.get("requested_by"))) throw new IllegalStateException("Quem pediu a aprovação não pode aprová-la.");
+
+        String note = comment == null || comment.isEmpty() ? null : clip(comment, 1000);
+        String at = iso(java.time.Instant.now());
+        String id = String.valueOf(task.get("id"));
+        List<Object> up = new ArrayList<>();
+        up.add(decision); up.add(a.id); up.add(a.name != null ? a.name : a.email); up.add(at); up.add(note); up.add(id);
+        executeQuery("UPDATE mb_approval_tasks SET status = " + ph(1) + ", decided_by = " + ph(2) + ", decided_by_name = " + ph(3) + ", decided_at = " + ph(4) + ", decision_comment = " + ph(5) + " WHERE id = " + ph(6) + " AND status = 'pending'", up);
+        // gravação atômica: se outra pessoa decidiu no mesmo instante, a linha não é a nossa
+        List<Object> cp = new ArrayList<>();
+        cp.add(id);
+        List<Map<String, Object>> chk = executeQuery("SELECT decided_by, decided_at FROM mb_approval_tasks WHERE id = " + ph(1), cp);
+        Map<String, Object> check = chk.isEmpty() ? new LinkedHashMap<>() : normRow(chk.get(0));
+        if (!a.id.equals(check.get("decided_by")) || !at.equals(check.get("decided_at"))) throw new IllegalStateException("Esta tarefa já foi decidida por outra pessoa.");
+        addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), decision, a, note);
+
+        Flow flow = null;
+        for (Flow f : workflows) if (f.id.equals(String.valueOf(task.get("workflow_id")))) flow = f;
+        JsonNode node = null;
+        if (flow != null && arr(flow.data, "nodes") != null) {
+            for (JsonNode n : arr(flow.data, "nodes")) if (String.valueOf(task.get("node_id")).equals(str(n, "id")) && "approval".equals(str(n, "type"))) node = n;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (node == null) {
+            warn("[BPM] Decisão registrada, mas o fluxo (ou o bloco de aprovação) não existe mais ou está inativo.");
+            result.put("ok", true);
+            result.put("resumed", false);
+            result.put("messages", new ArrayList<>());
+            result.put("warning", "A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.");
+            return result;
+        }
+        Map<String, Object> record = new LinkedHashMap<>(parseJsonMap(task.get("record_snapshot")));
+        try { // registro como está hoje (pode ter mudado desde o pedido); sem o registro, vale o guardado
+            String pk = str(task, "record_pk");
+            String table = str(task, "table_name");
+            if (pk != null && table != null) {
+                List<Object> rp = new ArrayList<>();
+                rp.add(pk);
+                List<Map<String, Object>> cur = executeQuery("SELECT * FROM \"" + safeIdent(table) + "\" WHERE " + idCol() + " = " + ph(1) + " " + limitSql(1), rp);
+                if (!cur.isEmpty()) record.putAll(cur.get(0));
+            }
+        } catch (Exception e) { /* segue com o registro guardado */ }
+        Object by = task.get("requested_by");
+        Actor requester = by == null ? null : new Actor(String.valueOf(by), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
+        final Flow fl = flow;
+        final JsonNode nd = node;
+        final Map<String, Object> rec = record;
+        final String table = String.valueOf(task.get("table_name"));
+        final String dec = decision;
+        final String noteF = note;
+        final Actor decider = a;
+        Actor prev = actorCtx.get();
+        actorCtx.set(requester);
+        List<UserMessage> messages;
+        try {
+            messages = runReported(fl, table, "aprovação", () -> {
+                RunCtx ctx = runCtx.get();
+                Map<String, String> ap = new LinkedHashMap<>();
+                ap.put("decisao", "approved".equals(dec) ? "aprovado" : "rejeitado");
+                ap.put("comentario", noteF == null ? "" : noteF);
+                ap.put("por", decider.name != null ? decider.name : (decider.email != null ? decider.email : decider.id));
+                ctx.approval = ap;
+                return traverseGraph(fl.data, nd, table, rec, dec);
+            }, true);
+        } finally {
+            actorCtx.set(prev);
+        }
+        result.put("ok", true);
+        result.put("resumed", true);
+        List<Object> msgs = new ArrayList<>();
+        for (UserMessage um : messages) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("text", um.text);
+            m.put("type", um.type);
+            msgs.add(m);
+        }
+        result.put("messages", msgs);
+        return result;
     }
 
     public List<Flow> getWorkflows() { return workflows; }

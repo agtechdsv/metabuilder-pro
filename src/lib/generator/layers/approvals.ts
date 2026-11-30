@@ -24,6 +24,8 @@ export function bpmHasApproval(bpm: BpmExport | undefined): boolean {
 /** O app exportado liga as aprovações: há bloco de aprovação e login (a decisão precisa de quem decide). */
 export function approvalsEnabledFor(ast: AppAST): boolean {
   if (!bpmHasApproval(ast.bpm)) return false
+  // no app Java quem decide vem do JWT que o frontend assina com a sessão: sem JWT não há quem decida
+  if (ast.backendStack === 'java-spring' && !ast.jwtEnabled) return false
   const t = ast.authConfig?.authType
   return !!ast.authConfig && !!t && t !== 'none'
 }
@@ -200,6 +202,12 @@ export function patchApprovalsRecordHistory(ast: AppAST, files: Map<string, stri
 // ─────────────────────────────────────────────────────────────────────────────
 // Arquivos gerados
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** As telas Minhas tarefas (as mesmas no app Node e no frontend do app Java: falam com as ações de servidor de app/actions/approvals.ts). */
+export function generateApprovalsScreens(files: Map<string, string>): void {
+  files.set(`app/(protected)/${APPROVALS_SLUG}/page.tsx`, TASKS_PAGE)
+  files.set(`app/(protected)/${APPROVALS_SLUG}/TasksClient.tsx`, TASKS_CLIENT)
+}
 
 export function generateApprovalsLayer(ast: AppAST, files: Map<string, string>): void {
   if (!approvalsEnabledFor(ast)) return

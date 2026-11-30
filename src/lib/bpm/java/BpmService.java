@@ -78,6 +78,9 @@ public class BpmService {
     private final int retentionDays;
     private volatile boolean tablesChecked;
     private volatile BpmPorts.Mail mailPort;
+    /** Aprovações ("Aguardar aprovação"): ligadas quando o app exportado leva resources/bpm/approvals.json (quem são os usuários e os grupos). */
+    private final Map<String, Object> approvalAuth = new LinkedHashMap<>();
+    private boolean approvalsOn;
 
     public BpmService(JdbcTemplate jdbc,
                       ObjectMapper mapper,
@@ -115,6 +118,16 @@ public class BpmService {
             for (JsonNode w : root.path("workflows")) flows.add(new BpmEngine.Flow(w.path("id").asText(), w.path("name").asText(), w.path("flow_data")));
         } catch (Exception e) {
             log.error("[BPM] Não foi possível ler bpm/workflows.json: {}", e.getMessage());
+        }
+        ClassPathResource approvals = new ClassPathResource("bpm/approvals.json");
+        if (approvals.exists()) {
+            try (InputStream in = approvals.getInputStream()) {
+                JsonNode root = mapper.readTree(in);
+                approvalsOn = true;
+                root.path("auth").fields().forEachRemaining(e -> approvalAuth.put(e.getKey(), e.getValue().isBoolean() ? (Object) e.getValue().asBoolean() : e.getValue().asText()));
+            } catch (Exception e) {
+                log.error("[BPM] Não foi possível ler bpm/approvals.json: {}", e.getMessage());
+            }
         }
     }
 
@@ -159,6 +172,11 @@ public class BpmService {
             public boolean isKnownTable(String t) { return models.containsValue(t); }
         };
         p.http = this::httpRequest;
+        // "Aguardar aprovação": as tarefas moram no banco do app; pessoas e perfis vêm das tabelas de usuários e grupos do app
+        if (approvalsOn) {
+            p.approvals = true;
+            p.recipients = d -> BpmRecipients.emails(d, approvalAuth, p.db, p.log);
+        }
         // sem SMTP configurado o motor registra "e-mail não configurado" e o fluxo segue
         if (mail != null && !smtpHost.isEmpty()) p.mail = new BpmPorts.Mail() {
             public void send(String to, String subject, String body, String template) throws Exception {
@@ -324,6 +342,35 @@ __ACTOR_BODY__
     }
 
     // ── API usada pelos controladores ──
+
+    /** O usuário logado no app para as aprovações: o id é o da tabela de login (é o que o bloco guarda como aprovador); sem a tabela, vale o e-mail. */
+    public BpmEngine.Actor actorOf(String email, String name, List<String> groups) {
+        String id = email;
+        String table = approvalAuth.get("db_table_name") == null ? null : String.valueOf(approvalAuth.get("db_table_name"));
+        if (table != null && table.matches("^[A-Za-z_][A-Za-z0-9_]*$")) {
+            try {
+                String emailCol = approvalAuth.get("db_email_column") == null ? "email" : String.valueOf(approvalAuth.get("db_email_column"));
+                String pk = (approvalAuth.get("users_pk_column") == null ? "id" : String.valueOf(approvalAuth.get("users_pk_column"))).toLowerCase();
+                String sql = "oracle".equals(DIALECT)
+                    ? "SELECT * FROM \"" + table + "\" WHERE \"" + emailCol + "\" = :1 FETCH FIRST 1 ROWS ONLY"
+                    : "SELECT * FROM \"" + table + "\" WHERE \"" + emailCol + "\" = $1 LIMIT 1";
+                List<Object> p = new ArrayList<>();
+                p.add(email);
+                List<Map<String, Object>> rows = run(sql, p);
+                if (!rows.isEmpty()) {
+                    for (Map.Entry<String, Object> e : rows.get(0).entrySet()) {
+                        if (e.getKey().equalsIgnoreCase(pk) && e.getValue() != null) id = String.valueOf(e.getValue());
+                    }
+                }
+            } catch (Exception e) { /* sem a tabela de usuários: vale o e-mail */ }
+        }
+        return new BpmEngine.Actor(id, email, name, groups);
+    }
+
+    /** Ações de aprovação (listar, decidir, cancelar, histórico). O ator vem SEMPRE do JWT, nunca do corpo do pedido. */
+    public Map<String, Object> approvalOp(String action, Map<String, Object> data, BpmEngine.Actor actor) throws Exception {
+        return engine.approvalOp(action, data, actor);
+    }
 
     /** "Antes de criar/editar/excluir": pode bloquear (success=false, error=mensagem) ou mudar os dados. */
     public BpmEngine.SyncResult before(String table, String type, Map<String, Object> row, Map<String, Object> oldRow) {

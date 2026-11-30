@@ -30,21 +30,33 @@ const FLOWS = [
   flow('w3', [{ id: 't', type: 'trigger', data: { triggerType: ['SCHEDULED'], triggerSchedules: [{ type: 'recurring', days: [1], time: '08:00' }] } }]),
 ]
 
-const world = (flows: any[] = FLOWS, db = 'postgres') => fakeSupabase({
+const APPROVAL_FLOW = flow('w4', [
+  { id: 't', type: 'trigger', data: { triggerType: ['INSERT'], triggerModelId: 'mp' } },
+  { id: 'a', type: 'approval', data: { approvalTitle: 'Pedido {{pedidos.id}}', emailGroupsUsers: { Gerentes: 'all' } } },
+], [{ source: 't', target: 'a' }])
+const FLOWS_APPROVAL = [...FLOWS, APPROVAL_FLOW]
+
+const world = (flows: any[] = FLOWS, db = 'postgres', auth = false) => fakeSupabase({
   projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: db },
   models: [
     { id: 'mc', db_table_name: 'clientes', display_name: 'Clientes', db_schema_name: 'public', fields: [f('a', 'mc', 'id', 'integer', true), f('b', 'mc', 'nome', 'varchar')] },
     { id: 'mp', db_table_name: 'pedidos', display_name: 'Pedidos', db_schema_name: 'public', fields: [f('p1', 'mp', 'id', 'integer', true), f('p2', 'mp', 'total', 'numeric')] },
+    { id: 'mu', db_table_name: 'usuarios', display_name: 'Usuarios', db_schema_name: 'public', fields: [f('u1', 'mu', 'id', 'integer', true), f('u2', 'mu', 'email', 'varchar'), f('u3', 'mu', 'hash_senha', 'varchar')] },
   ],
-  ui_views: [{ id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc', layout_config: {}, ui_components: [] }],
+  ui_views: [
+    { id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc', layout_config: {}, ui_components: [] },
+    { id: 'v2', slug: 'pedidos', name: 'Pedidos', logic_type: 'pesquisa_cadastro', model_id: 'mp', layout_config: {}, ui_components: [] },
+  ],
   relations: [],
   project_enumerations: [],
-  project_auth_config: { auth_type: 'none', ui_config: {} },
+  project_auth_config: auth
+    ? { auth_type: 'database', db_table_name: 'usuarios', db_email_column: 'email', db_password_column: 'hash_senha', db_password_hash_type: 'bcrypt', ui_config: {} }
+    : { auth_type: 'none', ui_config: {} },
   bpm_workflows: flows,
 })
 
-const gen = async (flows: any[] = FLOWS, extra: Record<string, unknown> = {}) =>
-  (await buildProjectSource(world(flows, (extra.dbStack as string) || 'postgres'), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:x@localhost:5432/crm', jwtEnabled: true, ...extra } as any)).files
+const gen = async (flows: any[] = FLOWS, extra: Record<string, unknown> = {}, auth = false) =>
+  (await buildProjectSource(world(flows, (extra.dbStack as string) || 'postgres', auth), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:x@localhost:5432/crm', jwtEnabled: true, ...extra } as any)).files
 const java = (files: Map<string, string>, p: string) => files.get(`backend/src/main/java/com/vendas/${p}`)!
 
 describe('app Java exportado: automações (BPM)', () => {
@@ -69,7 +81,7 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(svc).toContain('SecurityContextHolder') // JWT ligado: o usuário da requisição entra como ator
     expect(java(files, 'bpm/BpmController.java')).not.toContain('__ALLOWED_IDS__')
     const snap = JSON.parse(files.get('backend/src/main/resources/bpm/workflows.json')!)
-    expect(snap.models).toEqual({ mc: 'clientes', mp: 'pedidos' })
+    expect(snap.models).toEqual({ mc: 'clientes', mp: 'pedidos', mu: 'usuarios' })
     expect(snap.workflows.map((w: any) => w.id)).toEqual(['w1', 'w2', 'w3'])
     expect(files.get('db/automacoes.sql')).toContain('CREATE TABLE IF NOT EXISTS mb_bpm_runs')
     expect(files.get('db/automacoes.sql')).not.toContain('npm run')
@@ -120,6 +132,42 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(svc).toContain('private static final String DIALECT = "oracle";')
     expect(svc).toContain('VARCHAR2')
     expect(svc).not.toContain('CREATE TABLE IF NOT EXISTS')
+  })
+
+  it('aprovações no app Java: API, destinatários, tabelas, tela Minhas tarefas, menu, bolinha e histórico no registro', async () => {
+    const files = await gen(FLOWS_APPROVAL, { accessAdmin: true }, true)
+    for (const n of ['BpmRecipients', 'BpmApprovalController']) {
+      const src = java(files, `bpm/${n}.java`)
+      expect(src, n).toContain('package com.vendas.bpm;')
+      expect(src, n).not.toContain('__GROUP__')
+    }
+    expect(java(files, 'bpm/BpmApprovalController.java')).toContain('import com.vendas.security.JwtUtil;')
+    const auth = JSON.parse(files.get('backend/src/main/resources/bpm/approvals.json')!).auth
+    expect(auth).toMatchObject({ db_table_name: 'usuarios', db_email_column: 'email', sync_legacy_groups: true })
+    expect(files.get('db/automacoes.sql')).toContain('CREATE TABLE IF NOT EXISTS mb_approval_tasks')
+    expect(files.get('db/automacoes.sql')).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON mb_approval_tasks')
+    expect(files.get('backend/README.md')).toContain('Aprovações ("Aguardar aprovação")')
+    // frontend: as ações falam com a API, as telas são as mesmas do app Node
+    const actions = files.get('frontend/app/actions/approvals.ts')!
+    expect(actions).toContain("call('/api/bpm/approvals/decide'")
+    expect(actions).not.toMatch(/export async function \w+\([^)]*(actor|user|role|email)/i)
+    expect(files.get('frontend/app/(protected)/minhas-tarefas/TasksClient.tsx')).toContain("from '@/app/actions/approvals'")
+    expect(files.get('frontend/app/(protected)/layout.tsx')).toContain('"id": "minhas-tarefas"')
+    expect(files.get('frontend/app/components/AppSidebar.tsx')).toContain('pendingApprovals')
+    expect(files.get('frontend/lib/api-client.ts')).toContain('userClaims')
+    // o registro das tabelas com fluxo de aprovação ganha o botão de histórico
+    expect([...files.entries()].some(([p, c]) => p.startsWith('frontend/') && c.includes('<ApprovalHistoryButton table={"pedidos"}'))).toBe(true)
+    expect(files.has('frontend/components/ApprovalHistoryButton.tsx')).toBe(true)
+  })
+
+  it('aprovações no app Java: sem bloco de aprovação, sem login ou sem JWT nada disso é gerado', async () => {
+    const has = (files: Map<string, string>) => [...files.keys()].some(k => k.includes('BpmApprovalController') || k.includes('approvals.json') || k.includes('app/actions/approvals') || k.includes('minhas-tarefas'))
+    expect(has(await gen(FLOWS, {}, true))).toBe(false) // sem bloco de aprovação
+    expect(has(await gen(FLOWS_APPROVAL, {}, false))).toBe(false) // sem login
+    const noJwt = await gen(FLOWS_APPROVAL, { jwtEnabled: false }, true)
+    expect(has(noJwt)).toBe(false) // sem JWT
+    expect(java(noJwt, 'bpm/BpmService.java')).toBeTruthy() // as demais automações seguem
+    expect(noJwt.get('backend/README.md')).toContain('Aguardar aprovação precisa de JWT ligado')
   })
 
   it('o app Node continua sem os arquivos Java e o app Java sem os do Node', async () => {
@@ -191,6 +239,175 @@ class BpmFlowTest {
 }
 `
 
+/** Teste JUnit das aprovações (só do teste): o Spring sobe SEM banco (JdbcTemplate de mentira) e a API confere o JWT, valida as entradas e responde. */
+const JUNIT_APPROVALS = `package com.vendas;
+
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = {
+    "spring.datasource.url=jdbc:postgresql://localhost:1/x",
+    "spring.datasource.hikari.initialization-fail-timeout=-1",
+    "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
+    "spring.jpa.hibernate.ddl-auto=none",
+    "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+    "spring.sql.init.mode=never",
+    "jwt.secret=0123456789012345678901234567890123456789",
+    "app.bpm.scheduler=off"
+})
+@AutoConfigureMockMvc
+class BpmApprovalTest {
+
+    private static final String SECRET = "0123456789012345678901234567890123456789";
+
+    @Autowired
+    MockMvc mvc;
+
+    @MockBean
+    JdbcTemplate jdbc;
+
+    private String token(String email, String... groups) {
+        var b = Jwts.builder().setSubject(email == null ? "mb-frontend" : email);
+        if (email != null) b.claim("email", email).claim("name", "Gil").claim("groups", List.of(groups));
+        return "Bearer " + b.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256).compact();
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder call(String path, String auth, String json) {
+        var r = post(path).contentType(MediaType.APPLICATION_JSON).content(json);
+        return auth == null ? r : r.header("Authorization", auth);
+    }
+
+    @Test
+    void semTokenOuComTokenInvalidoNaoEntra() throws Exception {
+        mvc.perform(call("/api/bpm/approvals/list", null, "{}")).andExpect(status().is4xxClientError());
+        mvc.perform(call("/api/bpm/approvals/list", "Bearer lixo", "{}")).andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void chamadaInternaSemUsuarioNaoTemQuemAprove() throws Exception {
+        mvc.perform(call("/api/bpm/approvals/list", token(null), "{}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.message").value("Sessão expirada. Entre novamente."));
+    }
+
+    @Test
+    void listaEContagemDoUsuarioDoToken() throws Exception {
+        mvc.perform(call("/api/bpm/approvals/list", token("gil@x.com", "Gerentes"), "{\\"view\\":\\"pending\\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.tasks").isArray());
+        mvc.perform(call("/api/bpm/approvals/list", token("gil@x.com", "Gerentes"), "{\\"view\\":\\"pending\\",\\"countOnly\\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.count").value(0));
+    }
+
+    @Test
+    void entradasInvalidasSaoRecusadasAntesDeTocarNoBanco() throws Exception {
+        String t = token("gil@x.com", "Gerentes");
+        mvc.perform(call("/api/bpm/approvals/list", t, "{\\"view\\":\\"outra\\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("Lista inválida."));
+        mvc.perform(call("/api/bpm/approvals/decide", t, "{\\"taskId\\":\\"x\\",\\"decision\\":\\"approved\\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("Tarefa inválida."));
+        mvc.perform(call("/api/bpm/approvals/decide", t, "{\\"taskId\\":\\"abcdefgh-1234\\",\\"decision\\":\\"talvez\\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("Decisão inválida."));
+        mvc.perform(call("/api/bpm/approvals/history", t, "{\\"table\\":\\"pedidos; drop table x\\",\\"pk\\":\\"1\\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("Registro inválido."));
+    }
+
+    @Test
+    void decidirTarefaQueNaoExisteDaMensagemDoMotor() throws Exception {
+        mvc.perform(call("/api/bpm/approvals/decide", token("gil@x.com", "Gerentes"), "{\\"taskId\\":\\"abcdefgh-1234\\",\\"decision\\":\\"approved\\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Tarefa não encontrada."));
+    }
+}
+`
+
+/** Teste JUnit puro (sem Spring) dos destinatários do sistema: perfil por tabela de ligação, perfil por coluna do usuário, usuário escolhido e chaves próprias. */
+const JUNIT_RECIPIENTS = `package com.vendas.bpm;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BpmRecipientsTest {
+
+    private static Map<String, Object> row(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put(String.valueOf(kv[i]), kv[i + 1]);
+        return m;
+    }
+
+    private static BpmPorts.Db db(String dialect, List<String> log) {
+        return new BpmPorts.Db() {
+            public String dialect() { return dialect; }
+            public List<Map<String, Object>> query(String sql, List<Object> params) {
+                log.add(sql);
+                List<Map<String, Object>> out = new ArrayList<>();
+                if (sql.startsWith("SELECT * FROM \\"perfis\\" WHERE \\"nome\\"")) out.add(row("PERFIL_ID", 7, "NOME", "Gerentes"));
+                else if (sql.startsWith("SELECT \\"usuario_id\\" FROM \\"usuarios_perfis\\"")) { out.add(row("USUARIO_ID", 3)); out.add(row("USUARIO_ID", 4)); }
+                else if (sql.startsWith("SELECT \\"email\\" FROM \\"usuarios\\"")) { for (Object p : params) out.add(row("EMAIL", "u" + p + "@x.com")); }
+                return out;
+            }
+        };
+    }
+
+    private static Map<String, Object> authLink() {
+        Map<String, Object> a = new LinkedHashMap<>();
+        a.put("db_table_name", "usuarios");
+        a.put("db_email_column", "email");
+        a.put("users_pk_column", "usuario_id");
+        a.put("groups_table", "perfis");
+        a.put("groups_name_column", "nome");
+        a.put("groups_pk_column", "perfil_id");
+        a.put("sync_legacy_groups", true);
+        a.put("user_groups_type", "n_to_n");
+        a.put("user_roles_table", "usuarios_perfis");
+        a.put("user_roles_user_col", "usuario_id");
+        a.put("user_roles_role_col", "perfil_id");
+        return a;
+    }
+
+    @Test
+    void perfilPorTabelaDeLigacaoAchaOsMembrosEOsEmails() throws Exception {
+        List<String> log = new ArrayList<>();
+        var data = new ObjectMapper().readTree("{\\"emailGroupsUsers\\":{\\"Gerentes\\":\\"all\\",\\"__usuarios\\":[9]}}");
+        assertEquals(List.of("3", "4", "9"), BpmRecipients.collectUserIds(data, authLink(), db("postgres", log), null));
+        assertEquals("u3@x.com,u4@x.com,u9@x.com", BpmRecipients.emails(data, authLink(), db("postgres", log), null));
+        assertTrue(log.stream().anyMatch(q -> q.contains("\\"usuario_id\\" IN (")), "a chave própria da tabela de usuários entra no IN");
+    }
+
+    @Test
+    void semGestaoDeAcessoPerfilNaoResolveMasUsuarioEscolhidoSim() throws Exception {
+        Map<String, Object> only = new LinkedHashMap<>();
+        only.put("db_table_name", "usuarios");
+        only.put("db_email_column", "email");
+        only.put("users_pk_column", "usuario_id");
+        var data = new ObjectMapper().readTree("{\\"emailGroupsUsers\\":{\\"Gerentes\\":\\"all\\",\\"__usuarios\\":[5]}}");
+        assertEquals(List.of("5"), BpmRecipients.collectUserIds(data, only, db("oracle", new ArrayList<>()), null));
+        assertEquals("u5@x.com", BpmRecipients.emails(data, only, db("oracle", new ArrayList<>()), null));
+    }
+}
+`
+
 // ── compila o backend gerado de verdade (Maven offline, JDK 21 da máquina); pula onde não houver ──
 const exe = process.platform === 'win32' ? '.exe' : ''
 const jdk = [process.env.JAVA_HOME, join(homedir(), '.metabuilder', 'jdk21')].filter(Boolean).find(p => existsSync(join(p as string, 'bin', 'javac' + exe))) as string | undefined
@@ -245,6 +462,28 @@ describe.skipIf(!jdk || !mvn)('app Java exportado: o backend com automações (M
       }
     }, 600000)
   }
+
+  it('com aprovações: compila (PostgreSQL e Oracle) e a API confere o JWT, valida as entradas e responde (Spring sem banco)', async () => {
+    for (const db of ['postgres', 'oracle'] as const) {
+      const files = await gen(FLOWS_APPROVAL, db === 'oracle' ? { dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/s' } : {}, true)
+      const dir = mkdtempSync(join(tmpdir(), 'mb-java-apr-'))
+      try {
+        writeProject(files, dir, db === 'postgres' ? { 'src/test/java/com/vendas/BpmApprovalTest.java': JUNIT_APPROVALS, 'src/test/java/com/vendas/bpm/BpmRecipientsTest.java': JUNIT_RECIPIENTS } : {})
+        const r = db === 'postgres' ? maven(dir, ['test', '-Dtest=BpmApprovalTest,BpmRecipientsTest', '-DfailIfNoTests=false']) : maven(dir, ['compile', '-DskipTests'])
+        const failures = r.out.split(/\r?\n/).filter(l => /Tests run:.*(Failures: [1-9]|Errors: [1-9])|FAIL|ERROR\]|error:/.test(l)).slice(0, 12).join('\n')
+        expect(failures, db + ': ' + r.out.slice(-3000)).toBe('')
+        expect(r.status).toBe(0)
+        if (db === 'postgres') {
+          const report = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.BpmApprovalTest.txt'), 'utf8')
+          expect(report).toMatch(/Tests run: 5, Failures: 0, Errors: 0/)
+          const rec = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.bpm.BpmRecipientsTest.txt'), 'utf8')
+          expect(rec).toMatch(/Tests run: 2, Failures: 0, Errors: 0/)
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }, 1200000)
 
   it('sobe o Spring sem banco: a validação bloqueia com a mensagem do fluxo, o webhook confere o segredo e o botão só chama fluxos ligados', async () => {
     // sem JWT (sem Spring Security) para chamar a API direto; o webhook e o botão têm as próprias regras

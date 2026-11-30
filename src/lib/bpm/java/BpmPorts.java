@@ -47,6 +47,11 @@ public final class BpmPorts {
         void report(Map<String, Object> run) throws Exception;
     }
 
+    /** Usuários e grupos do sistema: e-mails (separados por vírgula) dos escolhidos no bloco (emailGroupsUsers). Sem a porta, nenhum. */
+    public interface Recipients {
+        String resolveSystem(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception;
+    }
+
     public interface Job {
         void stop();
     }
@@ -70,6 +75,11 @@ public final class BpmPorts {
     public Runs runs;
     public Scheduler scheduler;
     public Log log;
+    /** Liga o bloco "Aguardar aprovação" (as tarefas moram no banco do app). */
+    public boolean approvals;
+    public Recipients recipients;
+    /** Gerador de ids das tarefas de aprovação (null = uuid aleatório). */
+    public java.util.function.Supplier<String> ids;
     /** false = registro mínimo: os dados dos registros (dados pessoais) não vão para o log. */
     public boolean verbose = true;
     /** Onde registrar a execução de um fluxo síncrono sem fazer a tela esperar (null = na mesma thread). */

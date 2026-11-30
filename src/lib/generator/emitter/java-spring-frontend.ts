@@ -1,6 +1,7 @@
 import { AppAST, ModelNode } from '../ast'
 import { generateRoutes } from '../layers/routes'
-import { javaBpmHooked, applyJavaBpmRestWrappers, patchJavaBpmCustomActions } from './java-spring-bpm'
+import { javaBpmHooked, applyJavaBpmRestWrappers, patchJavaBpmCustomActions, javaApprovalsEnabled, generateJavaApprovalsFrontend } from './java-spring-bpm'
+import { addApprovalsNavigation } from '../layers/approvals'
 import { patchBpmForm } from '../layers/bpm'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
 import { generateActions } from '../layers/actions'
@@ -24,6 +25,9 @@ import { routesNeedExport } from '../layers/export'
  *  - app/actions/{model}.ts com chamadas REST ao invés de Server Actions de banco
  */
 export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jwtSecret?: string): void {
+  // aprovações (Aguardar aprovação): o item Minhas tarefas entra no menu ANTES de o menu ser gerado
+  addApprovalsNavigation(ast)
+
   // 1. package.json — SEM drivers de banco
   generateFrontendPackageJson(ast, files)
 
@@ -40,7 +44,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
 
   // 5. api-client.ts — wrapper de fetch REST
   const withUser = javaNeedsAccess(ast)
-  files.set('frontend/lib/api-client.ts', generateApiClient(withUser))
+  // com aprovações, cada chamada também leva o usuário da sessão (e-mail, nome e grupos): é ele quem decide
+  files.set('frontend/lib/api-client.ts', generateApiClient(withUser || javaApprovalsEnabled(ast)))
 
   // 6. REST Actions para cada modelo (substituem as Server Actions de banco)
   for (const model of ast.models) {
@@ -78,6 +83,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   generateAccessAdmin(frontendAst, tempFiles)
   // o feedback da ajuda grava no banco do app Node; no front Java não há onde gravar: tira os marcadores
   finalizeHelpFeedback(frontendAst, tempFiles, false)
+  // aprovações: ações REST, telas Minhas tarefas, bolinha no menu e botão de histórico no registro
+  generateJavaApprovalsFrontend(frontendAst, tempFiles)
 
   // com regras de acesso no backend: o login (lê o cadastro do usuário e o grupo) e as telas de gestão de acesso chamam a API como "sistema"
   if (withUser) {

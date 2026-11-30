@@ -2,6 +2,7 @@ import type { AppAST, ModelNode } from '../ast'
 import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../layers/bpm'
+import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, patchApprovalsSidebar, patchApprovalsRecordHistory } from '../layers/approvals'
 
 /**
  * Automações (BPM) no app Java exportado (docs/bpm-plano-evolucao.md, item 3.3):
@@ -13,6 +14,9 @@ import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../
  */
 
 export const javaBpmEnabled = (ast: AppAST): boolean => !!ast.bpm && ast.backendStack === 'java-spring'
+
+/** Aprovações no app Java: há bloco de aprovação, login e JWT (é o JWT que diz quem está decidindo). */
+export const javaApprovalsEnabled = (ast: AppAST): boolean => javaBpmEnabled(ast) && approvalsEnabledFor(ast)
 
 export const javaBpmHooked = (ast: AppAST, model: ModelNode): boolean =>
   javaBpmEnabled(ast) && ast.bpm!.hookedTables.includes(bpmTableName(model.dbTable))
@@ -36,7 +40,11 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
   const ddl = '{\n' + bpmTableDdl(dialect).map(s => '        ' + javaString(s)).join(',\n') + '\n    }'
   const allowed = bpmLinkedFlowIds(ast).map(javaString).join(', ')
 
+  const approvals = javaApprovalsEnabled(ast)
   for (const [name, src] of Object.entries(BPM_JAVA_FILES)) {
+    // só vão no app quando há aprovações
+    // o controlador das aprovações precisa do JWT e só vai quando há aprovações (BpmRecipients é referenciado pelo BpmService e vai sempre)
+    if (name === 'BpmApprovalController.java' && !approvals) continue
     let out = src.split('__GROUP__').join(groupId)
     if (name === 'BpmService.java') {
       out = out
@@ -52,8 +60,11 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
   // retrato dos fluxos ativos no momento da geração
   files.set('backend/src/main/resources/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
 
+  // aprovações: quem são os usuários e os grupos (gestão de acesso do app) para achar os aprovadores e os e-mails
+  if (approvals) files.set('backend/src/main/resources/bpm/approvals.json', JSON.stringify({ auth: approvalAuthConfig(ast) || {} }, null, 2))
+
   // script das tabelas de apoio (o app as cria sozinho na primeira execução, se o usuário do banco puder criar tabelas)
-  files.set('db/automacoes.sql', javaBpmSetupSql(dialect))
+  files.set('db/automacoes.sql', javaBpmSetupSql(dialect, approvals))
 
   // pom: e-mail pelo SMTP da empresa
   const pom = files.get('backend/pom.xml')
@@ -129,16 +140,23 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       '',
       '- **Validações ("Antes de criar/editar/excluir"):** rodam antes de gravar e podem bloquear a ação (a API responde 422 com a mensagem do fluxo) ou mudar os dados.',
       '- **Eventos ("Ao criar/editar/excluir"), botões ligados a fluxos (`POST /api/bpm/actions`) e webhook de entrada** (`POST /api/bpm/webhook/<id do fluxo>`, com o segredo do fluxo em `Authorization: Bearer` ou `X-Webhook-Secret`).',
-      '- **E-mail:** pelo SMTP da empresa (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`). Sem SMTP o fluxo continua e a execução fica registrada com erro. Destinatários "usuários e grupos do sistema" ainda não são resolvidos no app Java: use e-mail fixo, campo da tabela ou `BPM_MAIL_FALLBACK`.',
+      approvals
+        ? '- **E-mail:** pelo SMTP da empresa (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`). Sem SMTP o fluxo continua e a execução fica registrada com erro. Destinatários "usuários e grupos do sistema" são resolvidos pelas tabelas de usuários e grupos do app.'
+        : '- **E-mail:** pelo SMTP da empresa (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`). Sem SMTP o fluxo continua e a execução fica registrada com erro. Destinatários "usuários e grupos do sistema" ainda não são resolvidos no app Java: use e-mail fixo, campo da tabela ou `BPM_MAIL_FALLBACK`.',
       '- **Agendamentos:** o servidor precisa ficar ligado nos horários (`BPM_SCHEDULER=off` desliga numa instância). Com várias instâncias, só uma executa cada disparo (trava na tabela `mb_bpm_locks`).',
       '- **Tabelas de apoio:** `mb_bpm_runs` (histórico) e `mb_bpm_locks` (trava). O app as cria sozinho na primeira execução, se o usuário do banco puder criar tabelas; senão, o administrador executa `db/automacoes.sql` uma vez.',
-      '- **Ainda não existem no app Java:** Consultar dados, anexos, Download e Aguardar aprovação (o fluxo para nesses passos, com aviso na execução).',
+      ...(approvals
+        ? [
+          '- **Aprovações ("Aguardar aprovação"):** tarefas nas tabelas `mb_approval_tasks` e `mb_approval_history` (criadas sozinhas na primeira aprovação, se o usuário do banco puder criar tabelas; senão, `db/automacoes.sql`, com UPDATE concedido). A API fica em `/api/bpm/approvals/*` e quem decide vem do JWT que o frontend assina com a sessão (e-mail, nome e grupos). **Aprovar por perfil exige a opção Gestão de acesso na exportação** (é ela que diz quem é de cada perfil); sem ela só valem usuários específicos. Os lembretes de prazo saem pelo SMTP da empresa, pelo mesmo agendador (`BPM_SCHEDULER` não pode estar `off` em todas as instâncias). A tela Minhas tarefas fica no frontend.',
+          '- **Ainda não existem no app Java:** Consultar dados, anexos e Download (o fluxo para nesses passos, com aviso na execução).',
+        ]
+        : ['- **Ainda não existem no app Java:** Consultar dados, anexos, Download e Aguardar aprovação (o fluxo para nesses passos, com aviso na execução). Aguardar aprovação precisa de JWT ligado.']),
       '',
     ].join('\n'))
   }
 }
 
-function javaBpmSetupSql(dialect: string): string {
+function javaBpmSetupSql(dialect: string, approvals = false): string {
   const oracle = dialect === 'oracle'
   const user = oracle ? 'USUARIO_DO_APP' : 'usuario_do_app'
   return [
@@ -153,8 +171,15 @@ function javaBpmSetupSql(dialect: string): string {
     `--   GRANT SELECT, INSERT, DELETE ON mb_bpm_runs  TO ${user};`,
     `--   GRANT SELECT, INSERT, DELETE ON mb_bpm_locks TO ${user};`,
     ...(oracle ? [] : [`--   GRANT USAGE, SELECT ON SEQUENCE mb_bpm_runs_id_seq TO ${user};`]),
+    ...(approvals ? [
+      '--',
+      '-- Aprovações ("Aguardar aprovação"): mb_approval_tasks guarda as tarefas e mb_approval_history o histórico. Sem elas, o bloco não consegue pedir nem registrar decisões.',
+      `--   GRANT SELECT, INSERT, UPDATE, DELETE ON mb_approval_tasks   TO ${user};`,
+      `--   GRANT SELECT, INSERT, UPDATE, DELETE ON mb_approval_history TO ${user};`,
+    ] : []),
     '',
     ...bpmTableDdl(dialect).map(s => s + ';'),
+    ...(approvals ? approvalTableDdl(dialect).map(s => s + ';') : []),
     '',
   ].join('\n')
 }
@@ -243,6 +268,63 @@ ${guarded ? '        if (bpmExisting.isEmpty()) return ResponseEntity.notFound()
         return ResponseEntity.noContent().build();
 `,
   }
+}
+
+
+/** Ações de servidor das aprovações no frontend Java: as mesmas funções do app Node, falando com a API do backend (o ator vem do JWT assinado com a sessão). */
+const JAVA_APPROVALS_ACTIONS = `'use server'
+// ARQUIVO GERADO pelo MetaBuilder — ações de servidor das aprovações (Aguardar aprovação). Chamam a API do backend; quem age vem do JWT que este servidor
+// assina com a sessão do usuário (nada que o navegador mande decide quem aprova). O resultado volta como { ok, data } ou { ok: false, error }.
+import { apiPost } from '@/lib/api-client'
+
+type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+
+async function call<T>(path: string, body: Record<string, unknown>): Promise<Result<T>> {
+  try {
+    return { ok: true, data: (await apiPost(path, body)) as T }
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? String(e.message) : 'Não foi possível concluir.' }
+  }
+}
+
+export async function listApprovals(view: 'pending' | 'requested' | 'decided' = 'pending'): Promise<Result<{ tasks: any[] }>> {
+  return call('/api/bpm/approvals/list', { view })
+}
+
+export async function getApprovalTask(id: string): Promise<Result<{ tasks: any[] }>> {
+  return call('/api/bpm/approvals/list', { taskId: id })
+}
+
+/** Só a quantidade de pendentes (a bolinha do menu). Nunca lança: sem sessão ou sem tabelas, zero. */
+export async function countApprovals(): Promise<number> {
+  try {
+    const r: any = await apiPost('/api/bpm/approvals/list', { view: 'pending', countOnly: true })
+    return Number(r && r.count) || 0
+  } catch {
+    return 0
+  }
+}
+
+export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string): Promise<Result<any>> {
+  return call('/api/bpm/approvals/decide', { taskId: id, decision, comment: typeof comment === 'string' ? comment : '' })
+}
+
+export async function cancelApproval(id: string): Promise<Result<any>> {
+  return call('/api/bpm/approvals/cancel', { taskId: id })
+}
+
+export async function approvalHistory(table: string, pk: string | number): Promise<Result<{ events: any[] }>> {
+  return call('/api/bpm/approvals/history', { table, pk: String(pk) })
+}
+`
+
+/** Frontend do app Java: ações REST, telas Minhas tarefas, bolinha no menu e botão de histórico no registro (arquivos sem o prefixo frontend/). */
+export function generateJavaApprovalsFrontend(ast: AppAST, files: Map<string, string>): void {
+  if (!javaApprovalsEnabled(ast)) return
+  files.set('app/actions/approvals.ts', JAVA_APPROVALS_ACTIONS)
+  generateApprovalsScreens(files)
+  patchApprovalsSidebar(ast, files)
+  patchApprovalsRecordHistory(ast, files)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

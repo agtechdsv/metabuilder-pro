@@ -1,0 +1,170 @@
+{
+  "models": { "m_orders": "pedidos", "m_log": "audit_log" },
+  "recipients": "gerente@exemplo.com",
+  "actors": {
+    "ana": { "id": "10", "name": "Ana", "roles": ["Vendas"] },
+    "gil": { "id": "20", "name": "Gil", "roles": ["Gerente"] },
+    "zeca": { "id": "30", "name": "Zeca", "roles": ["Vendas"] },
+    "bia": { "id": "40", "name": "Bia", "roles": ["Gerente"] }
+  },
+  "flows": {
+    "aprovar": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["INSERT"], "triggerModelId": "m_orders" } },
+        { "id": "ap", "type": "approval", "data": { "emailGroupsUsers": { "Gerente": "all" }, "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}" } },
+        { "id": "ok", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}" }] } },
+        { "id": "no", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Negado: {{aprovacao.comentario}}" }] } }
+      ],
+      "edges": [
+        { "source": "t", "target": "ap" },
+        { "source": "ap", "target": "ok", "sourceHandle": "approved" },
+        { "source": "ap", "target": "no", "sourceHandle": "rejected" }
+      ]
+    },
+    "aprovar_si_mesmo": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["INSERT"], "triggerModelId": "m_orders" } },
+        { "id": "ap", "type": "approval", "data": { "emailGroupsUsers": { "Gerente": "all" }, "approvalTitle": "Pedido {{pedidos.id}}", "approvalAllowSelf": true } }
+      ],
+      "edges": [{ "source": "t", "target": "ap" }]
+    },
+    "sem_aprovador": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["INSERT"], "triggerModelId": "m_orders" } },
+        { "id": "ap", "type": "approval", "data": { "approvalTitle": "Sem ninguém" } }
+      ],
+      "edges": [{ "source": "t", "target": "ap" }]
+    },
+    "com_prazo": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["INSERT"], "triggerModelId": "m_orders" } },
+        { "id": "ap", "type": "approval", "data": { "emailGroupsUsers": { "Gerente": "all" }, "approvalTitle": "Pedido {{pedidos.id}}", "approvalDueHours": 1, "approvalRepeatHours": 2 } }
+      ],
+      "edges": [{ "source": "t", "target": "ap" }]
+    }
+  },
+  "scenarios": [
+    {
+      "name": "pede aprovação por perfil: tarefa pendente, histórico e e-mail ao aprovador (PostgreSQL)",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        {
+          "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 7, "valor": 50, "senha_hash": "x" }, "actor": "ana",
+          "expect": {
+            "tasks": [{ "status": "pending", "table_name": "pedidos", "record_pk": "7", "title": "Pedido 7 de 50", "requested_by": "10", "requested_by_name": "Ana", "allow_self": 0, "assignees": { "users": [], "groups": ["Gerente"] }, "record_snapshot": { "id": 7, "valor": 50 } }],
+            "events": ["requested"],
+            "mails": [{ "to": "gerente@exemplo.com", "template": "modern", "subjectStarts": "Aprovação pendente: Pedido 7 de 50" }]
+          }
+        },
+        { "op": "list", "actor": "gil", "view": "pending", "expect": { "titles": ["Pedido 7 de 50"] } },
+        { "op": "list", "actor": "gil", "countOnly": true, "expect": { "count": 1 } },
+        { "op": "list", "actor": "ana", "view": "pending", "expect": { "titles": [] } },
+        { "op": "list", "actor": "ana", "view": "requested", "expect": { "titles": ["Pedido 7 de 50"] } },
+        { "op": "list", "actor": "zeca", "view": "pending", "expect": { "titles": [] } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "zeca", "expect": { "error": "Você não é aprovador desta tarefa.", "tasks": [{ "status": "pending" }] } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "ana", "expect": { "error": "Você não é aprovador desta tarefa." } },
+        { "op": "decide", "task": 0, "decision": "talvez", "actor": "gil", "expect": { "error": "Decisão inválida." } },
+        {
+          "op": "decide", "task": 0, "decision": "approved", "comment": "Pode seguir", "actor": "gil",
+          "expect": {
+            "result": { "ok": true, "resumed": true },
+            "tasks": [{ "status": "approved", "decided_by": "20", "decided_by_name": "Gil", "decision_comment": "Pode seguir" }],
+            "events": ["requested", "approved"],
+            "queries": [{ "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)", "params": ["Aprovado por Gil: Pode seguir (aprovado) pedido 7"] }]
+          }
+        },
+        { "op": "decide", "task": 0, "decision": "rejected", "actor": "gil", "expect": { "error": "Esta tarefa já foi decidida." } },
+        { "op": "list", "actor": "gil", "view": "decided", "expect": { "titles": ["Pedido 7 de 50"] } },
+        { "op": "list", "actor": "gil", "view": "pending", "expect": { "titles": [] } },
+        { "op": "history", "table": "pedidos", "pk": "7", "expect": { "events": ["requested", "approved"] } }
+      ]
+    },
+    {
+      "name": "rejeitar segue pela saída \"rejected\" do bloco",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 8, "valor": 10 }, "actor": "ana", "expect": { "tasks": [{ "status": "pending", "title": "Pedido 8 de 10" }] } },
+        {
+          "op": "decide", "task": 0, "decision": "rejected", "comment": "sem verba", "actor": "bia",
+          "expect": {
+            "result": { "ok": true, "resumed": true },
+            "tasks": [{ "status": "rejected", "decided_by": "40" }],
+            "queries": [{ "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)", "params": ["Negado: sem verba"] }]
+          }
+        }
+      ]
+    },
+    {
+      "name": "quem pediu não aprova o próprio pedido (sem a opção \"quem pediu também pode decidir\")",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 9, "valor": 5 }, "actor": "gil", "expect": { "tasks": [{ "requested_by": "20" }] } },
+        { "op": "list", "actor": "gil", "view": "pending", "expect": { "titles": [] } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "gil", "expect": { "error": "Quem pediu a aprovação não pode aprová-la.", "tasks": [{ "status": "pending" }] } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "bia", "expect": { "result": { "ok": true, "resumed": true }, "tasks": [{ "status": "approved", "decided_by": "40" }] } }
+      ]
+    },
+    {
+      "name": "com \"quem pediu também pode decidir\" o solicitante decide",
+      "dialect": "postgres",
+      "flow": "aprovar_si_mesmo",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 3 }, "actor": "gil", "expect": { "tasks": [{ "allow_self": 1 }] } },
+        { "op": "list", "actor": "gil", "view": "pending", "expect": { "titles": ["Pedido 3"] } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "gil", "expect": { "result": { "ok": true }, "tasks": [{ "status": "approved", "decided_by": "20" }] } }
+      ]
+    },
+    {
+      "name": "o solicitante cancela o próprio pedido pendente; ninguém mais; depois de cancelada ninguém decide",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 11, "valor": 1 }, "actor": "ana", "expect": { "tasks": [{ "status": "pending" }] } },
+        { "op": "cancel", "task": 0, "actor": "gil", "expect": { "error": "Só quem pediu a aprovação, ou o dono do projeto, pode cancelá-la." } },
+        { "op": "cancel", "task": 0, "actor": "ana", "expect": { "result": { "ok": true }, "tasks": [{ "status": "cancelled", "decided_by": "10" }], "events": ["requested", "cancelled"] } },
+        { "op": "cancel", "task": 0, "actor": "ana", "expect": { "error": "Só tarefas pendentes podem ser canceladas." } },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "gil", "expect": { "error": "Esta tarefa já foi decidida." } }
+      ]
+    },
+    {
+      "name": "bloco sem aprovador definido não cria tarefa e a execução vira erro",
+      "dialect": "postgres",
+      "flow": "sem_aprovador",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 1 }, "actor": "ana", "expect": { "tasks": [], "runStatus": "error" } }
+      ]
+    },
+    {
+      "name": "mesmo fluxo em Oracle usa :n e o DDL do Oracle",
+      "dialect": "oracle",
+      "flow": "aprovar",
+      "steps": [
+        {
+          "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 7, "valor": 50 }, "actor": "ana",
+          "expect": {
+            "tasks": [{ "status": "pending", "title": "Pedido 7 de 50" }],
+            "sqlHas": ["INSERT INTO mb_approval_tasks (id, workflow_id, workflow_name, node_id, table_name, record_pk, record_snapshot, ctx, assignees, status, title, allow_self, requested_by, requested_by_name, created_at, due_at) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16)"]
+          }
+        },
+        { "op": "decide", "task": 0, "decision": "approved", "actor": "gil", "expect": { "result": { "ok": true, "resumed": true }, "queries": [{ "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES (:1)", "params": ["Aprovado por Gil:  (aprovado) pedido 7"] }] } }
+      ]
+    },
+    {
+      "name": "lembrete de prazo: avisa de novo os aprovadores e repete a cada N horas, no máximo 3 vezes",
+      "dialect": "postgres",
+      "flow": "com_prazo",
+      "steps": [
+        { "op": "event", "table": "pedidos", "type": "INSERT", "row": { "id": 5 }, "actor": "ana", "expect": { "tasks": [{ "status": "pending" }], "mails": [{ "template": "modern" }] } },
+        { "op": "sweep", "nowPlusHours": 0.5, "expect": { "sent": 0 } },
+        { "op": "sweep", "nowPlusHours": 2, "expect": { "sent": 1, "mails": [{ "to": "gerente@exemplo.com", "template": "alert", "subjectStarts": "Lembrete: aprovação pendente: Pedido 5" }], "tasks": [{ "reminder_count": 1 }], "events": ["requested", "reminded"] } },
+        { "op": "sweep", "nowPlusHours": 2.5, "expect": { "sent": 0 } },
+        { "op": "sweep", "nowPlusHours": 5, "expect": { "sent": 1, "tasks": [{ "reminder_count": 2 }] } },
+        { "op": "sweep", "nowPlusHours": 8, "expect": { "sent": 1, "tasks": [{ "reminder_count": 3 }] } },
+        { "op": "sweep", "nowPlusHours": 20, "expect": { "sent": 0 } }
+      ]
+    }
+  ]
+}

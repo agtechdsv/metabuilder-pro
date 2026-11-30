@@ -6,6 +6,10 @@ import { spawnSync } from 'node:child_process'
 // @ts-ignore — script .mjs sem tipos
 import { renderJava, BPM_JAVA_FILES as SOURCES } from '../../../../scripts/gen-bpm-runtime.mjs'
 import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
+import { createRequire } from 'node:module'
+
+const requireJs = createRequire(import.meta.url)
+const jsCore = requireJs('../../../../cli/bpmCore.js') as { approvalDdl: (d: string) => string[] }
 
 /**
  * Conformidade do motor de BPM em Java: as MESMAS fixtures que o motor JavaScript roda (bpmCore.test.ts) rodam no JDK.
@@ -56,7 +60,12 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
       const out = join(dir, 'out')
       mkdirSync(out)
       const core = Object.fromEntries(Object.entries(BPM_JAVA_FILES).filter(([n]) => n === 'BpmPorts.java' || n === 'BpmEngine.java')) // a ligação ao Spring é compilada pelo teste do backend gerado (javaBpmExport.test.ts)
-      const files: Record<string, string> = { ...core, 'BpmConformanceRunner.java': readFileSync(join(__dirname, '..', '..', 'bpm', 'java', 'BpmConformanceRunner.java'), 'utf8') }
+      const runnerDir = join(__dirname, '..', '..', 'bpm', 'java')
+      const files: Record<string, string> = {
+        ...core,
+        'BpmConformanceRunner.java': readFileSync(join(runnerDir, 'BpmConformanceRunner.java'), 'utf8'),
+        'BpmApprovalRunner.java': readFileSync(join(runnerDir, 'BpmApprovalRunner.java'), 'utf8'),
+      }
       for (const [name, src] of Object.entries(files)) writeFileSync(join(pkg, name), src.split('__GROUP__').join('com.app'), 'utf8')
       const cp = libs!.join(delimiter)
       const compile = spawnSync(join(jdk!, 'bin', 'javac' + exe), ['-encoding', 'UTF-8', '-d', out, '-cp', cp, ...Object.keys(files).map(n => join(pkg, n))], { encoding: 'utf8' })
@@ -71,6 +80,19 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
       const fixtures = JSON.parse(readFileSync(join(__dirname, '..', '..', 'bpm', 'conformance', 'fixtures.json'), 'utf8'))
       expect(total).toBe(`TOTAL ${fixtures.cases.length} FALHAS 0`)
       expect(run.status).toBe(0)
+
+      // aprovações: os MESMOS cenários do motor JavaScript (approvals.json), e o DDL das tabelas igual ao do motor JavaScript
+      const apr = spawnSync(join(jdk!, 'bin', 'java' + exe), ['-Dfile.encoding=UTF-8', '-cp', [out, ...libs!].join(delimiter), 'com.app.bpm.BpmApprovalRunner', join(__dirname, '..', '..', 'bpm', 'conformance', 'approvals.json')], { encoding: 'utf8' })
+      const aprLines = (apr.stdout || '').split(/\r?\n/)
+      const aprFailed = aprLines.filter(l => l.startsWith('FALHOU'))
+      expect(aprFailed, aprFailed.join(' | ')).toEqual([])
+      const scenarios = JSON.parse(readFileSync(join(runnerDir, '..', 'conformance', 'approvals.json'), 'utf8')).scenarios
+      expect(aprLines.find(l => l.startsWith('TOTAL'))).toBe(`TOTAL ${scenarios.length} FALHAS 0`)
+      for (const d of ['postgres', 'oracle']) {
+        const line = aprLines.find(l => l.startsWith('DDL ' + d + ' '))!
+        expect(JSON.parse(line.slice(('DDL ' + d + ' ').length)), 'DDL ' + d).toEqual(jsCore.approvalDdl(d))
+      }
+      expect(apr.status).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
