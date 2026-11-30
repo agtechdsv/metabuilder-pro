@@ -104,6 +104,8 @@ public class BpmEngine {
         boolean waiting;
         /** Decisão que retomou o fluxo: {{aprovacao.decisao}}, {{aprovacao.comentario}} e {{aprovacao.por}}. */
         Map<String, String> approval;
+        /** Valores das regras "Campo calculado" desta execução (calculados no banco antes de avaliar a condição). */
+        final Map<JsonNode, Object> calc = new java.util.IdentityHashMap<>();
     }
 
     protected final BpmPorts ports;
@@ -646,6 +648,11 @@ public class BpmEngine {
             Object rawExpected = fromJson(rule.get("value"));
             Map<String, Object> source = truthy(rule.get("useOld")) ? (oldRowCtx.get() == null ? new LinkedHashMap<>() : oldRowCtx.get()) : (triggerData == null ? new LinkedHashMap<>() : triggerData);
             Object actual = rowField(source, field);
+            // regra "Campo calculado": o valor foi calculado no banco por prepareCalcRules; sem ele (registro ainda não existe) vale "ausente"
+            if ("calc".equals(str(rule, "source"))) {
+                RunCtx cc = runCtx.get();
+                actual = cc != null && cc.calc.containsKey(rule) ? cc.calc.get(rule) : UNDEF;
+            }
 
             Object expected;
             if (isJsNumber(actual)) expected = jsNumber(rawExpected);
@@ -678,6 +685,111 @@ public class BpmEngine {
         }
         info("[BPM-CONDITION] Grupo resultou em: " + isGroupTrue);
         return isGroupTrue;
+    }
+
+    // ───────────────────────── campo calculado nas condições ─────────────────────────
+
+    private static final Map<String, String> AGG_FNS = Map.of("count", "COUNT", "sum", "SUM", "avg", "AVG", "min", "MIN", "max", "MAX");
+    private static final Pattern STRICT_IDENT = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("^\\d+(\\.\\d+)?$");
+
+    static String strictIdent(String name) {
+        return name != null && STRICT_IDENT.matcher(name).matches() ? name : null;
+    }
+
+    /**
+     * SQL de um campo calculado, já compilado pelo Studio: uma agregação sobre a tabela filha (subconsulta correlacionada) ou uma fórmula linha a
+     * linha. Tudo é validado de novo aqui: o motor nunca interpreta fórmula livre, só colunas (identificadores), números e + - * / ( ).
+     * Igual a virtualFieldSql de cli/bpmCore.js.
+     */
+    private String virtualFieldSql(JsonNode spec, String alias) {
+        JsonNode expr = spec == null ? null : spec.get("expr");
+        if (spec == null || !spec.isObject() || expr == null || !expr.isArray() || expr.size() == 0 || expr.size() > 200) {
+            throw new IllegalStateException("Consultar dados: campo calculado inválido.");
+        }
+        JsonNode fnNode = spec.get("fn");
+        boolean aggregated = fnNode != null && !fnNode.isNull() && !fnNode.asText().isEmpty();
+        if (!aggregated) {
+            String sql = exprSql(expr, alias);
+            return "(" + sql + ")";
+        }
+        String fn = AGG_FNS.get(fnNode.asText());
+        String child = strictIdent(str(spec, "childTable"));
+        String fk = strictIdent(str(spec, "fk"));
+        String localKey = strictIdent(str(spec, "localKey"));
+        if (fn == null || child == null || fk == null || localKey == null || !ports.models.isKnownTable(child)) {
+            throw new IllegalStateException("Consultar dados: campo calculado com relação inválida.");
+        }
+        String e = exprSql(expr, "c");
+        String agg = "count".equals(fnNode.asText()) ? "COUNT(*)" : "sum".equals(fnNode.asText()) ? "COALESCE(SUM(" + e + "), 0)" : fn + "(" + e + ")";
+        return "(SELECT " + agg + " FROM \"" + child + "\" \"c\" WHERE \"c\".\"" + fk + "\" = \"" + alias + "\".\"" + localKey + "\")";
+    }
+
+    private String exprSql(JsonNode expr, String prefix) {
+        int depth = 0;
+        List<String> out = new ArrayList<>();
+        for (JsonNode tk : expr) {
+            String t = str(tk, "t");
+            String v = str(tk, "v");
+            if ("col".equals(t) && strictIdent(v) != null) {
+                out.add("\"" + prefix + "\".\"" + v + "\"");
+            } else if ("num".equals(t) && v != null && PLAIN_NUMBER.matcher(v).matches()) {
+                out.add(v);
+            } else if ("op".equals(t) && v != null && List.of("+", "-", "*", "/", "(", ")").contains(v)) {
+                if (v.equals("(")) depth++;
+                if (v.equals(")")) depth--;
+                if (depth < 0) throw new IllegalStateException("Consultar dados: fórmula do campo calculado com parênteses errados.");
+                out.add(v);
+            } else {
+                throw new IllegalStateException("Consultar dados: fórmula do campo calculado com termo inválido.");
+            }
+        }
+        if (depth != 0) throw new IllegalStateException("Consultar dados: fórmula do campo calculado com parênteses errados.");
+        return String.join(" ", out);
+    }
+
+    /**
+     * Regras "Campo calculado" do nó (source = "calc", calc = { fn, childTable, fk, localKey, expr }): calcula, no banco, o valor para o registro atual e o
+     * guarda na execução para o avaliador (que é síncrono). Precisa do registro NO BANCO: vale em "Ao criar/editar/excluir" e em "Antes de editar";
+     * em "Antes de criar" o registro ainda não existe e o campo vale "ausente".
+     */
+    private void prepareCalcRules(JsonNode node, String triggerTable, Map<String, Object> triggerData) {
+        RunCtx ctx = runCtx.get();
+        if (ctx == null) return;
+        JsonNode groups = arr(node.path("data"), "conditionGroups");
+        if (groups == null) return;
+        for (JsonNode g : groups) {
+            JsonNode rules = arr(g, "rules");
+            if (rules == null) continue;
+            for (JsonNode rule : rules) {
+                if (!"calc".equals(str(rule, "source"))) continue;
+                ctx.calc.put(rule, calcValue(rule.get("calc"), triggerTable, triggerData));
+            }
+        }
+    }
+
+    private Object calcValue(JsonNode spec, String triggerTable, Map<String, Object> triggerData) {
+        try {
+            String table = strictIdent(triggerTable);
+            Object id = rowField(triggerData, "id");
+            if (table == null || id == UNDEF || id == null || String.valueOf(id).isEmpty()) return UNDEF; // registro ainda não existe
+            String sub = virtualFieldSql(spec, "t");
+            String idCol = oracle() ? "id" : "\"id\"";
+            String sql = "SELECT " + sub + " AS \"v\" FROM \"" + table + "\" \"t\" WHERE \"t\"." + idCol + " = " + ph(1) + " " + (oracle() ? "FETCH FIRST 1 ROWS ONLY" : "LIMIT 1");
+            List<Object> p = new ArrayList<>();
+            p.add(id);
+            List<Map<String, Object>> rows = executeQuery(sql, p);
+            if (rows.isEmpty()) return UNDEF;
+            Object v = rowField(rows.get(0), "v");
+            if (v == null || v == UNDEF) return null;
+            if (v instanceof Number) return ((Number) v).doubleValue();
+            double n = jsNumber(v);
+            return String.valueOf(v).trim().isEmpty() || Double.isNaN(n) || Double.isInfinite(n) ? v : n; // o resultado de uma agregação é número (o PostgreSQL o devolve como texto)
+        } catch (Exception e) {
+            error("[BPM] Campo calculado: " + e.getMessage());
+            noteIssue("Campo calculado: " + e.getMessage());
+            return UNDEF;
+        }
     }
 
     // ───────────────────────── filtros e ações ─────────────────────────
@@ -1014,6 +1126,7 @@ public class BpmEngine {
             JsonNode current = queue.remove(0);
             String type = str(current, "type");
             if ("condition".equals(type)) {
+                prepareCalcRules(current, triggerTable, triggerData);
                 boolean isTrue = evaluateCondition(current, triggerData);
                 queue.addAll(next(flowData, current, String.valueOf(isTrue)));
             } else if ("action".equals(type)) {
@@ -1081,6 +1194,7 @@ public class BpmEngine {
             JsonNode node = queue.remove(0);
             String type = str(node, "type");
             if ("condition".equals(type)) {
+                prepareCalcRules(node, triggerTable, current);
                 boolean isTrue = evaluateCondition(node, current);
                 queue.addAll(next(flowData, node, String.valueOf(isTrue)));
             } else if ("response".equals(type)) {

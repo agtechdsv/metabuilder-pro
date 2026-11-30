@@ -21,6 +21,8 @@ async function run(c: Case) {
       dialect: c.dialect,
       async query(sql: string, params: any[]) {
         queries.push({ sql, params })
+        // consultas que o fixture define (ex.: campo calculado): o banco de mentira responde pelo começo do SQL
+        for (const r of (fixtures as any).queryResults || []) if (sql.startsWith(r.startsWith)) return r.rows
         const m = /^SELECT \* FROM "(\w+)" WHERE "id"/.exec(sql)
         return m ? (tables[m[1]] || []).filter(r => String(r.id) === String(params[0])) : []
       },

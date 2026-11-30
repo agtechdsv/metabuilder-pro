@@ -1,5 +1,6 @@
 import React from "react";
 import { Plus, Trash2, X } from "lucide-react";
+import { CalcRuleBuilder } from "./CalcRuleBuilder";
 
 export function ConditionPropertiesPanel(props: any) {
   const { selectedNode, updateNodeData, dbModels, dbFields, t } = props;
@@ -156,13 +157,13 @@ export function ConditionPropertiesPanel(props: any) {
                                         </div>
                                       ) : (
                                       <select 
-                                        value={rule.field} 
+                                        value={rule.source === 'calc' ? '' : rule.field} 
                                         onChange={(e: any) => {
                                           const newGroups = [...groups];
                                           newGroups[gIndex].rules[rIndex].field = e.target.value;
                                           updateNodeData(selectedNode.id, { conditionGroups: newGroups });
                                         }}
-                                        disabled={!rule.modelId}
+                                        disabled={!rule.modelId || rule.source === 'calc'}
                                         className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded px-2 py-1.5 text-[10px] focus:ring-1 focus:ring-amber-500 disabled:opacity-50"
                                       >
                                         <option value="">{t('bpm.canvas.field_select')}</option>
@@ -173,7 +174,40 @@ export function ConditionPropertiesPanel(props: any) {
                                       )}
                                     </div>
 
-                                    {rule.modelId !== '__query__' && (
+                                    {rule.modelId && rule.modelId !== '__query__' && (
+                                      <select
+                                        value={rule.source === 'calc' ? 'calc' : 'field'}
+                                        onChange={(e: any) => {
+                                          const newGroups = [...groups];
+                                          const r = newGroups[gIndex].rules[rIndex];
+                                          if (e.target.value === 'calc') { r.source = 'calc'; r.calcKind = r.calcKind || 'function'; r.useOld = false; r.field = ''; r.calc = undefined; }
+                                          else { delete r.source; delete r.calc; delete r.calcKind; r.field = ''; }
+                                          updateNodeData(selectedNode.id, { conditionGroups: newGroups });
+                                        }}
+                                        className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded px-2 py-1.5 text-[10px] focus:ring-1 focus:ring-amber-500"
+                                      >
+                                        <option value="field">{t('bpm.canvas.calc_source_field', 'Valor: campo da tabela')}</option>
+                                        <option value="calc">{t('bpm.canvas.calc_source_calc', 'Valor: campo calculado (soma, máximo, contagem...)')}</option>
+                                      </select>
+                                    )}
+
+                                    {rule.source === 'calc' && rule.modelId && rule.modelId !== '__query__' && (
+                                      <CalcRuleBuilder
+                                        rule={rule}
+                                        onChange={(patch: any) => {
+                                          const newGroups = [...groups];
+                                          Object.assign(newGroups[gIndex].rules[rIndex], patch);
+                                          updateNodeData(selectedNode.id, { conditionGroups: newGroups });
+                                        }}
+                                        dbModels={dbModels}
+                                        dbFields={dbFields}
+                                        relations={props.relations || []}
+                                        localViews={props.localViews || []}
+                                        t={t}
+                                      />
+                                    )}
+
+                                    {rule.modelId !== '__query__' && rule.source !== 'calc' && (
                                       <label className="flex items-start gap-2 cursor-pointer" title={t('bpm.canvas.use_old_hint', 'Compara com o registro como está no banco, antes da edição. Vale nos gatilhos de edição (ex.: Antes de salvar (edição)); em um registro novo o campo vale vazio.')}>
                                         <input
                                           type="checkbox"

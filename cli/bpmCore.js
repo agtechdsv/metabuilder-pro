@@ -654,6 +654,44 @@ class BpmCore {
     return rows || []
   }
 
+  /**
+   * Regras "Campo calculado" do nó (rule.source === 'calc', rule.calc = { fn, childTable, fk, localKey, expr }): calcula, no banco, o valor para o
+   * registro atual (uma subconsulta correlacionada sobre a tabela filha, a mesma de "Consultar dados") e o guarda na execução para o avaliador.
+   * Precisa do registro NO BANCO: vale nos gatilhos "Ao criar/editar/excluir" (a gravação do documento já terminou) e em "Antes de editar" (o valor
+   * de antes da gravação); em "Antes de criar" o registro ainda não existe e o campo vale "ausente".
+   */
+  async prepareCalcRules(node, triggerTable, triggerData) {
+    const store = this.runCtx.getStore()
+    if (!store) return
+    for (const g of (node.data && node.data.conditionGroups) || []) {
+      for (const rule of (g && g.rules) || []) {
+        if (!rule || rule.source !== 'calc') continue
+        if (!store.calc) store.calc = new Map()
+        store.calc.set(rule, await this.calcValue(rule.calc, triggerTable, triggerData))
+      }
+    }
+  }
+
+  async calcValue(spec, triggerTable, triggerData) {
+    try {
+      const table = strictIdent(triggerTable)
+      const id = this.rowField(triggerData, 'id')
+      if (!table || id === undefined || id === null || id === '') return undefined // registro ainda não existe
+      const sub = await this.virtualFieldSql(spec, 't')
+      const sql = `SELECT ${sub} AS "v" FROM "${table}" "t" WHERE "t".${this.idCol()} = ${this.ph(1)} ${this.limitSql(1)}`
+      const rows = await this.executeQuery(sql, [id])
+      if (!rows.length) return undefined
+      const v = this.rowField(rows[0], 'v')
+      if (v === null || v === undefined) return null
+      const n = Number(v)
+      return typeof v !== 'object' && String(v).trim() !== '' && Number.isFinite(n) ? n : v // o resultado de uma agregação é número (o PostgreSQL o devolve como texto)
+    } catch (e) {
+      this.log.error(`[BPM] Campo calculado: ${e.message}`)
+      this.noteIssue(`Campo calculado: ${e.message}`)
+      return undefined
+    }
+  }
+
   evaluateCondition(node, triggerTable, triggerData) {
     // grupo sem nenhuma regra é como se não existisse (o Studio deixa grupos vazios); sem grupo útil, a condição passa
     const groups = (node.data?.conditionGroups || []).filter(g => g && Array.isArray(g.rules) && g.rules.length > 0)
@@ -683,6 +721,11 @@ class BpmCore {
       // possível lê-lo), o campo vale vazio: assim "STATUS == Entregue" não bloqueia um pedido novo.
       const source = rule.useOld ? (this.oldRowCtx.getStore() || {}) : (triggerData || {})
       let actualValue = this.rowField(source, field)
+      // regra "Campo calculado" (SOMA, MÁXIMO, CONTAGEM... sobre a tabela filha): o valor foi calculado no banco por prepareCalcRules; sem ele (registro ainda não existe) vale "ausente"
+      if (rule.source === 'calc') {
+        const st = this.runCtx.getStore()
+        actualValue = st && st.calc && st.calc.has(rule) ? st.calc.get(rule) : undefined
+      }
       // "<nome>.total" = quantidade de linhas do resultado de uma ação Consultar dados desta execução
       const dsMatch = /^([a-z][a-z0-9_]*)\.total$/.exec(String(field))
       if (dsMatch) {
@@ -1351,6 +1394,7 @@ class BpmCore {
       const currentNode = queue.shift()
 
       if (currentNode.type === 'condition') {
+        await this.prepareCalcRules(currentNode, triggerTable, triggerData)
         const isTrue = this.evaluateCondition(currentNode, triggerTable, triggerData)
         const edges = flowData.edges.filter(e => e.source === currentNode.id && e.sourceHandle === String(isTrue))
 
@@ -1955,6 +1999,7 @@ class BpmCore {
       const currentNode = queue.shift()
 
       if (currentNode.type === 'condition') {
+        await this.prepareCalcRules(currentNode, triggerTable, currentData)
         const isTrue = this.evaluateCondition(currentNode, triggerTable, currentData)
         const edges = flowData.edges.filter(e => e.source === currentNode.id && e.sourceHandle === String(isTrue))
 

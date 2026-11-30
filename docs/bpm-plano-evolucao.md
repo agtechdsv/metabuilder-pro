@@ -172,6 +172,12 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 - Fatia 2 (runtime): `useMasterData.ts` monta as operações (mestre + detalhes + subdetalhes) e envia de uma vez; Agente antigo ("Ação não suportada") volta ao caminho antigo; falha avisa e nada é gravado.
 - Fatia 3 (apps exportados): **exceção declarada**. O app Node e o Java exportados continuam gravando mestre e depois cada item (sem transação). Entram na onda 3, junto do porte do motor.
 
+**Estado do H2 (campo calculado nas condições, 30/11/2026): codado nos dois motores, falta o teste do dono na tela.**
+- A regra do If/Else ganhou a fonte **"Valor: campo calculado"** (`source: 'calc'`): **função sobre a tabela filha** (Soma, Média, Máximo, Mínimo, Contagem, pelas relações reais do projeto) ou **campo calculado do caso de uso** (os de `virtualFields.ts`). O motor calcula no banco, para o registro do gatilho, com a mesma subconsulta do "Consultar dados" (`virtualFieldSql`), e a condição lê o resultado.
+- **Limite honesto:** o cálculo precisa do registro **no banco**. Vale em "Ao criar/editar/excluir" (com o H1 os itens já estão gravados) e em "Antes de editar" (o valor de antes da gravação). Em **"Antes de criar"** o registro ainda não existe e o campo vale vazio. Barrar um pedido pelo total dos itens ainda no "Antes de criar" é o que o **H3 nível 2** resolve (avaliar sobre o documento em memória).
+- **Conformidade:** 6 fixtures novas (SOMA, CONTAGEM, abaixo do valor, sem registro, Oracle, tabela fora do projeto) rodam no JavaScript e no Java (41 fixtures nos dois). Vale no Agente, no app Node e no app Java, em PostgreSQL e Oracle.
+- Falta: o `apply-sync` (renomear colunas) ainda não atualiza as colunas dentro do campo calculado da regra.
+
 ---
 
 ## 5. Ordem sugerida

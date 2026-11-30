@@ -63,6 +63,16 @@ public class BpmConformanceRunner {
                 q.put("sql", sql);
                 q.put("params", params);
                 queries.add(M.valueToTree(q));
+                // consultas que o fixture define (ex.: campo calculado): o banco de mentira responde pelo começo do SQL
+                if (fx.has("queryResults")) {
+                    for (JsonNode r : fx.get("queryResults")) {
+                        if (sql.startsWith(r.get("startsWith").asText())) {
+                            List<Map<String, Object>> rows = new ArrayList<>();
+                            for (JsonNode row : r.get("rows")) rows.add(M.convertValue(row, Map.class));
+                            return rows;
+                        }
+                    }
+                }
                 Matcher m = Pattern.compile("^SELECT \\* FROM \"(\\w+)\" WHERE \"id\"").matcher(sql);
                 List<Map<String, Object>> out = new ArrayList<>();
                 if (m.find() && tables.has(m.group(1))) {

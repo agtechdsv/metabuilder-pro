@@ -79,6 +79,8 @@ export function BpmNodePropertiesSidebar(props: any) {
                 dbFields={dbFields}
                 t={t}
                 enums={enums}
+                relations={props.relations || []}
+                localViews={localViews}
               />
             )}
 
