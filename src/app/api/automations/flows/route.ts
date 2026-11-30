@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createSessionClient } from '@/utils/supabase/server'
 import { authorizeProjectActor, authorizeProjectMember, type RelayActor } from '@/lib/tunnel/authorize'
 import { RateLimiter } from '@/lib/tunnel/relayPolicy'
-import { authenticateCommand } from '@/lib/tunnel/commandSigning'
-import { getProjectSecretToken, serviceClient, tunnelSend } from '@/lib/tunnel/server'
+import { getProjectSecretToken, serviceClient, tunnelCall } from '@/lib/tunnel/server'
 import { endUserMayEditAutomations } from '@/lib/automationsAccess'
 import { FLOW_HISTORY_ACTION, endUserMayDeleteFlow, parseFlowRequest } from '@/lib/automationsFlows'
 
@@ -101,11 +100,14 @@ export async function POST(req: NextRequest) {
         const token = await getProjectSecretToken(r.projectId)
         if (token) {
           const proj = await sb.from('projects').select('slug').eq('id', r.projectId).maybeSingle()
-          const cmd = authenticateCommand(token, 'sql_query', r.projectId, {
-            action: 'sync_bpm', schemaName: (proj.data as any)?.slug || 'public', queryId: crypto.randomUUID(), projectId: r.projectId,
-          })
-          await tunnelSend(r.projectId, 'sql_query', cmd, undefined, token)
-          notified = true
+          // com tópico de resposta privado: o Agente confirma (e não registra "resposta não enviada"); sem resposta no prazo = não avisado
+          const reply = await tunnelCall(
+            r.projectId,
+            'sql_query',
+            { queryId: crypto.randomUUID(), action: 'sync_bpm', schemaName: (proj.data as any)?.slug || 'public' },
+            { secret: token, timeoutMs: 8000 },
+          )
+          notified = reply?.success !== false
         }
       } catch (e: any) { console.warn('[automations/flows] CLI não avisado:', e?.message) }
     }

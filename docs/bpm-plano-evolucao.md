@@ -109,6 +109,10 @@ Cada item diz o que muda no motor, o esforço e de que depende. "Banco do client
 
 Pela **definição de pronto** (seção 6), cada item novo precisa existir em **PostgreSQL e Oracle** e em **Agente, app Node e app Java**. Os esforços acima são do motor JavaScript em PostgreSQL: some o Java e o Oracle.
 
+### Pedido avulso do dono (30/11/2026): e-mail para mais de uma tabela dinâmica
+
+☐ **Decidido, a fazer DEPOIS do roteiro no Oracle.** O bloco de e-mail com "Tabela dinâmica" aceita hoje uma tabela alvo, um campo de e-mail e filtros. Passa a aceitar uma **lista de origens** (botão "+ Adicionar outra tabela"; cada origem = tabela, campo de e-mail e filtros). **Decisão do dono: mensagens separadas (opção A)**: cada destinatário recebe a própria mensagem, o corpo usa as variáveis da linha daquela origem, e ninguém vê o endereço do outro. O mesmo endereço em mais de uma origem recebe **uma** mensagem; origem sem registro não impede as demais. Núcleo (`cli/bpmCore.js`, nó de e-mail) + painel (`ActionPropertiesPanel.tsx`) + testes + `npm run gen:bpm`; vale nos dois bancos e no app Node exportado (mesmo motor). Esforço: P a M. Alternativa que já funciona hoje: dois blocos de e-mail em sequência.
+
 ---
 
 ## 5. Ordem sugerida
