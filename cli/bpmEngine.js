@@ -221,6 +221,12 @@ class BpmEngine {
   processWebhook(workflowId, data) { return this.core.processWebhook(workflowId, data); }
   processCustomAction(workflowIds, tableName, rowData, actor) { return this.core.processCustomAction(workflowIds, tableName, rowData, actor); }
   approvalOp(action, data, actor) { return this.core.approvalOp(action, data, actor); }
+  /** Antes de gravar: barra a edição/exclusão de um registro que aguarda aprovação (lança o erro com a mensagem). */
+  assertWriteAllowed(table, row, pk) { return this.core.assertWriteAllowed(table, row, pk); }
+  /** Nível 2 (retenção): a gravação que a tela faz depois do pedido vira a proposta da tarefa e não é executada. */
+  interceptWrite(write, actor) { return this.core.interceptWrite(write, actor); }
+  /** Porta que grava DEPOIS da aprovação (nível 2): o Agente a liga em index.js, onde estão as conexões do banco. */
+  setWriter(writer) { this.core.ports.writer = writer; }
 }
 
 module.exports = { BpmEngine };

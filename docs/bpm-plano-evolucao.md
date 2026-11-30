@@ -180,7 +180,7 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 
 ### Decisões do dono (30/11/2026): H3, modos do bloco "Aguardar aprovação"
 
-**☑ Primeira entrega codada e verificada (30/11/2026; falta o teste do dono e a release da IDE: CLI primeiro).** Nível 2 e nível 1 em "Antes de criar" seguem como entrega própria. O modo é escolha de **quem monta o fluxo**, em cada bloco de aprovação. Os três ficam disponíveis; o padrão é o **informativo**, para não mudar nenhum fluxo existente.
+**☑ Codado e verificado (30/11/2026; falta o teste do dono e a release da IDE: CLI primeiro):** nível 1 em "Antes de editar" e em "Antes de criar", nível 2 (retenção) no Agente e no app Node exportado, tela "Minhas tarefas" com atual x proposto. **Limites declarados abaixo** (o nível 2 ainda não existe no app Java exportado). O modo é escolha de **quem monta o fluxo**, em cada bloco de aprovação. Os três ficam disponíveis; o padrão é o **informativo**, para não mudar nenhum fluxo existente.
 
 | Modo | O que faz | Quando usar |
 |---|---|---|
@@ -222,12 +222,27 @@ O seletor do Studio só mostra as opções que valem para o gatilho do fluxo.
 - Apps exportados Node e Java: ação `approvalLocks` (Java: endpoint `/api/bpm/approvals/locks`), `ApprovalLockBanner` na tela do registro (abre somente leitura) e cadeado na lista, só nas tabelas com fluxo de aprovação.
 - Studio: seção de modo no bloco (campo de estado, valores, bloqueio), i18n pt/en/es.
 
+**Segunda entrega do H3 (30/11/2026)**
+- **Nível 1 em "Antes de criar":** o registro nasce com o estado "aguardando"; a tarefa nasce sem chave e é ligada ao registro quando ele é gravado (evento INSERT; com duas criações ao mesmo tempo, pela assinatura dos valores). **Exige "valor se for rejeitado"** (o registro novo não tem valor anterior; sem ele o bloco falha fechado).
+- **Nível 2 (retenção):** `cli/approvalRetain.js` + `BpmApprovalRetain.java` (mesmos cenários de `approvals.json`). Em "Antes de criar/editar/excluir" nada é gravado: a proposta (registro com itens e subitens, como a tela mandou) fica no `ctx` da tarefa. Aprovar grava pela porta `writer` (uma transação) e dispara "Ao criar/editar/excluir" como se quem pediu tivesse gravado; rejeitar descarta; se a gravação falhar, a decisão é desfeita e a tarefa volta a pendente.
+- **Conflito (registro mudou durante a espera):** política "cancelar a tarefa e avisar quem pediu por e-mail" (padrão) ou "mostrar o que mudou e deixar o aprovador confirmar" (`confirmConflict`); escopo "campos da proposta" (padrão) ou "qualquer campo". Estas opções só aparecem com a trava desligada; com a trava ligada vale o padrão.
+- **Agente:** o pedido sai do "Antes de..." chamado pela tela; a gravação que vem logo depois (insert/update simples ou `save_document`) é **capturada** e vira a proposta (as permissões do usuário final são conferidas nesse momento). A exclusão é montada no pedido. **Limite:** é cooperativo (se a tela não chamar o "Antes de..." antes de gravar, grava normal) e a trava de gravação continua valendo por baixo.
+- **App Node exportado:** os ganchos "Antes de..." não gravam quando o fluxo retém; aprovar grava chamando a **própria ação da tabela** (mesmas conversões e colunas permitidas) sem pedir aprovação de novo (`runUnheld`). O ator da sessão agora entra nos "Antes de..." (antes as tarefas do app Node nasciam sem quem pediu). **Limite:** o app Node grava os itens por telas/ações separadas, então só o registro da tabela do gatilho é retido; os itens editados à parte não.
+- **App Java exportado:** o motor Java já retém e passa nos mesmos cenários, mas os controladores ainda não têm o gravador pós-aprovação: o bloco nesse modo **falha fechado** (a alteração não é salva e a mensagem diz que o ambiente não consegue gravar depois da aprovação); os controladores também não gravam se vier "retido". **Pendente:** o gravador no controlador (entidade + serviço) para ligar o nível 2 no Java.
+- **Minhas tarefas** (runtime e apps): "Será criado/alterado/excluído" com valor de hoje contra o proposto, aviso de conflito e confirmação.
+- Correção de um defeito da primeira entrega: o Agente chamava `bpmEngine.assertWriteAllowed`, que a casca do Agente não repassava ao núcleo (daria erro ao gravar com o motor ligado). Agora repassa, com um teste que confere toda chamada de `bpmEngine.*` do `index.js` contra a casca.
+
 **Roteiro de testes do dono (H3)**
 1. Fluxo "Antes de editar" em pedidos, bloco no modo "Gravar como pendente" (campo STATUS, valor "Aguardando aprovação"). Editar o pedido para STATUS = Aprovado: grava com "Aguardando aprovação", as outras edições entram, a tarefa aparece em Minhas tarefas.
 2. Reabrir o pedido: somente leitura, aviso no topo; lista com cadeado; quem pediu vê "Cancelar pedido" (outro usuário não).
 3. Aprovar: STATUS vira Aprovado e disparam os fluxos "Ao editar". Rejeitar: volta ao valor anterior (ou o de rejeição).
 4. Tentar gravar pelo Agente/API um registro travado: recusado com a mensagem. Desmarcar "Bloquear edição": o registro volta a ser editável e o estado continua "aguardando".
 5. Repetir 1 a 4 no app Node e no app Java exportados (PostgreSQL e Oracle).
+6. **Nível 1 em "Antes de criar":** bloco "gravar como pendente" com valor de rejeição; criar o registro: nasce "aguardando", aparece em Minhas tarefas e o cadeado na lista; aprovar/rejeitar aplicam o valor.
+7. **Nível 2 no Agente:** fluxo "Antes de editar" com "só gravar após aprovar": editar um pedido com itens, salvar: nada muda no banco; em Minhas tarefas aparece "Será alterado" (atual x proposto) e os itens; aprovar grava pedido e itens; rejeitar descarta. Repetir criando (nada nasce até aprovar) e excluindo.
+8. **Conflito:** com a trava desligada, editar o registro por outro caminho enquanto a tarefa espera; aprovar: política "cancelar" cancela e manda e-mail a quem pediu; política "avisar o gerente" mostra o que mudou e pede confirmação.
+9. **App Node exportado (PostgreSQL e Oracle):** mesmo fluxo com o registro da tabela do gatilho: salvar mostra "Enviado para aprovação"; aprovar grava pela ação da tabela. Conferir que quem pediu consegue cancelar.
+10. **App Java:** nível 2 deve recusar com a mensagem de ambiente sem gravação pós-aprovação (por enquanto).
 
 **Limites a declarar**
 - Em "Antes de editar" o campo calculado (H2) enxerga os itens como estavam **antes** da gravação: se o total é a **soma dos itens** e o usuário os altera na mesma tela, a regra pode ser contornada. Se o total é uma coluna do pedido, funciona. Para somar itens editados junto, só o **nível 2** (avalia o documento em memória).

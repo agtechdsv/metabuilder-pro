@@ -315,6 +315,22 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
     console.error(chalk.red('[ Motor BPM ] Falha ao inicializar motor de automações:'), err.message);
   }
 
+  // "Aguardar aprovação" nível 2 (retenção): aprovar grava a proposta guardada na tarefa, em UMA transação (a mesma do save_document)
+  if (bpmEngine) {
+    bpmEngine.setWriter({
+      needsOps: true,
+      apply: async ({ ops }) => {
+        const checked = validateOps(ops);
+        if (!checked.ok) throw new Error(checked.error);
+        if (dbType === 'oracle' && !oracleConnectConfig) throw new Error('Conexão Oracle indisponível para a transação.');
+        const tx = dbType === 'oracle' ? createOracleTx(() => oracledb.getConnection(oracleConnectConfig), oracledb) : createPgTx(pgClient);
+        const doc = await executeDocument({ ops: checked.ops, tx, dbType, oracledb, wantOldRow: (tbl) => bpmEngine.needsOldRow(tbl) });
+        const lower = (row) => (row && dbType === 'oracle' ? lowerKeys(row) : row);
+        return { results: doc.results.map((r) => ({ action: r.action, table: r.table, row: lower(r.row), oldRow: lower(r.oldRow) })) };
+      },
+    });
+  }
+
   const channelName = `tunnel:${projectId}`;
   const publicChannel = wrapChannelWithChunking(supabase.channel(channelName));
   // Comandos chegam ao tópico PRIVADO (nome derivado do token: só o servidor e este Agente o conhecem). O canal público
@@ -433,7 +449,14 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           }
         }
 
-        if (action === 'select') {
+        // "Aguardar aprovação" nível 2: a gravação que segue um pedido de retenção NÃO é executada, vira a proposta da tarefa
+        const heldWrite = bpmEngine && (action === 'insert' || action === 'update')
+          ? await bpmEngine.interceptWrite({ table: safeTable, action: action === 'insert' ? 'create' : 'update', pk: payload.payload.idValue, data: payload.payload.data }, bpmActor)
+          : null;
+        if (heldWrite) {
+          result = { rows: [{ _bpmHeld: heldWrite.taskId, _bpmMessage: heldWrite.message }] };
+          console.log(chalk.green(`[ OK ] ${action.toUpperCase()} retido para aprovação (tarefa ${heldWrite.taskId}).`));
+        } else if (action === 'select') {
           const filters = payload.payload.filters;
           const advancedFilters = payload.payload.advancedFilters || [];
           const joins = payload.payload.joins || [];
@@ -1429,6 +1452,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           
           let deletedRowData = { [safeIdCol]: idValue };
           let preDeleteRow = null; // Oracle: a linha lida antes do DELETE (não há RETURNING *)
+          let heldDelete = null; // "Aguardar aprovação" nível 2: a exclusão ficou retida na tarefa e NÃO é executada
 
           // Gatilho "Antes de Excluir": fluxo síncrono que pode bloquear a exclusão
           if (bpmEngine) {
@@ -1451,40 +1475,46 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
             if (!syncResult.success) {
               throw new Error(syncResult.error || 'Exclusão bloqueada pelo fluxo BPM.');
             }
+            if (syncResult.held) heldDelete = { taskId: syncResult.held.taskId, message: syncResult.message };
           }
 
-          if (dbType === 'oracle') {
-            const sqlTable = safeTable.toUpperCase();
-            sql = `DELETE FROM "${sqlTable}" WHERE "${safeIdCol}" = :1`;
-            params = [idValue];
-            
-            console.log(chalk.gray(`[ SQL ] Executando: ${sql}`));
-            console.log(chalk.gray(`[ SQL ] Params: ${JSON.stringify(params)}`));
-
-            await oracleConnection.execute(sql, params, { autoCommit: true });
-            result = { rows: [] };
-            if (preDeleteRow) deletedRowData = preDeleteRow;
+          if (heldDelete) {
+            result = { rows: [{ _bpmHeld: heldDelete.taskId, _bpmMessage: heldDelete.message }] };
+            console.log(chalk.green(`[ OK ] DELETE retido para aprovação (tarefa ${heldDelete.taskId}).`));
           } else {
-            sql = `DELETE FROM "${safeTable}" WHERE "${safeIdCol}" = $1 RETURNING *`;
-            params = [idValue];
-            
-            console.log(chalk.gray(`[ SQL ] Executando: ${sql}`));
-            console.log(chalk.gray(`[ SQL ] Params: ${JSON.stringify(params)}`));
+            if (dbType === 'oracle') {
+              const sqlTable = safeTable.toUpperCase();
+              sql = `DELETE FROM "${sqlTable}" WHERE "${safeIdCol}" = :1`;
+              params = [idValue];
+              
+              console.log(chalk.gray(`[ SQL ] Executando: ${sql}`));
+              console.log(chalk.gray(`[ SQL ] Params: ${JSON.stringify(params)}`));
 
-            result = await pgClient.query(sql, params);
-            if (result.rows.length > 0) {
-              deletedRowData = result.rows[0];
+              await oracleConnection.execute(sql, params, { autoCommit: true });
+              result = { rows: [] };
+              if (preDeleteRow) deletedRowData = preDeleteRow;
+            } else {
+              sql = `DELETE FROM "${safeTable}" WHERE "${safeIdCol}" = $1 RETURNING *`;
+              params = [idValue];
+              
+              console.log(chalk.gray(`[ SQL ] Executando: ${sql}`));
+              console.log(chalk.gray(`[ SQL ] Params: ${JSON.stringify(params)}`));
+
+              result = await pgClient.query(sql, params);
+              if (result.rows.length > 0) {
+                deletedRowData = result.rows[0];
+              }
             }
-          }
-          console.log(chalk.green(`[ OK ] DELETE: 1 linha removida.`));
-          cliDbLogger.logDelete(safeTable, sql, null);
+            console.log(chalk.green(`[ OK ] DELETE: 1 linha removida.`));
+            cliDbLogger.logDelete(safeTable, sql, null);
 
-          if (bpmEngine) {
-            bpmEngine.processEvent(safeTable, 'DELETE', deletedRowData, null, bpmActor).then((bpmMessages) => {
-              if (replyTo && bpmMessages && bpmMessages.length) router.reply(replyTo, 'bpm_user_message', { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, messages: bpmMessages });
-            }).catch(err => {
-              console.error(chalk.red(`[BPM] Erro ao processar DELETE:`), err);
-            });
+            if (bpmEngine) {
+              bpmEngine.processEvent(safeTable, 'DELETE', deletedRowData, null, bpmActor).then((bpmMessages) => {
+                if (replyTo && bpmMessages && bpmMessages.length) router.reply(replyTo, 'bpm_user_message', { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, messages: bpmMessages });
+              }).catch(err => {
+                console.error(chalk.red(`[BPM] Erro ao processar DELETE:`), err);
+              });
+            }
           }
         } else if (action === 'execute_custom') {
           sql = payload.payload.query || payload.payload.sql;
@@ -1569,6 +1599,8 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
             if (syncResult.message) {
                result.rows[0]._bpmMessage = syncResult.message;
             }
+            // retido (nível 2): a tela segue com a gravação normal, que o Agente captura e guarda na tarefa em vez de executar
+            if (syncResult.held) result.rows[0]._bpmHeld = syncResult.held.taskId;
           }
           console.log(chalk.green(`[ OK ] BPM SYNC ACTION processada para evento ${eventType} em ${safeTable}.`));
         } else if (action === 'trigger_webhook') {
@@ -1685,6 +1717,28 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           if (!checkedOps.ok) throw new Error(checkedOps.error);
           if (dbType === 'oracle' && !oracleConnectConfig) throw new Error('Conexão Oracle indisponível para a transação.');
           sql = 'save_document';
+          // "Aguardar aprovação" nível 2: o documento que segue um pedido de retenção NÃO é gravado, vira a proposta da tarefa (permissões já conferidas)
+          const holdDocument = async (ops) => {
+            const master = ops[0];
+            if (!master || master.action === 'delete') return null;
+            // usuário final: o que ele propõe precisa caber nas permissões dele AGORA (quem aprova grava com o acesso do Agente)
+            const check = endUser ? async () => {
+              const read = async (q) => {
+                if (dbType === 'oracle') return ((await oracleConnection.execute(q.replace(/"([a-zA-Z0-9_]+)"/g, (m, p1) => '"' + p1.toUpperCase() + '"'), [], { outFormat: oracledb.OUT_FORMAT_OBJECT })).rows) || [];
+                return (await pgClient.query(q)).rows;
+              };
+              for (const op of ops) {
+                const data = op.data && dbType === 'oracle' ? Object.fromEntries(Object.entries(op.data).map(([k, v]) => [k.toUpperCase(), v])) : op.data;
+                await enforceWrite({ access, action: op.action, table: op.table, data, idColumn: op.idColumn, idValue: op.idValue, dbType, query: read });
+              }
+            } : undefined;
+            return bpmEngine.interceptWrite({ table: master.table, action: master.action === 'insert' ? 'create' : 'update', pk: master.idValue, ops, check }, bpmActor);
+          };
+          const heldDoc = bpmEngine ? await holdDocument(checkedOps.ops) : null;
+          if (heldDoc) {
+            result = { rows: [{ _bpmHeld: heldDoc.taskId, _bpmMessage: heldDoc.message }] };
+            console.log(chalk.green(`[ OK ] DOCUMENTO retido para aprovação (tarefa ${heldDoc.taskId}).`));
+          } else {
           // registro que aguarda aprovação (com a trava ligada) não é editado nem excluído: confere ANTES de abrir a transação
           if (bpmEngine) {
             for (const op of checkedOps.ops) {
@@ -1719,6 +1773,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           }
           result = { rows: doc.results.map((r) => ({ ref: r.ref, action: r.action, table: r.table, row: r.row })) };
           console.log(chalk.green(`[ OK ] DOCUMENTO: ${doc.results.length} operação(ões) gravada(s) em uma transação.`));
+          }
         } else {
           throw new Error('Ação não suportada');
         }

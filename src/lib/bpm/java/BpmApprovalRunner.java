@@ -123,6 +123,10 @@ public class BpmApprovalRunner {
                 for (Map<String, Object> h : history) if (eq(h.get("table_name"), params.get(0)) && eq(h.get("record_pk"), params.get(1))) out.add(new LinkedHashMap<>(h));
                 return out;
             }
+            if (sql.startsWith("UPDATE mb_approval_history SET record_pk =")) {
+                for (Map<String, Object> h : history) if (eq(h.get("task_id"), params.get(1))) h.put("record_pk", params.get(0));
+                return new ArrayList<>();
+            }
             if (sql.startsWith("UPDATE mb_approval_tasks SET")) {
                 Matcher idm = Pattern.compile("WHERE id = [:$](\\d+)").matcher(sql);
                 idm.find();
@@ -157,6 +161,63 @@ public class BpmApprovalRunner {
             }
             return new ArrayList<>();
         }
+    }
+
+    /**
+     * A porta Writer de mentira (igual à do teste em JavaScript): registra o pedido em `writes` e mexe nas linhas do cenário (criar acrescenta, editar
+     * mistura, excluir remove). `cfg` = { needsOps?: modo Agente, fail?: a gravação falha }.
+     */
+    static BpmPorts.Writer fakeWriter(JsonNode cfg, Db db, List<Map<String, Object>> writes) {
+        final boolean fail = cfg.path("fail").asBoolean(false);
+        final boolean needsOps = cfg.path("needsOps").asBoolean(false);
+        return new BpmPorts.Writer() {
+            public boolean needsOps() { return needsOps; }
+
+            @SuppressWarnings("unchecked")
+            public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception {
+                if (fail) throw new IllegalStateException("falha do banco");
+                Map<String, Object> w = new LinkedHashMap<>();
+                w.put("action", action);
+                w.put("table", table);
+                w.put("pk", pk);
+                w.put("proposal", proposal);
+                w.put("ops", ops);
+                writes.add(w);
+                List<Map<String, Object>> rows = db.tables.computeIfAbsent(table, k -> new ArrayList<>());
+                List<BpmPorts.Written> out = new ArrayList<>();
+                if ("create".equals(action)) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", 100 + rows.size());
+                    row.putAll(plain(proposal));
+                    rows.add(row);
+                    out.add(new BpmPorts.Written("insert", table, new LinkedHashMap<>(row), null));
+                    return out;
+                }
+                Map<String, Object> target = null;
+                for (Map<String, Object> r : rows) if (String.valueOf(r.get("id")).equals(pk)) { target = r; break; }
+                if (target == null) throw new IllegalStateException("registro não encontrado");
+                Map<String, Object> oldRow = new LinkedHashMap<>(target);
+                if ("delete".equals(action)) {
+                    rows.remove(target);
+                    out.add(new BpmPorts.Written("delete", table, oldRow, oldRow));
+                    return out;
+                }
+                target.putAll(plain(proposal));
+                out.add(new BpmPorts.Written("update", table, new LinkedHashMap<>(target), oldRow));
+                return out;
+            }
+        };
+    }
+
+    /** Só as colunas simples da proposta (sem as marcas `_...` nem objetos). */
+    static Map<String, Object> plain(Map<String, Object> o) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (o == null) return out;
+        for (Map.Entry<String, Object> e : o.entrySet()) {
+            Object v = e.getValue();
+            if (!e.getKey().startsWith("_") && !(v instanceof Map) && !(v instanceof List)) out.put(e.getKey(), v);
+        }
+        return out;
     }
 
     static boolean isApprovalSql(String sql) {
@@ -203,6 +264,8 @@ public class BpmApprovalRunner {
         ports.recipients = nodeData -> recipients;
         ports.runs = runs::add;
         ports.approvals = true;
+        final List<Map<String, Object>> writes = new ArrayList<>();
+        if (sc.has("writer")) ports.writer = fakeWriter(sc.get("writer"), db, writes);
 
         BpmEngine engine = new BpmEngine(ports);
         List<BpmEngine.Flow> flows = new ArrayList<>();
@@ -232,6 +295,7 @@ public class BpmApprovalRunner {
                     engine.processEvent(step.get("table").asText(), step.get("type").asText(), M.convertValue(step.get("row"), Map.class), null, actor);
                 } else if (op.equals("list")) {
                     Map<String, Object> d = new LinkedHashMap<>();
+                    if (step.has("taskId")) d.put("taskId", String.valueOf(db.tasks.get(step.get("taskId").asInt()).get("id")));
                     if (step.has("view")) d.put("view", step.get("view").asText());
                     if (step.has("countOnly")) d.put("countOnly", step.get("countOnly").asBoolean());
                     result = M.valueToTree(engine.approvalOp("approval_list", d, actor));
@@ -240,6 +304,7 @@ public class BpmApprovalRunner {
                     d.put("taskId", taskId);
                     d.put("decision", step.get("decision").asText());
                     if (step.has("comment")) d.put("comment", step.get("comment").asText());
+                    if (step.has("confirm")) d.put("confirmConflict", step.get("confirm").asBoolean());
                     result = M.valueToTree(engine.approvalOp("approval_decide", d, actor));
                 } else if (op.equals("cancel")) {
                     Map<String, Object> d = new LinkedHashMap<>();
@@ -257,7 +322,12 @@ public class BpmApprovalRunner {
                     m.put("data", sr.data);
                     m.put("message", sr.message);
                     m.put("error", sr.error);
+                    if (sr.held != null) m.put("held", sr.held);
                     result = M.valueToTree(m);
+                } else if (op.equals("intercept")) {
+                    Map<String, Object> got = engine.interceptWrite(step.get("table").asText(), step.get("action").asText(), step.has("pk") ? M.convertValue(step.get("pk"), Object.class) : null,
+                        step.has("data") ? M.convertValue(step.get("data"), Map.class) : null, null, null, actor);
+                    result = got == null ? null : M.valueToTree(got);
                 } else if (op.equals("write")) {
                     engine.assertWriteAllowed(step.get("table").asText(), step.has("data") ? M.convertValue(step.get("data"), Map.class) : new LinkedHashMap<>(), step.get("id").asText());
                 } else if (op.equals("locks")) {
@@ -281,7 +351,9 @@ public class BpmApprovalRunner {
             JsonNode ex = step.has("expect") ? step.get("expect") : M.createObjectNode();
             if (ex.has("error")) { if (!ex.get("error").asText().equals(error)) failures.add(label + ": erro esperado \"" + ex.get("error").asText() + "\" e veio \"" + error + "\""); }
             else if (error != null) failures.add(label + ": erro inesperado: " + error);
-            if (ex.has("result") && !subset(ex.get("result"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": resultado esperado " + ex.get("result") + " e veio " + result);
+            if (ex.has("writes") && !subset(ex.get("writes"), M.valueToTree(writes))) failures.add(label + ": gravações " + M.valueToTree(writes) + " em vez de " + ex.get("writes"));
+            if (ex.has("result") && ex.get("result").isNull()) { if (result != null) failures.add(label + ": resultado esperado vazio e veio " + result); }
+            else if (ex.has("result") && !subset(ex.get("result"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": resultado esperado " + ex.get("result") + " e veio " + result);
             if (ex.has("sync") && !subset(ex.get("sync"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": sync esperado " + ex.get("sync") + " e veio " + result);
             if (ex.has("tableRows")) {
                 Iterator<Map.Entry<String, JsonNode>> tr = ex.get("tableRows").fields();

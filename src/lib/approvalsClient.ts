@@ -18,6 +18,19 @@ export interface ApprovalTask {
   summary: [string, string][]
   /** só no detalhe */
   record?: Record<string, any>
+  /** só no detalhe de uma tarefa "só gravar após aprovar" (nível 2) */
+  hold?: ApprovalHoldDetail
+}
+
+/** O que a aprovação vai gravar (nível 2): valor de hoje contra o proposto, o que mudou desde o pedido e os itens da proposta. */
+export interface ApprovalHoldDetail {
+  kind: 'hold'
+  action: 'create' | 'update' | 'delete'
+  changes: { field: string; before: unknown; after: unknown; conflict: boolean }[]
+  details: { table: string; count: number }[]
+  conflict: { fields: string[]; missing: boolean } | null
+  conflictPolicy: 'cancel' | 'notify'
+  awaitingOps: boolean
 }
 
 export interface ApprovalEvent { event: 'requested' | 'approved' | 'rejected' | 'cancelled' | string; by: string; comment: string; at: string }
@@ -37,7 +50,7 @@ export interface ApprovalLock {
 export type ApprovalsBody =
   | { op: 'list'; view?: 'pending' | 'requested' | 'decided'; countOnly?: boolean }
   | { op: 'list'; taskId: string }
-  | { op: 'decide'; taskId: string; decision: 'approved' | 'rejected'; comment?: string }
+  | { op: 'decide'; taskId: string; decision: 'approved' | 'rejected'; comment?: string; confirmConflict?: boolean }
   | { op: 'history'; table: string; pk: string }
   | { op: 'locks'; table: string; pk?: string }
   | { op: 'admin_list'; status?: string }

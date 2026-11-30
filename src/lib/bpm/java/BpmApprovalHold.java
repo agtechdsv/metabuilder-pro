@@ -11,8 +11,9 @@ import java.util.Map;
  * Aguardar aprovação: modo "gravar como pendente" (nível 1) e trava de edição/exclusão do registro enquanto aguarda. Porte de cli/approvalHold.js
  * (o mesmo comportamento, conferido pelos mesmos cenários de approvals.json).
  *
- * Nível 1 (só em "Antes de editar"): a edição entra no banco, MENOS o campo de estado, que grava o valor "enquanto aguarda"; a tarefa guarda o valor pedido
- * e o anterior (no ctx, JSON: nenhuma coluna nova no banco do cliente). Aprovar aplica o valor pedido; rejeitar devolve o anterior (ou o de rejeição).
+ * Nível 1 (em "Antes de editar" e "Antes de criar"): a gravação entra no banco, MENOS o campo de estado, que grava o valor "enquanto aguarda"; a tarefa
+ * guarda o valor pedido e o anterior (no ctx, JSON: nenhuma coluna nova no banco do cliente). Em "Antes de criar" o registro ainda não existe: a tarefa
+ * nasce sem chave (awaitingKey) e é ligada ao registro quando ele é gravado (bindCreated, chamado no evento depois de criar). Aprovar aplica o valor pedido; rejeitar devolve o anterior (ou o de rejeição).
  * Trava: com uma tarefa pendente (modo "pendente", trava ligada), editar ou excluir o registro é barrado. A aplicação da decisão é do próprio motor.
  *
  * É uma classe à parte do motor (BpmEngine) para ele não crescer: recebe do motor, por `Host`, só o que precisa.
@@ -50,13 +51,16 @@ final class BpmApprovalHold {
         String message;
     }
 
+    /** Quanto tempo a tarefa de "Antes de criar" espera a chave do registro (a gravação vem logo depois do pedido). */
+    private static final long AWAITING_KEY_MS = 10L * 60 * 1000;
+
     private final Host host;
 
     BpmApprovalHold(Host host) {
         this.host = host;
     }
 
-    private static boolean has(Object v) {
+    static boolean has(Object v) {
         return v != BpmEngine.UNDEF && v != null && !String.valueOf(v).trim().isEmpty();
     }
 
@@ -120,27 +124,36 @@ final class BpmApprovalHold {
     Held holdByState(JsonNode node, String table, Map<String, Object> data, String actionType) throws Exception {
         JsonNode d = node.path("data");
         if (!host.approvalsEnabled()) return fail("este ambiente não tem aprovações");
-        if (!"BEFORE_UPDATE".equals(String.valueOf(actionType).toUpperCase())) return fail("o modo \"gravar como pendente\" só vale em \"Antes de editar\"");
+        String type = String.valueOf(actionType).toUpperCase();
+        boolean isCreate = "BEFORE_INSERT".equals(type);
+        if (!"BEFORE_UPDATE".equals(type) && !isCreate) return fail("o modo \"gravar como pendente\" só vale em \"Antes de editar\" e \"Antes de criar\"");
         String field = BpmEngine.safeIdent(BpmEngine.str(d, "approvalStateField"));
         String pendingValue = has(BpmEngine.fromJson(d.get("approvalPendingValue"))) ? d.get("approvalPendingValue").asText() : "";
         if (field.isEmpty() || pendingValue.isEmpty()) return fail("informe o campo de estado e o valor enquanto aguarda");
         Map<String, List<String>> assignees = host.assignees(d);
         if (assignees.get("users").isEmpty() && assignees.get("groups").isEmpty()) return fail("escolha quem aprova");
-        String pk = BpmEngine.pkOfRow(data);
-        if (pk == null) return fail("o registro não tem chave");
+        Object rejectRaw = BpmEngine.fromJson(d.get("approvalRejectValue"));
+        String rejectValue = has(rejectRaw) ? String.valueOf(rejectRaw) : null;
+        // registro novo não tem valor anterior: sem um valor de rejeição, rejeitar deixaria o campo vazio (pode violar a regra do banco)
+        if (isCreate && rejectValue == null) return fail("em \"Antes de criar\" informe o valor se for rejeitado (o registro novo não tem valor anterior)");
+        String pk = isCreate ? null : BpmEngine.pkOfRow(data);
+        if (!isCreate && pk == null) return fail("o registro não tem chave");
 
-        // o registro como está no banco AGORA é o anterior (a edição ainda não foi gravada)
-        List<Object> p = new ArrayList<>();
-        p.add(BpmEngine.rowField(data, "id"));
-        List<Map<String, Object>> rows = host.query("SELECT * FROM \"" + BpmEngine.safeIdent(table) + "\" WHERE " + host.idCol() + " = " + host.ph(1) + " " + host.limitSql(1), p);
-        Object previous = rows.isEmpty() ? BpmEngine.UNDEF : BpmEngine.rowField(rows.get(0), field);
+        // edição: o registro como está no banco AGORA é o anterior (a edição ainda não foi gravada). Criação: não há anterior
+        Object previous = BpmEngine.UNDEF;
+        if (!isCreate) {
+            List<Object> p = new ArrayList<>();
+            p.add(BpmEngine.rowField(data, "id"));
+            List<Map<String, Object>> rows = host.query("SELECT * FROM \"" + BpmEngine.safeIdent(table) + "\" WHERE " + host.idCol() + " = " + host.ph(1) + " " + host.limitSql(1), p);
+            previous = rows.isEmpty() ? BpmEngine.UNDEF : BpmEngine.rowField(rows.get(0), field);
+        }
         Object sent = BpmEngine.rowField(data, field);
         Object requested = sent == BpmEngine.UNDEF ? previous : sent;
         Map<String, Object> swapped = new LinkedHashMap<>(data);
         swapped.put(field, pendingValue);
 
         // já aguarda (trava desligada e a pessoa edita de novo): mantém o estado pendente e não abre outra tarefa
-        for (Lock l : activeLocks(table, true)) {
+        if (!isCreate) for (Lock l : activeLocks(table, true)) {
             if (pk.equals(l.recordPk) && field.equals(l.ctx.get("stateField"))) {
                 Held h = new Held();
                 h.data = swapped;
@@ -155,11 +168,15 @@ final class BpmApprovalHold {
         extra.put("pendingValue", pendingValue);
         extra.put("requestedValue", requested == BpmEngine.UNDEF ? null : requested);
         extra.put("previousValue", previous == BpmEngine.UNDEF ? null : previous);
-        Object reject = BpmEngine.fromJson(d.get("approvalRejectValue"));
-        extra.put("rejectValue", has(reject) ? String.valueOf(reject) : null);
+        extra.put("rejectValue", rejectValue);
         extra.put("lockEdits", !(d.has("approvalLockEdits") && d.get("approvalLockEdits").isBoolean() && !d.get("approvalLockEdits").asBoolean()));
         // a gravação que vem logo depois deste "Antes de editar" (com o valor "aguardando") passa UMA vez pela trava de escrita do Agente
-        extra.put("awaitingSave", true);
+        extra.put("awaitingSave", !isCreate);
+        // criação: a tarefa será ligada ao registro quando ele existir; a assinatura ajuda a reconhecê-lo se houver mais de uma criação ao mesmo tempo
+        if (isCreate) {
+            extra.put("awaitingKey", true);
+            extra.put("createSig", createSignature(data, field));
+        }
         Map<String, Object> proposed = new LinkedHashMap<>(data);
         proposed.put(field, requested == BpmEngine.UNDEF ? null : requested);
         String made = host.requestApproval(node, table, proposed, extra);
@@ -169,6 +186,89 @@ final class BpmApprovalHold {
         Object msg = BpmEngine.fromJson(d.get("approvalHoldMessage"));
         h.message = has(msg) ? String.valueOf(msg) : "Enviado para aprovação. O campo " + field + " ficou como \"" + pendingValue + "\" até a decisão.";
         return h;
+    }
+
+    /** Valores simples que o usuário mandou (menos o campo de estado e os detalhes): servem para reconhecer o registro criado. */
+    private static Map<String, Object> createSignature(Map<String, Object> data, String stateField) {
+        Map<String, Object> sig = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : data.entrySet()) {
+            if (sig.size() >= 12) break;
+            Object v = e.getValue();
+            if (e.getKey().startsWith("_") || e.getKey().equalsIgnoreCase(stateField) || v == null || v == BpmEngine.UNDEF || v instanceof Map || v instanceof List) continue;
+            sig.put(e.getKey(), v);
+        }
+        return sig;
+    }
+
+    /**
+     * Depois de criar (evento INSERT): liga ao registro novo a tarefa de "Antes de criar" que estava esperando a chave. Só considera tarefas do mesmo
+     * pedinte, da mesma tabela e recentes; com mais de uma candidata, escolhe a que bate com os valores gravados. Nunca lança (não pode derrubar a criação).
+     */
+    void bindCreated(String table, Map<String, Object> row, BpmEngine.Actor actor) {
+        try {
+            if (!host.approvalsEnabled()) return;
+            String pk = BpmEngine.pkOfRow(row);
+            if (pk == null) return;
+            List<Object> p = new ArrayList<>();
+            p.add(table);
+            List<Map<String, Object>> rows = host.queryIfExists("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND table_name = " + host.ph(1) + " AND record_pk IS NULL ORDER BY created_at DESC " + host.limitSql(20), p);
+            long limit = System.currentTimeMillis() - AWAITING_KEY_MS;
+            List<Map<String, Object>> ids = new ArrayList<>();
+            List<Map<String, Object>> ctxs = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                Map<String, Object> t = host.normRow(r);
+                Map<String, Object> ctx = host.parseJsonMap(t.get("ctx"));
+                if (!"pending".equals(ctx.get("mode")) || !Boolean.TRUE.equals(ctx.get("awaitingKey"))) continue;
+                if (has(t.get("record_pk"))) continue; // já ligada a um registro
+                if (createdBefore(t.get("created_at"), limit)) continue;
+                Object by = t.get("requested_by");
+                if (actor != null && actor.id != null && by != null && !actor.id.equals(String.valueOf(by))) continue;
+                Map<String, Object> id = new LinkedHashMap<>();
+                id.put("id", t.get("id"));
+                ids.add(id);
+                ctxs.add(ctx);
+            }
+            int chosen = -1;
+            if (ids.size() == 1) chosen = 0;
+            else for (int i = 0; i < ids.size() && chosen < 0; i++) {
+                Object sig = ctxs.get(i).get("createSig");
+                boolean all = true;
+                if (sig instanceof Map) for (Map.Entry<?, ?> e : ((Map<?, ?>) sig).entrySet()) {
+                    if (!BpmEngine.sameValue(BpmEngine.rowField(row, String.valueOf(e.getKey())), e.getValue())) { all = false; break; }
+                }
+                if (all) chosen = i;
+            }
+            if (chosen < 0) return;
+            Map<String, Object> ctx = new LinkedHashMap<>(ctxs.get(chosen));
+            ctx.put("awaitingKey", false);
+            ctx.remove("createSig");
+            String taskId = String.valueOf(ids.get(chosen).get("id"));
+            List<Object> up = new ArrayList<>();
+            up.add(pk);
+            up.add(host.toJson(ctx));
+            up.add(taskId);
+            host.query("UPDATE mb_approval_tasks SET record_pk = " + host.ph(1) + ", ctx = " + host.ph(2) + " WHERE id = " + host.ph(3) + " AND record_pk IS NULL", up);
+            List<Object> hp = new ArrayList<>();
+            hp.add(pk);
+            hp.add(taskId);
+            host.query("UPDATE mb_approval_history SET record_pk = " + host.ph(1) + " WHERE task_id = " + host.ph(2), hp);
+        } catch (Exception e) {
+            // não pode derrubar a criação do registro
+        }
+    }
+
+    /** A tarefa foi criada antes do limite? Se a data não puder ser lida, vale como recente (igual ao motor em JavaScript). */
+    static boolean createdBefore(Object createdAt, long limit) {
+        try {
+            if (createdAt == null) return false;
+            if (createdAt instanceof java.sql.Timestamp) return ((java.sql.Timestamp) createdAt).getTime() < limit;
+            String s = String.valueOf(createdAt).trim();
+            if (s.matches("^\\d{4}-\\d{2}-\\d{2} .*")) s = s.replace(' ', 'T');
+            if (!s.endsWith("Z") && !s.matches(".*[+-]\\d{2}:?\\d{2}$")) s = s + "Z";
+            return java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() < limit;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**

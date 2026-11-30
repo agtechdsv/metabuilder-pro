@@ -1024,6 +1024,8 @@ export function useRecordFormLogic(props: UseRecordFormLogicProps) {
 
         if (syncData) {
            payloadToSave = syncData;
+           // "só gravar após aprovar": o pedido já está na fila; a gravação que segue é guardada pelo Agente (não é executada), e a marca não vai ao banco
+           delete payloadToSave._bpmHeld;
            if (payloadToSave._bpmMessage) {
               toast(payloadToSave._bpmMessage, 'info');
               delete payloadToSave._bpmMessage;

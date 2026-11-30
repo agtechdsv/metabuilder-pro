@@ -47,6 +47,11 @@ export interface BpmPorts {
   features?: { approvals?: boolean }
   /** Gerador de ids (uuid) das tarefas de aprovação; sem ele o núcleo usa um id aleatório próprio. */
   ids?: { next(): string }
+  /**
+   * Grava DEPOIS da aprovação (modo "só gravar após aprovar"). `needsOps`: o ambiente captura a gravação da tela em vez de receber o documento (Agente).
+   * Sem a porta, o bloco nesse modo falha fechado (a alteração não é salva).
+   */
+  writer?: { needsOps?: boolean; apply(args: { action: 'create' | 'update' | 'delete'; table: string; pk: string | null; proposal: Record<string, any>; ops?: any[]; actor: BpmActor | null }): Promise<{ results: { action: string; table: string; row?: any; oldRow?: any }[] }> }
 }
 
 export interface BpmSyncResult {
@@ -54,6 +59,8 @@ export interface BpmSyncResult {
   data: Record<string, any>
   message: string | null
   error: string | null
+  /** "Só gravar após aprovar": a alteração ficou retida na tarefa; quem chamou NÃO deve gravar. */
+  held?: { taskId: string }
 }
 
 /** Quem agiu (vem da sessão assinada do usuário final). */
@@ -73,13 +80,15 @@ export class BpmCore {
   processSyncEvent(table: string, actionType: string, row: Record<string, any>, oldRow?: Record<string, any> | null, actor?: BpmActor | null): Promise<BpmSyncResult>
   /** Algum fluxo ativo escuta a edição desta tabela restrita a um campo (precisa do registro anterior)? */
   needsOldRow(table: string): Promise<boolean>
+  /** Roda `fn` com os blocos "só gravar após aprovar" desligados (a gravação já foi aprovada). */
+  runUnheld<T>(fn: () => Promise<T>): Promise<T>
   processWebhook(workflowId: string, data: Record<string, any>): Promise<void>
   processCustomAction(workflowIds: string[], table: string, row: Record<string, any>, actor?: BpmActor | null): Promise<BpmUserMessage[]>
   /** Ações approval_* do Agente CLI (aprovações): o `actor` vem da sessão assinada pelo servidor. */
   approvalOp(action: string, data: Record<string, any>, actor?: BpmActor | null): Promise<any>
   /** Lembretes de aprovação vencidos (prazo do bloco); devolve quantos enviou. O Agente chama a cada 15 minutos. */
   sweepApprovalReminders(now?: Date): Promise<number>
-  decideApproval(args: { taskId: string; decision: 'approved' | 'rejected'; comment?: string; actor: BpmActor | null }): Promise<{ ok: boolean; resumed: boolean; messages: BpmUserMessage[]; warning?: string }>
+  decideApproval(args: { taskId: string; decision: 'approved' | 'rejected'; comment?: string; confirmConflict?: boolean; actor: BpmActor | null }): Promise<{ ok: boolean; resumed: boolean; messages: BpmUserMessage[]; warning?: string }>
 }
 
 export function approvalDdl(dialect: 'postgres' | 'oracle'): string[]

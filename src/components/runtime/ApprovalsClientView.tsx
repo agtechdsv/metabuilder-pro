@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
 import { askDialog } from '@/utils/askDialog'
 import { localeOf } from '@/lib/billing/localeFormat'
+import { ApprovalHoldChanges } from '@/components/runtime/ApprovalHoldChanges'
 import { announceApprovalsCount, approvalsCall, requestApprovalsRecheck, type ApprovalEvent, type ApprovalTask } from '@/lib/approvalsClient'
 import { formatRecordValue, initials, isOverdue, prettyKey, relativeTime } from '@/lib/approvalsView'
 
@@ -115,7 +116,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     }
   }
 
-  const decide = async (decision: 'approved' | 'rejected') => {
+  const decide = async (decision: 'approved' | 'rejected', confirmConflict = false) => {
     if (!detail) return
     if (decision === 'rejected' && !comment.trim()) {
       setNeedComment(true)
@@ -124,7 +125,25 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     }
     setBusy(true)
     try {
-      const r = await approvalsCall<{ warning?: string }>(projectId, { op: 'decide', taskId: detail.id, decision, comment: comment.trim() || undefined })
+      const r = await approvalsCall<{ warning?: string; needsConfirm?: boolean; cancelled?: boolean; error?: string }>(projectId, { op: 'decide', taskId: detail.id, decision, comment: comment.trim() || undefined, ...(confirmConflict ? { confirmConflict: true } : {}) })
+      // retida (nível 2) com política "avisar o gerente": o registro mudou desde o pedido; a tela já mostra o que mudou e pede a confirmação
+      if (r?.needsConfirm) {
+        setBusy(false)
+        const ok = await askDialog(t('approvals.hold_confirm_body', 'O registro mudou desde o pedido. Aprovar grava a proposta por cima do que está no banco. Confirmar?'), {
+          title: t('approvals.hold_confirm_title', 'Gravar por cima?'),
+          kind: 'warning',
+          okLabel: t('approvals.hold_confirm_ok', 'Aprovar mesmo assim'),
+          cancelLabel: t('approvals.cancel_no', 'Voltar'),
+        })
+        if (ok) await decide(decision, true)
+        return
+      }
+      if (r?.cancelled) {
+        toast(r.warning || t('approvals.hold_cancelled', 'Tarefa cancelada: o registro mudou durante a espera.'), 'info')
+        close()
+        await load()
+        return
+      }
       toast(decision === 'approved' ? t('approvals.decided_ok_approved', 'Aprovado.') : t('approvals.decided_ok_rejected', 'Rejeitado.'), 'success')
       if (r?.warning) toast(r.warning, 'info')
       close()
@@ -342,6 +361,8 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                     <Bell className="w-3.5 h-3.5" />{t('approvals.due', 'Prazo')}: {when(detail.dueAt)} ({relativeTime(detail.dueAt, language)})
                   </p>
                 )}
+
+                {detail.hold && <ApprovalHoldChanges hold={detail.hold} status={detail.status} />}
 
                 {/* registro */}
                 <section>

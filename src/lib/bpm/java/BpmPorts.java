@@ -52,6 +52,29 @@ public final class BpmPorts {
         String resolveSystem(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception;
     }
 
+    /** Uma linha gravada (ou excluída) pela porta Writer: serve para disparar "Ao criar/editar/excluir". */
+    public static final class Written {
+        public final String action; // "insert" | "update" | "delete"
+        public final String table;
+        public final Map<String, Object> row;
+        public final Map<String, Object> oldRow;
+        public Written(String action, String table, Map<String, Object> row, Map<String, Object> oldRow) {
+            this.action = action;
+            this.table = table;
+            this.row = row;
+            this.oldRow = oldRow;
+        }
+    }
+
+    /**
+     * Grava a alteração retida DEPOIS da aprovação ("só gravar após aprovar"): uma transação, tudo ou nada. action = "create" | "update" | "delete".
+     * needsOps = a gravação real é montada pela tela depois do pedido e chega em ops (modo Agente); sem isso, aplica direto de proposal.
+     */
+    public interface Writer {
+        boolean needsOps();
+        List<Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception;
+    }
+
     public interface Job {
         void stop();
     }
@@ -78,6 +101,8 @@ public final class BpmPorts {
     /** Liga o bloco "Aguardar aprovação" (as tarefas moram no banco do app). */
     public boolean approvals;
     public Recipients recipients;
+    /** Grava a alteração retida depois da aprovação (nível 2). Sem a porta, o modo "só gravar após aprovar" falha fechado. */
+    public Writer writer;
     /** Gerador de ids das tarefas de aprovação (null = uuid aleatório). */
     public java.util.function.Supplier<String> ids;
     /** false = registro mínimo: os dados dos registros (dados pessoais) não vão para o log. */

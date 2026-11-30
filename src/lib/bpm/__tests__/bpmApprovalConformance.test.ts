@@ -43,6 +43,7 @@ function fakeDb(initialTables: Record<string, any[]> = {}, created0 = false) {
     if (/^SELECT \* FROM mb_approval_tasks WHERE requested_by =/.test(sql)) return tasks.filter(t => t.requested_by === params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE decided_by =/.test(sql)) return tasks.filter(t => t.decided_by === params[0]).map(t => ({ ...t }))
     if (/^SELECT event, actor_name/.test(sql)) return history.filter(h => h.table_name === params[0] && h.record_pk === params[1]).map(h => ({ ...h }))
+    if (/^UPDATE mb_approval_history SET record_pk =/.test(sql)) { for (const h of history) if (h.task_id === params[1]) h.record_pk = params[0]; return [] }
     if (/^UPDATE mb_approval_tasks SET/.test(sql)) {
       const id = params[Number(/WHERE id = [:$](\d+)/.exec(sql)![1]) - 1]
       const t = tasks.find(x => x.id === id)
@@ -98,8 +99,37 @@ function sortKeys(v: any): any {
   return v
 }
 
+/**
+ * A porta `writer` (gravar DEPOIS da aprovação) de mentira: registra o pedido em `writes` e mexe nas linhas do cenário (criar acrescenta, editar
+ * mistura, excluir remove). `sc.writer` = { needsOps?: modo Agente, fail?: a gravação falha }.
+ */
+function fakeWriter(sc: any, db: ReturnType<typeof fakeDb>, writes: any[]) {
+  if (!sc.writer) return undefined
+  const plain = (o: any) => Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => !k.startsWith('_') && (v === null || typeof v !== 'object')))
+  return {
+    needsOps: !!sc.writer.needsOps,
+    async apply(w: any) {
+      if (sc.writer.fail) throw new Error('falha do banco')
+      writes.push({ action: w.action, table: w.table, pk: w.pk, proposal: w.proposal, ops: w.ops })
+      const rows = (db.tables[w.table] = db.tables[w.table] || [])
+      if (w.action === 'create') {
+        const row = { id: 100 + rows.length, ...plain(w.proposal) }
+        rows.push(row)
+        return { results: [{ action: 'insert', table: w.table, row: { ...row } }] }
+      }
+      const at = rows.findIndex((r: any) => String(r.id) === String(w.pk))
+      if (at < 0) throw new Error('registro não encontrado')
+      const oldRow = { ...rows[at] }
+      if (w.action === 'delete') { rows.splice(at, 1); return { results: [{ action: 'delete', table: w.table, row: oldRow, oldRow }] } }
+      Object.assign(rows[at], plain(w.proposal))
+      return { results: [{ action: 'update', table: w.table, row: { ...rows[at] }, oldRow }] }
+    },
+  }
+}
+
 async function runScenario(sc: any) {
   const db = fakeDb(sc.tables || {})
+  const writes: any[] = []
   const mails: any[] = []
   const runs: any[] = []
   const models = scenariosFile.models as Record<string, string>
@@ -113,6 +143,7 @@ async function runScenario(sc: any) {
     runs: { async report(r: any) { runs.push(r) } },
     verbose: false,
     features: { approvals: true },
+    writer: fakeWriter(sc, db, writes),
   })
   core.setWorkflows([{ id: 'f1', name: 'Fluxo', flow_data: (scenariosFile.flows as any)[sc.flow] }])
 
@@ -126,11 +157,15 @@ async function runScenario(sc: any) {
     try {
       const actor = step.actor ? actors[step.actor] : null
       if (step.op === 'event') result = await core.processEvent(step.table, step.type, step.row, null, actor)
-      else if (step.op === 'list') result = await core.approvalOp('approval_list', { view: step.view, countOnly: step.countOnly || undefined }, actor)
-      else if (step.op === 'decide') result = await core.approvalOp('approval_decide', { taskId: db.tasks[step.task]?.id, decision: step.decision, comment: step.comment }, actor)
+      else if (step.op === 'list') result = await core.approvalOp('approval_list', { view: step.view, countOnly: step.countOnly || undefined, taskId: step.taskId !== undefined ? db.tasks[step.taskId]?.id : undefined }, actor)
+      else if (step.op === 'decide') result = await core.approvalOp('approval_decide', { taskId: db.tasks[step.task]?.id, decision: step.decision, comment: step.comment, confirmConflict: step.confirm || undefined }, actor)
       else if (step.op === 'cancel') result = await core.approvalOp('approval_cancel', { taskId: db.tasks[step.task]?.id }, actor)
       else if (step.op === 'history') result = await core.approvalOp('approval_history', { table: step.table, pk: step.pk }, null)
-      else if (step.op === 'sync') result = await core.processSyncEvent(step.table, step.type, step.row, step.oldRow || null, actor)
+      else if (step.op === 'sync') {
+        const run = () => core.processSyncEvent(step.table, step.type, step.row, step.oldRow || null, actor)
+        result = await (step.unheld ? core.runUnheld(run) : run()) // unheld: só o app Node exportado (grava a alteração aprovada pela própria ação da tabela)
+      }
+      else if (step.op === 'intercept') result = await core.interceptWrite({ table: step.table, action: step.action, pk: step.pk, data: step.data }, actor)
       else if (step.op === 'write') await core.assertWriteAllowed(step.table, step.data || {}, step.id)
       else if (step.op === 'locks') result = await core.approvalOp('approval_locks', { table: step.table, pk: step.pk }, actor)
       else if (step.op === 'setRow') { for (const r of db.tables[step.table] || []) if (String(r.id) === String(step.id)) Object.assign(r, step.set) }
@@ -142,8 +177,10 @@ async function runScenario(sc: any) {
     const fail = (m: string) => failures.push(`${label}: ${m}`)
     if (ex.error !== undefined) { if (error !== ex.error) fail(`erro esperado "${ex.error}" e veio "${error}"`) }
     else if (error) fail(`erro inesperado: ${error}`)
-    if (ex.result) { const r = subset(ex.result, result, 'result'); if (r) fail(r) }
+    if (ex.result === null) { if (result !== null) fail(`resultado esperado vazio e veio ${JSON.stringify(result)}`) }
+    else if (ex.result) { const r = subset(ex.result, result, 'result'); if (r) fail(r) }
     if (ex.sync) { const r = subset(ex.sync, result, 'sync'); if (r) fail(r) }
+    if (ex.writes) { const r = subset(ex.writes, writes, 'writes'); if (r) fail(r) }
     if (ex.tableRows) for (const [t, rows] of Object.entries<any[]>(ex.tableRows)) { const r = subset(rows, db.tables[t], 'tableRows.' + t); if (r) fail(r) }
     if (ex.sent !== undefined && result?.sent !== ex.sent) fail(`lembretes enviados ${result?.sent} em vez de ${ex.sent}`)
     if (ex.count !== undefined && result?.count !== ex.count) fail(`contagem ${result?.count} em vez de ${ex.count}`)
@@ -187,6 +224,15 @@ async function runScenario(sc: any) {
 
 describe('núcleo do BPM: conformidade das aprovações', () => {
   for (const sc of scenariosFile.scenarios as any[]) {
+    it(sc.name, async () => {
+      expect(await runScenario(sc)).toEqual([])
+    })
+  }
+})
+
+// só do motor JavaScript (o mecanismo existe no app Node exportado; o app Java ainda não retém)
+describe('núcleo do BPM: aprovações (só JavaScript)', () => {
+  for (const sc of ((scenariosFile as any).jsOnlyScenarios || []) as any[]) {
     it(sc.name, async () => {
       expect(await runScenario(sc)).toEqual([])
     })

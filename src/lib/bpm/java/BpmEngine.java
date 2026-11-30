@@ -86,6 +86,8 @@ public class BpmEngine {
         public Map<String, Object> data = new LinkedHashMap<>();
         public String message;
         public String error;
+        /** Retido (nível 2): { taskId }. O chamador NÃO grava; a gravação acontece quando a tarefa for aprovada. */
+        public Map<String, Object> held;
         public int steps;
         public boolean loop;
     }
@@ -120,7 +122,7 @@ public class BpmEngine {
         if (ports == null || ports.db == null) throw new IllegalArgumentException("BpmEngine: a porta db é obrigatória.");
         if (ports.models == null) throw new IllegalArgumentException("BpmEngine: a porta models é obrigatória.");
         this.ports = ports;
-        this.hold = new BpmApprovalHold(new BpmApprovalHold.Host() {
+        BpmApprovalRetain.Host host = new BpmApprovalRetain.Host() {
             public boolean approvalsEnabled() { return ports.approvals; }
             public List<Map<String, Object>> query(String sql, List<Object> params) throws Exception { return executeQuery(sql, params); }
             public List<Map<String, Object>> queryIfExists(String sql, List<Object> params) throws Exception {
@@ -141,11 +143,20 @@ public class BpmEngine {
             public void processEvent(String table, String type, Map<String, Object> row, Map<String, Object> oldRow, Actor actor) { BpmEngine.this.processEvent(table, type, row, oldRow, actor); }
             public Map<String, List<String>> assignees(JsonNode nodeData) { return approvalAssignees(nodeData); }
             public String toJson(Object value) throws Exception { return mapper.writeValueAsString(value); }
-        });
+            public BpmPorts.Writer writer() { return ports.writer; }
+            public void addHistory(String taskId, String table, String recordPk, String event, Actor actor, String comment) throws Exception { addApprovalHistory(taskId, table, recordPk, event, actor, comment); }
+            public String resolveRecipients(JsonNode nodeData) throws Exception { return ports.recipients != null ? ports.recipients.resolveSystem(nodeData) : null; }
+            public void sendMail(String to, String subject, String body, String template) throws Exception { if (ports.mail != null) ports.mail.send(to, subject, body, template); }
+            public void logError(String message) { error(message); }
+        };
+        this.hold = new BpmApprovalHold(host);
+        this.retain = new BpmApprovalRetain(host);
     }
 
     /** Modo "gravar como pendente" (nível 1) e trava de edição do registro que aguarda aprovação. */
     private final BpmApprovalHold hold;
+    /** Modo "só gravar após aprovar" (nível 2, retenção): a proposta fica na tarefa e só é gravada na aprovação. */
+    private final BpmApprovalRetain retain;
 
     // ───────────────────────── utilidades ─────────────────────────
 
@@ -1246,6 +1257,22 @@ public class BpmEngine {
                 if (ctx == null || ctx.issues.size() == before) queueSuccessMessage(node, triggerTable, current);
                 queue.addAll(next(flowData, node, null));
             } else if ("approval".equals(type)) {
+                if ("hold".equals(str(node.path("data"), "approvalMode"))) {
+                    // "só gravar após aprovar": a alteração fica retida na tarefa e o chamador NÃO grava; o fluxo continua só depois da decisão
+                    BpmApprovalRetain.Kept kept = retain.request(node, triggerTable, current, actionType);
+                    SyncResult r = new SyncResult();
+                    r.data = current;
+                    if (kept.block != null) {
+                        r.success = false;
+                        r.error = kept.block;
+                        r.message = kept.block;
+                        return r;
+                    }
+                    r.held = mapOf("taskId", kept.taskId);
+                    r.message = kept.message;
+                    r.steps = MAX_STEPS - maxSteps;
+                    return r;
+                }
                 if ("pending".equals(str(node.path("data"), "approvalMode"))) {
                     // "gravar como pendente": a edição entra, menos o campo de estado, que fica "aguardando" até a decisão
                     BpmApprovalHold.Held held = hold.holdByState(node, triggerTable, current, actionType);
@@ -1372,6 +1399,8 @@ public class BpmEngine {
         oldRowCtx.set(oldRow);
         try {
             debug("[BPM-DEBUG] processEvent chamado: tableName=" + tableName + ", actionType=" + actionType);
+            // registro recém-criado: liga a ele a aprovação pedida em "Antes de criar" (modo "gravar como pendente"), que esperava a chave
+            if ("INSERT".equals(String.valueOf(actionType).toUpperCase())) hold.bindCreated(tableName, row, actor);
             List<UserMessage> messages = new ArrayList<>();
             for (Flow flow : workflows) {
                 JsonNode nodes = arr(flow.data, "nodes");
@@ -1457,6 +1486,13 @@ public class BpmEngine {
                         if (result == null) throw new IllegalStateException("fluxo síncrono sem resultado");
                         current = result.data;
                         if (result.message != null) message = result.message; // a última mensagem vale
+                        if (result.success && result.held != null) { // retido: nada mais roda nem é gravado
+                            SyncResult held = new SyncResult();
+                            held.data = current;
+                            held.held = result.held;
+                            held.message = message;
+                            return held;
+                        }
                         if (result.success && !done.isEmpty()) {
                             List<String> all = new ArrayList<>();
                             if (message != null && !message.isEmpty()) all.add(message);
@@ -1987,7 +2023,7 @@ public class BpmEngine {
         Map<String, Object> d = data == null ? new LinkedHashMap<>() : data;
         switch (action) {
             case "approval_list": return listApprovals(d, a);
-            case "approval_decide": return decideApproval(String.valueOf(d.get("taskId")), String.valueOf(d.get("decision")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a);
+            case "approval_decide": return decideApproval(String.valueOf(d.get("taskId")), String.valueOf(d.get("decision")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a, Boolean.TRUE.equals(d.get("confirmConflict")));
             case "approval_history": return approvalHistory(d.get("table") == null ? null : String.valueOf(d.get("table")), d.get("pk") == null ? null : String.valueOf(d.get("pk")));
             case "approval_admin_list": return adminListApprovals(d.get("status") == null ? null : String.valueOf(d.get("status")));
             case "approval_cancel": return cancelApproval(String.valueOf(d.get("taskId")), a);
@@ -2016,7 +2052,13 @@ public class BpmEngine {
                 Map<String, Object> t = normRow(rows.get(0));
                 boolean mine = approvalAllows(assigneesOf(t.get("assignees")), actor) || actor.id.equals(t.get("requested_by")) || actor.id.equals(t.get("decided_by"));
                 List<Object> out = new ArrayList<>();
-                if (mine) out.add(taskView(t, true));
+                if (mine) {
+                    Map<String, Object> full = taskView(t, true);
+                    // retida (nível 2): o que muda (valor de hoje contra o proposto) e o que mudou desde o pedido
+                    Map<String, Object> held = retain.detailOf(t);
+                    if (held != null) { full = new LinkedHashMap<>(full); full.put("hold", held); }
+                    out.add(full);
+                }
                 return mapOf("tasks", out);
             }
             if ("requested".equals(view) || "decided".equals(view)) {
@@ -2096,6 +2138,11 @@ public class BpmEngine {
      * "rejected" do bloco.
      */
     protected Map<String, Object> decideApproval(String taskId, String decision, String comment, Actor actor) throws Exception {
+        return decideApproval(taskId, decision, comment, actor, false);
+    }
+
+    /** confirmConflict: o aprovador viu o que mudou no registro (política "avisar o gerente" do nível 2) e confirma gravar por cima. */
+    protected Map<String, Object> decideApproval(String taskId, String decision, String comment, Actor actor, boolean confirmConflict) throws Exception {
         Actor a = cleanActor(actor);
         if (a == null) throw new IllegalStateException("Usuário não identificado.");
         if (!"approved".equals(decision) && !"rejected".equals(decision)) throw new IllegalArgumentException("Decisão inválida.");
@@ -2110,6 +2157,28 @@ public class BpmEngine {
         if (jsNumberOr0(task.get("allow_self")) == 0 && task.get("requested_by") != null && a.id.equals(task.get("requested_by"))) throw new IllegalStateException("Quem pediu a aprovação não pode aprová-la.");
 
         String note = comment == null || comment.isEmpty() ? null : clip(comment, 1000);
+        Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
+        // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão
+        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision)) {
+            BpmApprovalRetain.Outcome outcome = retain.resolveConflict(task, taskCtx, a, confirmConflict);
+            if (outcome != null && outcome.needsConfirm) {
+                Map<String, Object> need = new LinkedHashMap<>();
+                need.put("ok", false);
+                need.put("needsConfirm", true);
+                need.put("conflict", mapOf("fields", outcome.conflict.fields));
+                need.put("error", "O registro mudou desde o pedido. Confira o que mudou e confirme para gravar por cima.");
+                return need;
+            }
+            if (outcome != null && outcome.cancelled) {
+                Map<String, Object> cancelled = new LinkedHashMap<>();
+                cancelled.put("ok", true);
+                cancelled.put("resumed", false);
+                cancelled.put("cancelled", true);
+                cancelled.put("messages", new ArrayList<>());
+                cancelled.put("warning", outcome.warning);
+                return cancelled;
+            }
+        }
         String at = iso(java.time.Instant.now());
         String id = String.valueOf(task.get("id"));
         List<Object> up = new ArrayList<>();
@@ -2121,10 +2190,24 @@ public class BpmEngine {
         List<Map<String, Object>> chk = executeQuery("SELECT decided_by, decided_at FROM mb_approval_tasks WHERE id = " + ph(1), cp);
         Map<String, Object> check = chk.isEmpty() ? new LinkedHashMap<>() : normRow(chk.get(0));
         if (!a.id.equals(check.get("decided_by")) || !at.equals(check.get("decided_at"))) throw new IllegalStateException("Esta tarefa já foi decidida por outra pessoa.");
+
+        // retida (nível 2): aprovar grava a proposta (uma transação); se não gravar, a decisão é desfeita e a tarefa volta a pendente
+        List<BpmPorts.Written> heldResults = new ArrayList<>();
+        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision)) {
+            try {
+                heldResults = retain.apply(task, taskCtx, a);
+            } catch (Exception e) {
+                List<Object> rp = new ArrayList<>();
+                rp.add(id);
+                rp.add(a.id);
+                executeQuery("UPDATE mb_approval_tasks SET status = 'pending', decided_by = NULL, decided_by_name = NULL, decided_at = NULL, decision_comment = NULL WHERE id = " + ph(1) + " AND decided_by = " + ph(2), rp);
+                throw new IllegalStateException("Não foi possível gravar a alteração aprovada: " + e.getMessage());
+            }
+        }
         addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), decision, a, note);
+        if (!heldResults.isEmpty()) retain.emitEvents(task, heldResults, a);
 
         // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
-        Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
         String stateWarning = "pending".equals(taskCtx.get("mode")) ? hold.applyStateDecision(task, taskCtx, decision, a) : null;
 
         Flow flow = null;
@@ -2190,6 +2273,14 @@ public class BpmEngine {
         result.put("messages", msgs);
         if (stateWarning != null) result.put("warning", stateWarning);
         return result;
+    }
+
+    /**
+     * Nível 2, no Agente: a gravação que a tela faz logo depois do pedido ("create" | "update", com a chave, os dados ou as operações) vira a proposta da
+     * tarefa e NÃO é executada. check (opcional) confere as permissões de quem propõe. Devolve { taskId, message } quando reteve, ou null.
+     */
+    public Map<String, Object> interceptWrite(String table, String action, Object pk, Map<String, Object> data, List<Map<String, Object>> ops, BpmApprovalRetain.Check check, Actor actor) throws Exception {
+        return retain.interceptWrite(table, action, pk, data, ops, check, cleanActor(actor));
     }
 
     /** Antes de gravar (usado no Agente): barra a edição de um registro que aguarda aprovação. Lança o erro com a mensagem. */

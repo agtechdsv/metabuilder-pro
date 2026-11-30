@@ -201,7 +201,10 @@ export function javaBpmControllerParts(groupId: string, model: ModelNode, pkColu
   const table = bpmTableName(model.dbTable)
   const cols = [...new Set(model.fields.filter(f => !f.dbColumn.includes('.')).map(f => f.dbColumn))]
   const pk = pkColumns.length === 1 ? pkColumns[0] : null
+  // bloqueado pelo fluxo: 422 com a mensagem. Retido ("só gravar após aprovar"): nada é gravado. Hoje o app Java não tem como gravar depois da aprovação (o bloco
+  // falha fechado antes), mas se algum dia vier retido, o controlador NÃO grava
   const blocked = (v: string) => `        if (!${v}.success) return ResponseEntity.status(422).body(Map.of("message", ${v}.error));\n`
+    + `        if (${v}.held != null) return ResponseEntity.status(202).body(Map.of("message", ${v}.message == null ? "Enviado para aprovação." : ${v}.message));\n`
   return {
     imports: [
       `import ${groupId}.bpm.BpmEngine;`,
@@ -305,8 +308,8 @@ export async function countApprovals(): Promise<number> {
   }
 }
 
-export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string): Promise<Result<any>> {
-  return call('/api/bpm/approvals/decide', { taskId: id, decision, comment: typeof comment === 'string' ? comment : '' })
+export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string, confirmConflict?: boolean): Promise<Result<any>> {
+  return call('/api/bpm/approvals/decide', { taskId: id, decision, comment: typeof comment === 'string' ? comment : '', ...(confirmConflict === true ? { confirmConflict: true } : {}) })
 }
 
 export async function cancelApproval(id: string): Promise<Result<any>> {

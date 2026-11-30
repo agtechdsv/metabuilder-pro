@@ -339,11 +339,11 @@ export async function countApprovals(): Promise<number> {
   }
 }
 
-export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string): Promise<Result<any>> {
+export async function decideApproval(id: string, decision: 'approved' | 'rejected', comment?: string, confirmConflict?: boolean): Promise<Result<any>> {
   return run(async () => {
     if (decision !== 'approved' && decision !== 'rejected') throw new Error('Decisão inválida.')
     const text = typeof comment === 'string' ? comment.trim().slice(0, 1000) : ''
-    return getBpm().approvalOp('approval_decide', { taskId: taskId(id), decision, comment: text || undefined }, await needActor())
+    return getBpm().approvalOp('approval_decide', { taskId: taskId(id), decision, comment: text || undefined, ...(confirmConflict === true ? { confirmConflict: true } : {}) }, await needActor())
   })
 }
 
@@ -576,13 +576,24 @@ export default function TasksClient() {
     }
   }
 
-  async function decide(decision: 'approved' | 'rejected') {
+  async function decide(decision: 'approved' | 'rejected', confirmConflict = false) {
     if (!open) return
     setBusy(true)
     setModalError('')
-    const r = await decideApproval(open.id, decision, comment)
+    const r = await decideApproval(open.id, decision, comment, confirmConflict)
     setBusy(false)
     if (!r.ok) { setModalError(r.error); return }
+    // "só gravar após aprovar" com a política "avisar o gerente": o registro mudou desde o pedido; o painel já mostra o que mudou
+    if (r.data && r.data.needsConfirm) {
+      if (window.confirm('O registro mudou desde o pedido. Aprovar grava a proposta por cima do que está no banco. Confirmar?')) await decide(decision, true)
+      return
+    }
+    if (r.data && r.data.cancelled) {
+      setNotice(r.data.warning || 'Tarefa cancelada: o registro mudou durante a espera.')
+      setOpen(null)
+      load()
+      return
+    }
     const warning = r.data && r.data.warning ? ' ' + r.data.warning : ''
     setNotice((decision === 'approved' ? 'Aprovação registrada.' : 'Rejeição registrada.') + warning)
     setOpen(null)
@@ -668,6 +679,26 @@ export default function TasksClient() {
               </div>
               <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + ((STATUS[open.status] || STATUS.cancelled).cls)}>{(STATUS[open.status] || { label: open.status }).label}</span>
             </div>
+
+            {open.hold && (
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-2">{open.hold.action === 'create' ? 'Será criado' : open.hold.action === 'delete' ? 'Será excluído' : 'Será alterado'}</div>
+                {open.status === 'pending' && open.hold.conflict && (
+                  <div className="mb-2 rounded-xl bg-red-50 text-red-800 text-xs px-3 py-2">
+                    {open.hold.conflict.missing ? 'O registro não existe mais: aprovar cancela a tarefa.' : 'O registro mudou desde o pedido (' + open.hold.conflict.fields.join(', ') + ').' + (open.hold.conflictPolicy === 'notify' ? ' Aprovar grava por cima, com a sua confirmação.' : ' Aprovar cancela a tarefa e avisa quem pediu.')}
+                  </div>
+                )}
+                <div className="rounded-xl border border-neutral-100 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+                  {(open.hold.changes || []).map((c: any) => (
+                    <div key={c.field} className={'grid grid-cols-3 gap-3 px-3 py-2' + (c.conflict ? ' bg-red-50/60' : '')}>
+                      <span className="text-neutral-400 truncate">{c.field}</span>
+                      <span className="text-neutral-500 line-through break-words">{text(c.before)}</span>
+                      <span className="font-medium text-neutral-900 dark:text-neutral-100 break-words">{open.hold.action === 'delete' ? '' : text(c.after)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-2">Registro</div>

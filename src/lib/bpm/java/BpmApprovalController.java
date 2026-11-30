@@ -105,6 +105,7 @@ public class BpmApprovalController {
             if (c.length() > 1000) c = c.substring(0, 1000);
             if (!c.isEmpty()) d.put("comment", c);
         }
+        if (body.path("confirmConflict").asBoolean(false)) d.put("confirmConflict", true);
         return run(request, "approval_decide", d);
     }
 

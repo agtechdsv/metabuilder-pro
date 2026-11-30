@@ -327,6 +327,8 @@ const approvalSummary = (snapshot) => Object.entries(snapshot || {}).slice(0, 6)
 
 // modo "gravar como pendente" (nível 1) e trava de edição do registro que aguarda aprovação (módulo à parte, para o núcleo não crescer)
 const hold = require('./approvalHold')({ approvalAssignees, safeIdent, pkOfRow, parseJson })
+// modo "só gravar após aprovar" (nível 2, retenção): a proposta fica na tarefa e só é gravada na aprovação (módulo à parte)
+const retain = require('./approvalRetain')({ approvalAssignees, safeIdent, pkOfRow, parseJson })
 
 class BpmCore {
   constructor(ports) {
@@ -339,11 +341,21 @@ class BpmCore {
     this.runCtx = new AsyncLocalStorage()
     this.actorCtx = new AsyncLocalStorage() // quem agiu, durante o processamento de um evento
     this.oldRowCtx = new AsyncLocalStorage() // o registro como estava ANTES da edição (para regras "valor anterior" das condições)
+    this.unheldCtx = new AsyncLocalStorage() // dentro de runUnheld: os blocos "só gravar após aprovar" deixam passar (a gravação JÁ foi aprovada)
     this.workflows = []
     this.scheduledJobs = []
   }
 
   get dbType() { return this.ports.db.dialect }
+
+  /**
+   * Roda `fn` com os blocos "só gravar após aprovar" desligados. É como o app exportado grava a alteração aprovada pela PRÓPRIA ação da tabela (mesmas
+   * conversões e colunas permitidas) sem que o "Antes de..." peça a aprovação de novo.
+   */
+  runUnheld(fn) { return this.unheldCtx.run(true, fn) }
+
+  /** O ambiente sabe gravar DEPOIS da aprovação (porta `writer`)? Sem isso o modo "só gravar após aprovar" falha fechado. */
+  canApplyHeld() { return !!(this.ports.writer && typeof this.ports.writer.apply === 'function') }
 
   /** Os dados de um registro só vão para o log no modo detalhado (no exportado, são dados pessoais). */
   show(value) {
@@ -1743,7 +1755,11 @@ class BpmCore {
         if (!rows.length) return { tasks: [] }
         const t = await this.normRow(rows[0])
         const mine = approvalAllows(parseJson(t.assignees, {}), actor) || t.requested_by === actor.id || t.decided_by === actor.id
-        return { tasks: mine ? [this.taskView(t, true)] : [] }
+        if (!mine) return { tasks: [] }
+        const view = this.taskView(t, true)
+        // retida (nível 2): o que muda (valor de hoje contra o proposto) e o que mudou desde o pedido
+        const held = await retain.detailOf(this, t)
+        return { tasks: [held ? { ...view, hold: held } : view] }
       }
       if (view === 'requested' || view === 'decided') {
         const col = view === 'requested' ? 'requested_by' : 'decided_by'
@@ -1803,7 +1819,7 @@ class BpmCore {
    * Decisão do aprovador: confere quem é (sessão assinada), grava de forma atômica (só a primeira decisão vale) e RETOMA o fluxo
    * pela saída "approved" ou "rejected" do bloco.
    */
-  async decideApproval({ taskId, decision, comment, actor }) {
+  async decideApproval({ taskId, decision, comment, actor, confirmConflict }) {
     const a = cleanActor(actor)
     if (!a) throw new Error('Usuário não identificado.')
     if (decision !== 'approved' && decision !== 'rejected') throw new Error('Decisão inválida.')
@@ -1816,6 +1832,13 @@ class BpmCore {
     if (!Number(task.allow_self) && task.requested_by && task.requested_by === a.id) throw new Error('Quem pediu a aprovação não pode aprová-la.')
 
     const note = comment ? String(comment).slice(0, 1000) : null
+    const taskCtx = parseJson(task.ctx, {})
+    // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão
+    if (taskCtx.mode === 'hold' && decision === 'approved') {
+      const outcome = await retain.resolveConflict(this, task, taskCtx, a, confirmConflict === true)
+      if (outcome && outcome.needsConfirm) return { ok: false, needsConfirm: true, conflict: outcome.conflict, error: 'O registro mudou desde o pedido. Confira o que mudou e confirme para gravar por cima.' }
+      if (outcome && outcome.cancelled) return { ok: true, resumed: false, cancelled: true, messages: [], warning: outcome.warning }
+    }
     const at = new Date().toISOString()
     await this.executeQuery(
       `UPDATE mb_approval_tasks SET status = ${this.ph(1)}, decided_by = ${this.ph(2)}, decided_by_name = ${this.ph(3)}, decided_at = ${this.ph(4)}, decision_comment = ${this.ph(5)} WHERE id = ${this.ph(6)} AND status = 'pending'`,
@@ -1824,10 +1847,24 @@ class BpmCore {
     // gravação atômica: se outra pessoa decidiu no mesmo instante, a linha não é a nossa
     const check = await this.normRow((await this.executeQuery(`SELECT decided_by, decided_at FROM mb_approval_tasks WHERE id = ${this.ph(1)}`, [task.id]))[0])
     if (check.decided_by !== a.id || check.decided_at !== at) throw new Error('Esta tarefa já foi decidida por outra pessoa.')
+
+    // retida (nível 2): aprovar grava a proposta (uma transação); se não gravar, a decisão é desfeita e a tarefa volta a pendente
+    let heldResults = []
+    if (taskCtx.mode === 'hold' && decision === 'approved') {
+      try {
+        heldResults = await retain.apply(this, task, taskCtx, a)
+      } catch (e) {
+        await this.executeQuery(
+          `UPDATE mb_approval_tasks SET status = 'pending', decided_by = NULL, decided_by_name = NULL, decided_at = NULL, decision_comment = NULL WHERE id = ${this.ph(1)} AND decided_by = ${this.ph(2)}`,
+          [task.id, a.id],
+        )
+        throw new Error(`Não foi possível gravar a alteração aprovada: ${e && e.message ? e.message : e}`)
+      }
+    }
     await this.addApprovalHistory(task, decision, a, note)
+    if (heldResults.length) await retain.emitEvents(this, task, heldResults, a)
 
     // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
-    const taskCtx = parseJson(task.ctx, {})
     const stateWarning = taskCtx.mode === 'pending' ? await hold.applyStateDecision(this, task, taskCtx, decision, a) : null
     const withWarning = (r) => (stateWarning ? { ...r, warning: [stateWarning, r.warning].filter(Boolean).join(' ') } : r)
 
@@ -1864,6 +1901,14 @@ class BpmCore {
     return o
   }
 
+  /**
+   * Agente, nível 2: a gravação que a tela faz logo depois do pedido (`w` = { table, action: 'create' | 'update', pk?, data?, ops? }) vira a proposta da
+   * tarefa e NÃO é executada. Devolve { taskId, message } quando reteve, ou null (gravação normal).
+   */
+  async interceptWrite(w, actor) {
+    return await retain.interceptWrite(this, w, cleanActor(actor))
+  }
+
   /** Antes de gravar (Agente): barra a edição de um registro que aguarda aprovação (veja approvalHold.checkWrite). Lança o erro com a mensagem. */
   async assertWriteAllowed(table, row, pk) {
     const message = await hold.checkWrite(this, table, row, pk)
@@ -1877,6 +1922,9 @@ class BpmCore {
 
   async _processEvent(tableName, actionType, rowData, oldRow = null) {
     this.log.debug(`[BPM-DEBUG] processEvent chamado: tableName=${tableName}, actionType=${actionType}`)
+
+    // registro recém-criado: liga a ele a aprovação pedida em "Antes de criar" (modo "gravar como pendente"), que esperava a chave
+    if (String(actionType).toUpperCase() === 'INSERT') await hold.bindCreated(this, tableName, rowData, this.actorCtx.getStore())
 
     const messages = []
     if (!this.workflows || this.workflows.length === 0) {
@@ -2061,6 +2109,20 @@ class BpmCore {
         }
       }
       else if (currentNode.type === 'approval') {
+        if (currentNode.data && currentNode.data.approvalMode === 'hold' && this.unheldCtx.getStore()) {
+          // gravação já aprovada (runUnheld): o bloco não segura de novo, o fluxo segue
+          for (const edge of flowData.edges.filter(e => e.source === currentNode.id)) {
+            const targetNode = flowData.nodes.find(n => n.id === edge.target)
+            if (targetNode) queue.push(targetNode)
+          }
+          continue
+        }
+        if (currentNode.data && currentNode.data.approvalMode === 'hold') {
+          // "só gravar após aprovar": a alteração fica retida na tarefa e o chamador NÃO grava; o fluxo continua só depois da decisão
+          const kept = await retain.request(this, currentNode, triggerTable, currentData, actionType)
+          if (kept.block) return { success: false, data: currentData, error: kept.block, message: kept.block }
+          return { success: true, data: currentData, held: kept.held, message: kept.message, steps: MAX_STEPS - maxSteps, loop: false }
+        }
         if (currentNode.data && currentNode.data.approvalMode === 'pending') {
           // "gravar como pendente": a edição entra, menos o campo de estado, que fica "aguardando" até a decisão
           const held = await hold.holdByState(this, currentNode, triggerTable, currentData, actionType)
@@ -2138,6 +2200,7 @@ class BpmCore {
             if (!result) throw new Error('fluxo síncrono sem resultado')
             currentData = result.data
             if (result.message) message = result.message // Last message wins
+            if (result.success && result.held) return { success: true, data: currentData, held: result.held, message, error: null } // retido: nada mais roda nem é gravado
             if (result.success && doneMessages && doneMessages.length) message = [message, ...doneMessages.map(m => m.text)].filter(Boolean).join('\n')
             if (!result.success) {
               this.log.error('[BPM] Fluxo SÍNCRONO bloqueou a ação!')

@@ -3,8 +3,9 @@
 /**
  * Aguardar aprovação: modo "gravar como pendente" (nível 1) e trava de edição/exclusão do registro enquanto aguarda.
  *
- * Nível 1 (só em "Antes de editar"): a edição entra no banco, MENOS o campo de estado: ele grava o valor "enquanto aguarda" (ex.: "Aguardando aprovação")
- * e a tarefa guarda o valor pedido e o anterior. Aprovar aplica o valor pedido; rejeitar devolve o anterior (ou o valor de rejeição do bloco).
+ * Nível 1 (em "Antes de editar" e "Antes de criar"): a gravação entra no banco, MENOS o campo de estado: ele grava o valor "enquanto aguarda"
+ * (ex.: "Aguardando aprovação") e a tarefa guarda o valor pedido e o anterior. Em "Antes de criar" o registro ainda não existe: a tarefa nasce sem
+ * chave (`awaitingKey`) e é ligada ao registro assim que ele é gravado (`bindCreated`, chamado no evento depois de criar). Aprovar aplica o valor pedido; rejeitar devolve o anterior (ou o valor de rejeição do bloco).
  * Os valores ficam no `ctx` da tarefa (JSON): nenhuma coluna nova no banco do cliente.
  *
  * Trava: com uma tarefa pendente (modo "pendente", com `lockEdits` ligado), editar ou excluir o registro é barrado ("Antes de editar/excluir" nos
@@ -12,6 +13,9 @@
  *
  * É um módulo à parte do núcleo (cli/bpmCore.js) para ele não crescer: recebe as funções de apoio do núcleo por `deps`.
  */
+/** Quanto tempo a tarefa de "Antes de criar" espera a chave do registro (a gravação vem logo depois do pedido). */
+const AWAITING_KEY_MS = 10 * 60 * 1000
+
 module.exports = function approvalHold(deps) {
   const { approvalAssignees, safeIdent, pkOfRow, parseJson } = deps
 
@@ -56,24 +60,32 @@ module.exports = function approvalHold(deps) {
     const d = (node && node.data) || {}
     const fail = (why) => ({ block: `Aprovação mal configurada: ${why}. A alteração não foi salva.` })
     if (!core.approvalsEnabled()) return fail('este ambiente não tem aprovações')
-    if (String(actionType).toUpperCase() !== 'BEFORE_UPDATE') return fail('o modo "gravar como pendente" só vale em "Antes de editar"')
+    const type = String(actionType).toUpperCase()
+    const isCreate = type === 'BEFORE_INSERT'
+    if (type !== 'BEFORE_UPDATE' && !isCreate) return fail('o modo "gravar como pendente" só vale em "Antes de editar" e "Antes de criar"')
     const field = safeIdent(d.approvalStateField)
     const pendingValue = has(d.approvalPendingValue) ? String(d.approvalPendingValue) : ''
     if (!field || !pendingValue) return fail('informe o campo de estado e o valor enquanto aguarda')
     const assignees = approvalAssignees(d)
     if (assignees.users.length === 0 && assignees.groups.length === 0) return fail('escolha quem aprova')
-    const pk = pkOfRow(data)
-    if (pk === null || pk === undefined) return fail('o registro não tem chave')
+    const rejectValue = has(d.approvalRejectValue) ? String(d.approvalRejectValue) : null
+    // registro novo não tem valor anterior: sem um valor de rejeição, rejeitar deixaria o campo vazio (pode violar a regra do banco)
+    if (isCreate && rejectValue === null) return fail('em "Antes de criar" informe o valor se for rejeitado (o registro novo não tem valor anterior)')
+    const pk = isCreate ? null : pkOfRow(data)
+    if (!isCreate && (pk === null || pk === undefined)) return fail('o registro não tem chave')
 
-    // o registro como está no banco AGORA é o anterior (a edição ainda não foi gravada)
-    const rows = await core.executeQuery(`SELECT * FROM "${safeIdent(table)}" WHERE ${core.idCol()} = ${core.ph(1)} ${core.limitSql(1)}`, [core.rowField(data, 'id')])
-    const previous = rows.length ? core.rowField(await core.normRowKeepCase(rows[0]), field) : undefined
+    // edição: o registro como está no banco AGORA é o anterior (a edição ainda não foi gravada). Criação: não há anterior
+    let previous
+    if (!isCreate) {
+      const rows = await core.executeQuery(`SELECT * FROM "${safeIdent(table)}" WHERE ${core.idCol()} = ${core.ph(1)} ${core.limitSql(1)}`, [core.rowField(data, 'id')])
+      previous = rows.length ? core.rowField(await core.normRowKeepCase(rows[0]), field) : undefined
+    }
     const sent = core.rowField(data, field)
     const requested = sent === undefined ? previous : sent
     const swapped = { ...data, [field]: pendingValue }
 
     // já aguarda (trava desligada e a pessoa edita de novo): mantém o estado pendente e não abre outra tarefa
-    if ((await activeLocks(core, table, true)).some((l) => l.recordPk === pk && l.ctx.stateField === field)) {
+    if (!isCreate && (await activeLocks(core, table, true)).some((l) => l.recordPk === pk && l.ctx.stateField === field)) {
       return { data: swapped, message: 'Este registro já aguarda aprovação.' }
     }
 
@@ -81,14 +93,64 @@ module.exports = function approvalHold(deps) {
       mode: 'pending', stateField: field, pendingValue,
       requestedValue: requested === undefined ? null : requested,
       previousValue: previous === undefined ? null : previous,
-      rejectValue: has(d.approvalRejectValue) ? String(d.approvalRejectValue) : null,
+      rejectValue,
       lockEdits: d.approvalLockEdits !== false,
       // a gravação que vem logo depois deste "Antes de editar" (com o valor "aguardando") passa UMA vez pela trava de escrita do Agente
-      awaitingSave: true,
+      awaitingSave: !isCreate,
+      // criação: a tarefa será ligada ao registro quando ele existir; a assinatura ajuda a reconhecê-lo se houver mais de uma criação ao mesmo tempo
+      ...(isCreate ? { awaitingKey: true, createSig: createSignature(core, data, field) } : {}),
     }
     const made = await core.requestApproval(node, table, { ...data, [field]: requested }, extraCtx)
     if (!made) return fail('não foi possível pedir a aprovação')
     return { data: swapped, message: has(d.approvalHoldMessage) ? String(d.approvalHoldMessage) : `Enviado para aprovação. O campo ${field} ficou como "${pendingValue}" até a decisão.` }
+  }
+
+  /** Valores simples que o usuário mandou (menos o campo de estado e os detalhes): servem para reconhecer o registro criado. */
+  function createSignature(core, data, stateField) {
+    const sig = {}
+    for (const [k, v] of Object.entries(data || {})) {
+      if (Object.keys(sig).length >= 12) break
+      if (k.startsWith('_') || k.toLowerCase() === String(stateField).toLowerCase() || v === null || v === undefined || typeof v === 'object') continue
+      sig[k] = v
+    }
+    return sig
+  }
+
+  /**
+   * Depois de criar (evento INSERT): liga ao registro novo a tarefa de "Antes de criar" que estava esperando a chave. Só considera tarefas do mesmo
+   * pedinte, da mesma tabela e recentes; com mais de uma candidata, escolhe a que bate com os valores gravados. Nunca lança (não pode derrubar a criação).
+   */
+  async function bindCreated(core, table, row, actor) {
+    try {
+      if (!core.approvalsEnabled()) return
+      const pk = pkOfRow(row)
+      if (pk === null || pk === undefined) return
+      const rows = await core.approvalRead(
+        () => core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND table_name = ${core.ph(1)} AND record_pk IS NULL ORDER BY created_at DESC ${core.limitSql(20)}`, [String(table)]),
+        [],
+      )
+      const limit = Date.now() - AWAITING_KEY_MS
+      const candidates = []
+      for (const r of rows) {
+        const t = await core.normRow(r)
+        const ctx = parseJson(t.ctx, {})
+        if (ctx.mode !== 'pending' || !ctx.awaitingKey) continue
+        if (has(t.record_pk)) continue // já ligada a um registro
+        if (new Date(t.created_at).getTime() < limit) continue
+        if (actor && actor.id && t.requested_by && String(actor.id) !== String(t.requested_by)) continue
+        candidates.push({ id: t.id, ctx })
+      }
+      const matches = (c) => Object.entries(c.ctx.createSig || {}).every(([k, v]) => core.sameValue(core.rowField(row, k), v))
+      const chosen = candidates.length === 1 ? candidates[0] : candidates.find(matches)
+      if (!chosen) return
+      const ctx = { ...chosen.ctx, awaitingKey: false }
+      delete ctx.createSig
+      const done = await core.executeQuery(`UPDATE mb_approval_tasks SET record_pk = ${core.ph(1)}, ctx = ${core.ph(2)} WHERE id = ${core.ph(3)} AND record_pk IS NULL`, [pk, JSON.stringify(ctx), chosen.id])
+      await core.executeQuery(`UPDATE mb_approval_history SET record_pk = ${core.ph(1)} WHERE task_id = ${core.ph(2)}`, [pk, chosen.id])
+      return done
+    } catch (e) {
+      core.log.error(`[BPM] Não foi possível ligar a aprovação ao registro criado: ${e && e.message ? e.message : e}`)
+    }
   }
 
   /**
@@ -147,5 +209,5 @@ module.exports = function approvalHold(deps) {
     }
   }
 
-  return { activeLocks, lockFor, lockMessage, holdByState, applyStateDecision, listLocks, checkWrite }
+  return { activeLocks, lockFor, lockMessage, holdByState, applyStateDecision, listLocks, checkWrite, bindCreated }
 }

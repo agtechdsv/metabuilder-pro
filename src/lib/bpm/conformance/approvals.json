@@ -462,6 +462,255 @@
           "target": "log"
         }
       ]
+    },
+    "hold_create": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "c",
+          "type": "condition",
+          "data": {
+            "conditionGroups": [
+              {
+                "logic": "AND",
+                "rules": [
+                  {
+                    "field": "status",
+                    "operator": "==",
+                    "value": "Aprovado"
+                  },
+                  {
+                    "field": "total",
+                    "operator": ">",
+                    "value": "50000"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
+            "approvalMode": "pending",
+            "approvalStateField": "status",
+            "approvalPendingValue": "Aguardando aprovação",
+            "approvalRejectValue": "Recusado"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "c"
+        },
+        {
+          "source": "c",
+          "target": "ap",
+          "sourceHandle": "true"
+        }
+      ]
+    },
+    "hold_create_sem_rejeicao": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "c",
+          "type": "condition",
+          "data": {
+            "conditionGroups": [
+              {
+                "logic": "AND",
+                "rules": [
+                  {
+                    "field": "status",
+                    "operator": "==",
+                    "value": "Aprovado"
+                  },
+                  {
+                    "field": "total",
+                    "operator": ">",
+                    "value": "50000"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
+            "approvalMode": "pending",
+            "approvalStateField": "status",
+            "approvalPendingValue": "Aguardando aprovação"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "c"
+        },
+        {
+          "source": "c",
+          "target": "ap",
+          "sourceHandle": "true"
+        }
+      ]
+    },
+    "reter_editar": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_UPDATE"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Alteração em pedidos",
+            "approvalMode": "hold"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        }
+      ]
+    },
+    "reter_editar_avisar": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_UPDATE"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Alteração em pedidos",
+            "approvalMode": "hold",
+            "approvalLockEdits": false,
+            "approvalConflictPolicy": "notify"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        }
+      ]
+    },
+    "reter_criar": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Alteração em pedidos",
+            "approvalMode": "hold"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        }
+      ]
+    },
+    "reter_excluir": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_DELETE"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Alteração em pedidos",
+            "approvalMode": "hold"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -1794,6 +2043,1614 @@
                 }
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 1 em \"Antes de criar\": o registro nasce \"aguardando\", a tarefa é ligada à chave depois de criar e aprovar aplica o estado pedido",
+      "dialect": "postgres",
+      "flow": "hold_create",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 31,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "Acme"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Aprovado",
+            "total": 62000,
+            "cliente": "Acme"
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "data": {
+                "status": "Aguardando aprovação",
+                "total": 62000,
+                "cliente": "Acme"
+              },
+              "message": "Enviado para aprovação. O campo status ficou como \"Aguardando aprovação\" até a decisão."
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "table_name": "pedidos",
+                "ctx": {
+                  "mode": "pending",
+                  "stateField": "status",
+                  "pendingValue": "Aguardando aprovação",
+                  "requestedValue": "Aprovado",
+                  "previousValue": null,
+                  "rejectValue": "Recusado",
+                  "awaitingKey": true
+                }
+              }
+            ],
+            "events": [
+              "requested"
+            ]
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 31,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "Acme"
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending",
+                "record_pk": "31",
+                "ctx": {
+                  "mode": "pending",
+                  "awaitingKey": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "locks",
+          "table": "pedidos",
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "locks": [
+                {
+                  "pk": "31",
+                  "canCancel": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "comment": "ok",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 31,
+                  "status": "Aprovado"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 1 em \"Antes de criar\": rejeitar aplica o valor de rejeição configurado",
+      "dialect": "postgres",
+      "flow": "hold_create",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 32,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "Beta"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Aprovado",
+            "total": 62000,
+            "cliente": "Beta"
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 32,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "Beta"
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "record_pk": "32"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "rejected",
+          "comment": "não",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "rejected"
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 32,
+                  "status": "Recusado"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 1 em \"Antes de criar\" sem valor de rejeição falha fechada: bloqueia e não cria tarefa",
+      "dialect": "postgres",
+      "flow": "hold_create_sem_rejeicao",
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Aprovado",
+            "total": 62000,
+            "cliente": "Acme"
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": false,
+              "error": "Aprovação mal configurada: em \"Antes de criar\" informe o valor se for rejeitado (o registro novo não tem valor anterior). A alteração não foi salva."
+            },
+            "tasks": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 1 em \"Antes de criar\": duas criações ao mesmo tempo do mesmo usuário, cada tarefa é ligada ao seu registro (pela assinatura dos valores)",
+      "dialect": "postgres",
+      "flow": "hold_create",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 41,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "A"
+          },
+          {
+            "id": 42,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "B"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Aprovado",
+            "total": 62000,
+            "cliente": "A"
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Aprovado",
+            "total": 62000,
+            "cliente": "B"
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              },
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 42,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "B"
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "record_pk": null,
+                "ctx": {
+                  "awaitingKey": true
+                }
+              },
+              {
+                "record_pk": "42",
+                "ctx": {
+                  "awaitingKey": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 41,
+            "status": "Aguardando aprovação",
+            "total": 62000,
+            "cliente": "A"
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "record_pk": "41",
+                "ctx": {
+                  "awaitingKey": false
+                }
+              },
+              {
+                "record_pk": "42"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 (reter) em \"Antes de editar\": nada é gravado, a proposta e o valor de antes ficam na tarefa, o registro trava e aprovar grava a proposta",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação.",
+              "data": {
+                "id": 9,
+                "status": "Aprovado",
+                "total": 62000
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "table_name": "pedidos",
+                "record_pk": "9",
+                "title": "Alteração em pedidos",
+                "ctx": {
+                  "mode": "hold",
+                  "action": "update",
+                  "proposal": {
+                    "id": 9,
+                    "status": "Aprovado",
+                    "total": 62000
+                  },
+                  "baseline": {
+                    "id": 9,
+                    "status": "Em análise",
+                    "total": 100
+                  },
+                  "lockEdits": true,
+                  "conflictPolicy": "cancel",
+                  "conflictScope": "proposal"
+                }
+              }
+            ],
+            "events": [
+              "requested"
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Em análise",
+                  "total": 100
+                }
+              ]
+            },
+            "writes": [],
+            "mails": [
+              {
+                "to": "gerente@exemplo.com",
+                "template": "modern",
+                "subjectStarts": "Aprovação pendente: Alteração em pedidos"
+              }
+            ]
+          }
+        },
+        {
+          "op": "write",
+          "table": "pedidos",
+          "id": "9",
+          "data": {
+            "total": 1
+          },
+          "actor": "ana",
+          "expect": {
+            "error": "Este registro aguarda aprovação (pedido por Ana) e não pode ser alterado até a decisão."
+          }
+        },
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 5
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": false,
+              "error": "Este registro aguarda aprovação (pedido por Ana) e não pode ser alterado até a decisão."
+            }
+          }
+        },
+        {
+          "op": "locks",
+          "table": "pedidos",
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "locks": [
+                {
+                  "pk": "9",
+                  "canCancel": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "comment": "ok",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [
+              {
+                "action": "update",
+                "table": "pedidos",
+                "pk": "9",
+                "proposal": {
+                  "id": 9,
+                  "status": "Aprovado",
+                  "total": 62000
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Aprovado",
+                  "total": 62000
+                }
+              ]
+            },
+            "events": [
+              "requested",
+              "approved"
+            ]
+          }
+        },
+        {
+          "op": "locks",
+          "table": "pedidos",
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "locks": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2: rejeitar descarta a proposta (nada é gravado)",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "rejected",
+          "comment": "não",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "rejected"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Em análise",
+                  "total": 100
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2: se o registro mudou durante a espera (política \"cancelar\"), a tarefa é cancelada, nada é gravado e quem pediu é avisado",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "setRow",
+          "table": "pedidos",
+          "id": 9,
+          "set": {
+            "status": "Cancelado"
+          },
+          "expect": {}
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "comment": "ok",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "cancelled": true,
+              "warning": "Tarefa cancelada: o registro mudou durante a espera (status). A alteração não foi gravada."
+            },
+            "tasks": [
+              {
+                "status": "cancelled"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Cancelado",
+                  "total": 100
+                }
+              ]
+            },
+            "events": [
+              "requested",
+              "cancelled"
+            ],
+            "mails": [
+              {
+                "to": "gerente@exemplo.com",
+                "template": "modern",
+                "subjectStarts": "Aprovação cancelada: Alteração em pedidos"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2: política \"avisar o gerente\": mostra o que mudou e só grava por cima depois da confirmação (a trava desligada deixa editar)",
+      "dialect": "postgres",
+      "flow": "reter_editar_avisar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "lockEdits": false,
+                  "conflictPolicy": "notify"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "write",
+          "table": "pedidos",
+          "id": "9",
+          "data": {
+            "total": 1
+          },
+          "actor": "ana",
+          "expect": {}
+        },
+        {
+          "op": "setRow",
+          "table": "pedidos",
+          "id": 9,
+          "set": {
+            "status": "Cancelado"
+          },
+          "expect": {}
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": false,
+              "needsConfirm": true,
+              "conflict": {
+                "fields": [
+                  "status"
+                ]
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Cancelado"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "confirm": true,
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [
+              {
+                "action": "update",
+                "pk": "9"
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Aprovado",
+                  "total": 62000
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 em \"Antes de criar\": o registro só nasce na aprovação",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Novo",
+            "total": 10
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação."
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "mode": "hold",
+                  "action": "create",
+                  "proposal": {
+                    "status": "Novo",
+                    "total": 10
+                  }
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": []
+            },
+            "writes": []
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "writes": [
+              {
+                "action": "create",
+                "table": "pedidos",
+                "proposal": {
+                  "status": "Novo",
+                  "total": 10
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 100,
+                  "status": "Novo",
+                  "total": 10
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 em \"Antes de excluir\": o registro só é excluído na aprovação",
+      "dialect": "postgres",
+      "flow": "reter_excluir",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_DELETE",
+          "row": {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação."
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "record_pk": "9",
+                "ctx": {
+                  "mode": "hold",
+                  "action": "delete"
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "writes": [
+              {
+                "action": "delete",
+                "table": "pedidos",
+                "pk": "9"
+              }
+            ],
+            "tableRows": {
+              "pedidos": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2: se a gravação falha na aprovação, a decisão é desfeita (a tarefa volta a pendente) e o erro é dito",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {
+        "fail": true
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Não foi possível gravar a alteração aprovada: falha do banco",
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ],
+            "events": [
+              "requested"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 sem como gravar depois da aprovação (ambiente sem a porta) falha fechada: bloqueia e não cria tarefa",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": false,
+              "error": "Aprovação mal configurada: este ambiente não consegue gravar depois da aprovação. A alteração não foi salva."
+            },
+            "tasks": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 no Agente: a gravação que a tela faz depois do pedido é capturada (uma vez, só de quem pediu) e aprovar a executa",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {
+        "needsOps": true
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "awaitingOps": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Não foi possível gravar a alteração aprovada: A gravação deste pedido não chegou ao Agente (a tela fechou antes de salvar). Rejeite a tarefa e peça para refazer.",
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ],
+            "writes": []
+          }
+        },
+        {
+          "op": "intercept",
+          "table": "pedidos",
+          "action": "update",
+          "pk": 9,
+          "data": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "gil",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "op": "intercept",
+          "table": "pedidos",
+          "action": "update",
+          "pk": 8,
+          "data": {
+            "id": 8
+          },
+          "actor": "ana",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "op": "intercept",
+          "table": "pedidos",
+          "action": "update",
+          "pk": 9,
+          "data": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação."
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "ops": [
+                    {
+                      "ref": "m0",
+                      "action": "update",
+                      "table": "pedidos",
+                      "idColumn": "id",
+                      "idValue": 9,
+                      "data": {
+                        "id": 9,
+                        "status": "Aprovado",
+                        "total": 62000
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Em análise",
+                  "total": 100
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "intercept",
+          "table": "pedidos",
+          "action": "update",
+          "pk": 9,
+          "data": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [
+              {
+                "action": "update",
+                "pk": "9",
+                "ops": [
+                  {
+                    "ref": "m0",
+                    "action": "update",
+                    "idColumn": "id",
+                    "idValue": 9
+                  }
+                ]
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 9,
+                  "status": "Aprovado",
+                  "total": 62000
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 no Agente: a exclusão retida já guarda a operação (não espera a tela)",
+      "dialect": "postgres",
+      "flow": "reter_excluir",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {
+        "needsOps": true
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_DELETE",
+          "row": {
+            "id": 9
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "action": "delete",
+                  "ops": [
+                    {
+                      "ref": "m0",
+                      "action": "delete",
+                      "table": "pedidos",
+                      "idColumn": "id",
+                      "idValue": "9"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "writes": [
+              {
+                "action": "delete",
+                "pk": "9"
+              }
+            ],
+            "tableRows": {
+              "pedidos": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "detalhe da tarefa retida (editar): mostra valor de hoje contra o proposto e marca o campo que mudou desde o pedido",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "setRow",
+          "table": "pedidos",
+          "id": 9,
+          "set": {
+            "status": "Cancelado"
+          },
+          "expect": {}
+        },
+        {
+          "op": "list",
+          "taskId": 0,
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "tasks": [
+                {
+                  "hold": {
+                    "kind": "hold",
+                    "action": "update",
+                    "conflictPolicy": "cancel",
+                    "awaitingOps": false,
+                    "details": [],
+                    "changes": [
+                      {
+                        "field": "status",
+                        "before": "Cancelado",
+                        "after": "Aprovado",
+                        "conflict": true
+                      },
+                      {
+                        "field": "total",
+                        "before": 100,
+                        "after": 62000,
+                        "conflict": false
+                      }
+                    ],
+                    "conflict": {
+                      "fields": [
+                        "status"
+                      ],
+                      "missing": false
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "detalhe da tarefa retida (criar): lista os campos propostos e conta os itens por tabela, inclusive subitens",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "actor": "ana",
+          "row": {
+            "status": "Novo",
+            "total": 10,
+            "_details": [
+              {
+                "model_name": "pedido_itens",
+                "produto": "A",
+                "_details": [
+                  {
+                    "model_name": "item_lotes",
+                    "lote": "L1"
+                  }
+                ]
+              },
+              {
+                "model_name": "pedido_itens",
+                "produto": "B"
+              }
+            ]
+          },
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "list",
+          "taskId": 0,
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "tasks": [
+                {
+                  "hold": {
+                    "kind": "hold",
+                    "action": "create",
+                    "conflictPolicy": "cancel",
+                    "awaitingOps": false,
+                    "changes": [
+                      {
+                        "field": "status",
+                        "before": null,
+                        "after": "Novo",
+                        "conflict": false
+                      },
+                      {
+                        "field": "total",
+                        "before": null,
+                        "after": 10,
+                        "conflict": false
+                      }
+                    ],
+                    "details": [
+                      {
+                        "table": "pedido_itens",
+                        "count": 2
+                      },
+                      {
+                        "table": "item_lotes",
+                        "count": 1
+                      }
+                    ],
+                    "conflict": null
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "detalhe da tarefa retida (excluir): mostra o registro que será excluído",
+      "dialect": "postgres",
+      "flow": "reter_excluir",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_DELETE",
+          "row": {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "list",
+          "taskId": 0,
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "tasks": [
+                {
+                  "hold": {
+                    "kind": "hold",
+                    "action": "delete",
+                    "conflictPolicy": "cancel",
+                    "awaitingOps": false,
+                    "details": [],
+                    "conflict": null,
+                    "changes": [
+                      {
+                        "field": "id",
+                        "before": 9,
+                        "after": null,
+                        "conflict": false
+                      },
+                      {
+                        "field": "status",
+                        "before": "Em análise",
+                        "after": null,
+                        "conflict": false
+                      },
+                      {
+                        "field": "total",
+                        "before": 100,
+                        "after": null,
+                        "conflict": false
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "jsOnlyScenarios": [
+    {
+      "name": "nível 2: dentro de runUnheld o bloco não retém (a gravação já foi aprovada) e o fluxo segue; fora dele, retém",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "gil",
+          "unheld": true,
+          "expect": {
+            "sync": {
+              "success": true,
+              "data": {
+                "status": "Aprovado"
+              }
+            },
+            "tasks": []
+          }
+        },
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "gil",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
           }
         }
       ]

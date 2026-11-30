@@ -144,6 +144,33 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     expect(plain.files.has('components/ApprovalLockBanner.tsx')).toBe(false)
   })
 
+  it('"só gravar após aprovar": o runtime grava a alteração aprovada pela ação da tabela e os ganchos não gravam quando o fluxo retém', async () => {
+    const { files } = await build('postgres', [APPROVAL_FLOW])
+    const rt = files.get('lib/bpm/runtime.ts')!
+    expect(rt).toMatch(/"pedidos": \{ load: \(\) => import\("@\/app\/actions\/\w+"\), model: "\w+" \}/)
+    expect(rt).toContain('writer: { apply: applyHeld }')
+    expect(rt).toContain('getBpm().runUnheld(')
+    // quem pediu (a sessão) entra no pedido do "Antes de..."
+    expect(rt).toContain("const actor = await approvalActor().catch(() => null)")
+    expect(rt).toContain('held: r.held || null')
+    expect(syntaxErrors(rt, 'runtime.ts')).toEqual([])
+    const hooked = [...files.entries()].filter(([p, c]) => p.startsWith('app/actions/') && c.includes('__bpmHeld'))
+    expect(hooked.length).toBeGreaterThan(0)
+    for (const [p, c] of hooked) {
+      expect(c, p).toContain('if (b.held) return { __bpmHeld:')
+      expect(c, p).toContain('held: true')
+      expect(syntaxErrors(c, p), p).toEqual([])
+    }
+    const forms = [...files.entries()].filter(([, c]) => c.includes('created.__bpmHeld'))
+    expect(forms.length).toBeGreaterThan(0)
+    for (const [p, c] of forms) expect(syntaxErrors(c, p), p).toEqual([])
+
+    // sem aprovação: o runtime não tem a porta de gravar depois da aprovação (um bloco nesse modo falha fechado; os ganchos só checam `held`, que nunca vem)
+    const plain = await build('postgres', [PLAIN_FLOW])
+    expect(plain.files.get('lib/bpm/runtime.ts')).not.toContain('HELD_ACTIONS')
+    expect(plain.files.get('lib/bpm/runtime.ts')).not.toContain('writer: { apply')
+  })
+
   it('o guia de implantação (DEPLOY.md) explica as aprovações só quando o app as leva', async () => {
     const withApproval = (await build('postgres', [APPROVAL_FLOW])).files.get('DEPLOY.md') || ''
     expect(withApproval).toContain('Minhas tarefas')

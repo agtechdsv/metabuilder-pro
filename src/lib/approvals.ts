@@ -23,6 +23,8 @@ export interface ApprovalRequest {
   /** decide */
   decision?: 'approved' | 'rejected'
   comment?: string
+  /** decide: aprovar por cima mesmo com o registro mudado desde o pedido (política "avisar o gerente" do nível 2) */
+  confirmConflict?: boolean
   /** cancel: cancelar como o próprio solicitante (aba "Meus pedidos"); só REDUZ privilégio, nunca eleva */
   asRequester?: boolean
   /** history e locks (locks: pk opcional; sem ele, todas as travas da tabela) */
@@ -74,6 +76,7 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
     if (!needTask()) return { ok: false, error: 'Tarefa inválida.' }
     if (b.decision !== 'approved' && b.decision !== 'rejected') return { ok: false, error: 'Decisão inválida.' }
     req.decision = b.decision
+    if (b.confirmConflict === true) req.confirmConflict = true
     if (b.comment !== undefined && b.comment !== null) {
       if (typeof b.comment !== 'string') return { ok: false, error: 'Comentário inválido.' }
       const c = b.comment.trim().slice(0, APPROVAL_MAX_COMMENT)
@@ -110,7 +113,7 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
 export function approvalCommandData(req: ApprovalRequest): Record<string, unknown> {
   switch (req.op) {
     case 'list': return req.taskId ? { taskId: req.taskId } : { view: req.view || 'pending', ...(req.countOnly ? { countOnly: true } : {}) }
-    case 'decide': return { taskId: req.taskId, decision: req.decision, comment: req.comment }
+    case 'decide': return { taskId: req.taskId, decision: req.decision, comment: req.comment, ...(req.confirmConflict ? { confirmConflict: true } : {}) }
     case 'cancel': return { taskId: req.taskId }
     case 'history': return { table: req.table, pk: req.pk }
     case 'locks': return { table: req.table, ...(req.pk ? { pk: req.pk } : {}) }

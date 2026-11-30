@@ -21,7 +21,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   files.set('lib/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
   // "Aguardar aprovação": tarefas no banco do app, tela Minhas tarefas e ações de servidor (só com fluxo de aprovação e login)
   const approvals = approvalsEnabledFor(ast)
-  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null))
+  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null, approvals ? heldActionTargets(ast) : []))
   if (approvals) generateApprovalsLayer(ast, files)
   files.set('instrumentation.ts', INSTRUMENTATION)
   // para o cliente: as tabelas de apoio (script para o DBA e plano que o  npm run db:setup  executa)
@@ -76,8 +76,11 @@ export function patchBpmForm(ast: AppAST, files: Map<string, string>) {
     const createLine = 'const created: any = await createAction(payload)\n'
     const updateLine = '      await updateAction(id, payload)\n'
     const next = src
-      .replace(createLine, createLine + '        if (created && created.__bpmError) throw new Error(created.__bpmError)\n')
-      .replace(updateLine, '      const updated: any = await updateAction(id, payload)\n      if (updated && updated.__bpmError) throw new Error(updated.__bpmError)\n')
+      .replace(createLine, createLine
+        + '        if (created && created.__bpmError) throw new Error(created.__bpmError)\n'
+        + "        if (created && created.__bpmHeld) { setToastType('success'); setToastMessage(created.__bpmHeld); router.push(backPath); return }\n")
+      .replace(updateLine, '      const updated: any = await updateAction(id, payload)\n      if (updated && updated.__bpmError) throw new Error(updated.__bpmError)\n'
+        + "      if (updated && updated.__bpmHeld) { setToastType('success'); setToastMessage(updated.__bpmHeld); return }\n")
     if (next !== src) files.set(path, next)
   }
 }
@@ -163,8 +166,9 @@ async function __bpmRow(id: any): Promise<Record<string, any> | null> {
 
 export async function create${M}(formData: FormData | Record<string, any>) {
   // "Antes de criar": o fluxo pode bloquear ou mudar os dados. O bloqueio volta como resultado (o navegador não vê a mensagem de um erro lançado em produção)
-  let b: { data: Record<string, any>; message: string | null }
+  let b: { data: Record<string, any>; message: string | null; held: { taskId: string } | null }
   try { b = await bpmBefore(__bpmTable, 'INSERT', parsePayload(formData)) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
+  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.' } as any // retido: nada é gravado até a aprovação
   const res: any = await __bpm_create${M}(b.data)
   const newId = res ? res[${JSON.stringify(pk)}] : undefined
   const full = newId != null ? await __bpmRow(newId) : null
@@ -178,8 +182,9 @@ export async function update${M}(id: string, formData: FormData | Record<string,
   const before = (await __bpmRow(id)) || {}
   const merged: Record<string, any> = { ...before, ...parsed }
   // "Antes de editar": o fluxo vê o registro inteiro (o atual com as mudanças) e pode bloquear ou mudar campos
-  let b: { data: Record<string, any>; message: string | null }
+  let b: { data: Record<string, any>; message: string | null; held: { taskId: string } | null }
   try { b = await bpmBefore(__bpmTable, 'UPDATE', merged, Object.keys(before).length ? before : null) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
+  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.' } as any // retido: nada é gravado até a aprovação
   const out: Record<string, any> = { ...parsed }
   for (const k of Object.keys(b.data)) if (b.data[k] !== merged[k] && allowedColumns.has(k)) out[k] = b.data[k]
   const res: any = await __bpm_update${M}(id, out)
@@ -190,8 +195,9 @@ export async function update${M}(id: string, formData: FormData | Record<string,
 export async function delete${M}(id: string) {
   const before = await __bpmRow(id)
   try {
-    // "Antes de excluir": o fluxo pode bloquear a exclusão
-    await bpmBefore(__bpmTable, 'DELETE', before || { ${JSON.stringify(pk)}: id })
+    // "Antes de excluir": o fluxo pode bloquear a exclusão (ou reter: só exclui depois da aprovação)
+    const b = await bpmBefore(__bpmTable, 'DELETE', before || { ${JSON.stringify(pk)}: id })
+    if (b.held) return { success: false, held: true, error: b.message || 'Enviado para aprovação.' }
   } catch (err: any) {
     return { success: false, error: err?.message || 'Exclusão bloqueada pelo fluxo.' }
   }
@@ -342,7 +348,22 @@ export function bpmSetupSql(dialect: string, approvals = false): string {
   ].join('\n')
 }
 
-function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null): string {
+/**
+ * Onde cada tabela com gancho grava: o módulo de ações e o sufixo das funções (createX/updateX/deleteX). "Só gravar após aprovar" grava a alteração
+ * aprovada chamando a PRÓPRIA ação da tabela, então vale a mesma conversão de valores e as mesmas colunas permitidas da tela.
+ */
+function heldActionTargets(ast: AppAST): { table: string; file: string; model: string }[] {
+  const hooked = new Set(ast.bpm?.hookedTables || [])
+  const out: { table: string; file: string; model: string }[] = []
+  for (const model of ast.models) {
+    const table = bpmTableName(model.dbTable)
+    const file = (model.name || '').toLowerCase().replace(/[^a-zA-Z0-9_]/g, '')
+    if (hooked.has(table) && file && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(model.name)) out.push({ table, file, model: model.name })
+  }
+  return out
+}
+
+function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null, held: { table: string; file: string; model: string }[] = []): string {
   const oracle = bpm.dialect === 'oracle'
   const approvals = approvalAuth !== null
   const rows = oracle ? '(res || [])' : '(res.rows || [])'
@@ -377,7 +398,23 @@ const g = globalThis as any
 const WORKFLOWS: any[] = (data as any).workflows || []
 const MODELS: Record<string, string> = (data as any).models || {}
 const KNOWN_TABLES = new Set(Object.values(MODELS))
-${approvals ? 'const APPROVAL_AUTH: Record<string, any> = ' + JSON.stringify(approvalAuth) + '\n' : ''}
+${approvals ? 'const APPROVAL_AUTH: Record<string, any> = ' + JSON.stringify(approvalAuth) + '\n' : ''}${approvals ? `
+// "Só gravar após aprovar": a alteração aprovada é gravada pela própria ação da tabela (carregada na hora, sem pedir aprovação de novo)
+const HELD_ACTIONS: Record<string, { load: () => Promise<any>; model: string }> = {
+${held.map(h => '  ' + JSON.stringify(h.table) + ': { load: () => import(' + JSON.stringify('@/app/actions/' + h.file) + '), model: ' + JSON.stringify(h.model) + ' },').join('\n')}
+}
+
+async function applyHeld(w: { action: 'create' | 'update' | 'delete'; table: string; pk: string | null; proposal: Record<string, any> }) {
+  const target = HELD_ACTIONS[w.table]
+  if (!target) throw new Error('A tabela ' + w.table + ' não tem ações de gravação neste app.')
+  const mod: any = await target.load()
+  const fn = mod[w.action + target.model]
+  if (typeof fn !== 'function') throw new Error('A ação de gravar da tabela ' + w.table + ' não existe neste app.')
+  const res: any = await getBpm().runUnheld(() => (w.action === 'create' ? fn(w.proposal) : w.action === 'update' ? fn(w.pk, w.proposal) : fn(w.pk)))
+  if (res && (res.__bpmError || res.__bpmHeld || res.error)) throw new Error(String(res.__bpmError || res.error || res.__bpmHeld))
+  return { results: [] as any[] } // a própria ação dispara "Ao criar/editar/excluir"
+}
+` : ''}
 async function dbQuery(sql: string, params: any[] = []): Promise<any[]> {
   const res: any = await query(sql, params)
   return ${rows}
@@ -474,6 +511,7 @@ export function getBpm(): BpmCore {
 ${approvals ? `      // "Aguardar aprovação": as tarefas moram no banco do app; perfis e pessoas vêm das tabelas de usuários e grupos do app
       features: { approvals: true },
       ids: { next: () => randomUUID() },
+      writer: { apply: applyHeld },
       recipients: {
         resolveSystem: (d: any) => resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
         resolveIds: (d: any) => resolveSystemRecipientIds({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
@@ -504,10 +542,15 @@ ${approvals ? `      // "Aguardar aprovação": as tarefas moram no banco do app
 }
 
 /** "Antes de..." roda antes de gravar: se o fluxo bloqueia, lança erro com a mensagem dele; senão devolve os dados (possivelmente mudados pelo fluxo). */
-export async function bpmBefore(table: string, type: 'INSERT' | 'UPDATE' | 'DELETE', row: Record<string, any>, oldRow: Record<string, any> | null = null): Promise<{ data: Record<string, any>; message: string | null }> {
-  const r = await getBpm().processSyncEvent(table, 'BEFORE_' + type, row, oldRow)
+export async function bpmBefore(table: string, type: 'INSERT' | 'UPDATE' | 'DELETE', row: Record<string, any>, oldRow: Record<string, any> | null = null): Promise<{ data: Record<string, any>; message: string | null; held: { taskId: string } | null }> {
+${approvals
+  ? `  // quem pediu (a sessão) entra na tarefa de aprovação: sem isso ninguém poderia cancelar o pedido
+  const actor = await approvalActor().catch(() => null)
+  const r = await getBpm().processSyncEvent(table, 'BEFORE_' + type, row, oldRow, actor)`
+  : "  const r = await getBpm().processSyncEvent(table, 'BEFORE_' + type, row, oldRow)"}
   if (!r.success) throw new Error(r.error || 'Ação bloqueada pelo fluxo.')
-  return { data: r.data, message: r.message }
+  // retido ("só gravar após aprovar"): a alteração ficou na tarefa; quem chamou NÃO grava
+  return { data: r.data, message: r.message, held: r.held || null }
 }
 
 /** "Ao criar/editar/excluir": depois de gravar, sem atrasar nem derrubar a gravação. */

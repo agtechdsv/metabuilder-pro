@@ -13,6 +13,8 @@ export const BPM_RUNTIME_FILES = [
   ['lib/bpm/core.d.ts', 'src/lib/bpm/bpmCore.d.ts'],
   // aprovação: modo "gravar como pendente" e trava de edição (o núcleo o carrega por require('./approvalHold'))
   ['lib/bpm/approvalHold.js', 'cli/approvalHold.js'],
+  // aprovação: modo "só gravar após aprovar" (retenção; o núcleo o carrega por require('./approvalRetain'))
+  ['lib/bpm/approvalRetain.js', 'cli/approvalRetain.js'],
   ['lib/bpm/emailTemplates.js', 'cli/emailTemplates.js'],
   ['lib/bpm/emailTemplates.d.ts', 'src/lib/bpm/emailTemplates.d.ts'],
   // destinatários "usuários e grupos do sistema" (aprovação por perfil e e-mail do sistema no app exportado)
@@ -26,6 +28,7 @@ export const BPM_JAVA_FILES = [
   ['BpmPorts.java', 'src/lib/bpm/java/BpmPorts.java'],
   ['BpmEngine.java', 'src/lib/bpm/java/BpmEngine.java'],
   ['BpmApprovalHold.java', 'src/lib/bpm/java/BpmApprovalHold.java'],
+  ['BpmApprovalRetain.java', 'src/lib/bpm/java/BpmApprovalRetain.java'],
   // ligação ao Spring (precisa de Spring, Jackson e JavaMail; tem marcadores __X__ que o gerador preenche)
   ['BpmEmailTemplates.java', 'src/lib/bpm/java/BpmEmailTemplates.java'],
   ['BpmService.java', 'src/lib/bpm/java/BpmService.java'],
