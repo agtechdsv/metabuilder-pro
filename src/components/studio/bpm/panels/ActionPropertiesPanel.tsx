@@ -20,10 +20,8 @@ export function ActionPropertiesPanel(props: any) {
 
   // Filtros "ONDE" (quais registros) de Atualizar, Excluir e E-mail por tabela.
   // Ficava no BpmCanvas e se perdeu na modularização (o painel recebia undefined e quebrava a aba Tabela Dinâmica).
-  const renderActionFilters = () => {
-    if (!selectedNode || !selectedNode.data?.actionModelId) return null;
-    const actionFilters = (selectedNode.data.actionFilters as any[]) || [];
-    const setFilters = (next: any[]) => updateNodeData(selectedNode.id, { actionFilters: next });
+  const renderFiltersFor = (modelId: any, actionFilters: any[], setFilters: (next: any[]) => void) => {
+    if (!selectedNode || !modelId) return null;
 
     return (
       <div className="bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-900/30 rounded-xl p-3 shadow-sm mt-4">
@@ -69,7 +67,7 @@ export function ActionPropertiesPanel(props: any) {
                   className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded px-2 py-1 text-[10px] focus:ring-1 focus:ring-red-500"
                 >
                   <option value="">{t('bpm.canvas.filter_field', 'Campo...')}</option>
-                  {dbFields.filter((f: any) => f.model_id === selectedNode.data?.actionModelId).map((f: any) => (
+                  {dbFields.filter((f: any) => f.model_id === modelId).map((f: any) => (
                     <option key={f.id} value={f.db_column_name || f.name}>{f.display_name || f.db_column_name || f.name}</option>
                   ))}
                 </select>
@@ -138,6 +136,20 @@ export function ActionPropertiesPanel(props: any) {
       </div>
     );
   };
+
+  const renderActionFilters = () => {
+    if (!selectedNode || !selectedNode.data?.actionModelId) return null;
+    return renderFiltersFor(
+      selectedNode.data.actionModelId,
+      (selectedNode.data.actionFilters as any[]) || [],
+      (next: any[]) => updateNodeData(selectedNode.id, { actionFilters: next }),
+    );
+  };
+
+  // E-mail por tabela dinâmica: além da origem principal, outras origens (tabela + campo de e-mail + filtros), cada uma com a sua mensagem.
+  const extraSources: any[] = (selectedNode?.data?.emailExtraSources as any[]) || [];
+  const setExtraSources = (next: any[]) => updateNodeData(selectedNode.id, { emailExtraSources: next });
+  const patchExtra = (i: number, patch: any) => setExtraSources(extraSources.map((s: any, idx: number) => (idx === i ? { ...s, ...patch } : s)));
 
   return (
     <div className="space-y-4">
@@ -479,6 +491,54 @@ export function ActionPropertiesPanel(props: any) {
                               {t('bpm.canvas.email_filters_hint')}
                             </div>
                             {renderActionFilters()}
+
+                            {extraSources.map((src: any, i: number) => (
+                              <div key={i} className="border-t border-neutral-200 dark:border-neutral-800 pt-3 space-y-3" data-testid={`email-extra-source-${i}`}>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest">{t('bpm.canvas.email_extra_title', 'Outra tabela de destinatários')} {i + 2}</span>
+                                  <button
+                                    onClick={() => setExtraSources(extraSources.filter((_: any, idx: number) => idx !== i))}
+                                    className="text-[9px] bg-red-500 text-white px-2 py-1 rounded font-bold uppercase tracking-widest hover:bg-red-600 transition-colors"
+                                  >
+                                    {t('bpm.canvas.email_extra_remove', 'Remover')}
+                                  </button>
+                                </div>
+                                <select
+                                  value={src.modelId || ''}
+                                  onChange={(e: any) => patchExtra(i, { modelId: e.target.value, emailField: '', filters: [] })}
+                                  className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-indigo-500"
+                                >
+                                  <option value="">{t('bpm.canvas.select_table_option')}</option>
+                                  {dbModels.map((m: any) => (
+                                    <option key={m.id} value={m.id}>{m.display_name || m.db_table_name || m.name}</option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={src.emailField || ''}
+                                  onChange={(e: any) => patchExtra(i, { emailField: e.target.value })}
+                                  disabled={!src.modelId}
+                                  className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
+                                >
+                                  <option value="">{t('bpm.canvas.select_email_field')}</option>
+                                  {dbFields
+                                    .filter((f: any) => f.model_id === src.modelId)
+                                    .map((f: any) => (
+                                      <option key={f.id} value={f.db_column_name || f.name}>{f.display_name || f.db_column_name || f.name}</option>
+                                    ))}
+                                </select>
+                                {renderFiltersFor(src.modelId, src.filters || [], (next: any[]) => patchExtra(i, { filters: next }))}
+                              </div>
+                            ))}
+
+                            <button
+                              onClick={() => setExtraSources([...extraSources, { modelId: '', emailField: '', filters: [] }])}
+                              className="w-full text-[10px] font-bold uppercase tracking-widest py-2 rounded-lg border border-dashed border-indigo-300 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+                            >
+                              {t('bpm.canvas.email_extra_add', '+ Adicionar outra tabela')}
+                            </button>
+                            {extraSources.length > 0 && (
+                              <div className="text-[10px] text-neutral-500 italic">{t('bpm.canvas.email_extra_hint', 'Cada destinatário recebe a sua própria mensagem. O mesmo endereço em mais de uma tabela recebe uma só.')}</div>
+                            )}
                           </div>
                         )}
 

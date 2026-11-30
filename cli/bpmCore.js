@@ -1226,7 +1226,9 @@ class BpmCore {
       await this.runDownloadAction(node, triggerTable, triggerData)
     }
     else if (data.actionType === 'email') {
-      // 1. Busca os registros alvo para ler o e-mail ou variáveis
+      // 1. Origens dos destinatários: a principal (tabela, campo de e-mail e filtros da ação) e, no modo "Tabela dinâmica", as origens extras
+      //    (emailExtraSources). Cada origem busca os seus registros; cada registro recebe a SUA mensagem, com as variáveis da linha daquela origem.
+      const recipientType = data.emailRecipientType || 'system'
       let targetRows = [null] // Fallback se não tiver tabela alvo, roda 1 vez
 
       if (actionTable && where) {
@@ -1235,20 +1237,53 @@ class BpmCore {
         targetRows = await this.executeQuery(sql, params)
       }
 
-      if (data.emailRecipientType === 'table' && targetRows.length === 0) {
+      const sources = [{ table: actionTable, emailField: data.actionEmailField, rows: targetRows }]
+      const extras = recipientType === 'table' && Array.isArray(data.emailExtraSources) ? data.emailExtraSources : []
+      for (const ex of extras) {
+        const exTable = ex && ex.modelId ? await this.getModelTable(ex.modelId) : null
+        if (!exTable || !ex.emailField) {
+          this.log.warn('[BPM] Origem extra de e-mail ignorada: falta a tabela ou o campo de e-mail.')
+          this.noteIssue('Origem de e-mail ignorada: falta a tabela ou o campo de e-mail.')
+          continue
+        }
+        const exFilters = await this.buildFilters(ex.filters, triggerTable, triggerData)
+        if (!exFilters.where) { // sem filtro seria mandar a TODOS os registros da tabela
+          this.log.warn(`[BPM] Origem extra de e-mail (${exTable}) ignorada por falta de filtros de segurança.`)
+          this.noteIssue(`Origem de e-mail ${exTable} ignorada: defina filtros.`)
+          continue
+        }
+        const exSql = `SELECT * FROM "${exTable}" ${exFilters.where}`
+        this.log.sql(`[BPM] Buscando alvos para e-mail: ${exSql} | ${this.show(exFilters.params)}`)
+        try {
+          sources.push({ table: exTable, emailField: ex.emailField, rows: await this.executeQuery(exSql, exFilters.params) })
+        } catch (e) { // uma origem com problema não impede as outras
+          this.log.error(`[BPM] Erro ao buscar destinatários em ${exTable}: ${e.message}`)
+          this.noteIssue(`Origem de e-mail ${exTable}: ${e.message}`)
+        }
+      }
+
+      if (recipientType === 'table' && sources.every((s) => s.rows.length === 0)) {
         this.log.warn('[BPM] Nenhum registro encontrado para disparar o e-mail.')
         return
       }
 
-      for (const targetRow of targetRows) {
-        const subject = await this.replaceVariables(data.actionSubject, triggerTable, triggerData, actionTable, targetRow, true)
-        const body = await this.replaceVariables(data.actionBody, triggerTable, triggerData, actionTable, targetRow, true)
+      const alreadySent = extras.length ? new Set() : null // o mesmo endereço em duas origens recebe uma só mensagem
+
+      for (const src of sources) for (const targetRow of src.rows) {
+        let subject = await this.replaceVariables(data.actionSubject, triggerTable, triggerData, src.table, targetRow, true)
+        let body = await this.replaceVariables(data.actionBody, triggerTable, triggerData, src.table, targetRow, true)
+        if (extras.length) {
+          // o texto é um só para todas as origens: a variável de OUTRA origem ({{clientes.nome}} na mensagem de um funcionário) não tem linha aqui e sai vazia
+          const others = sources.map((o) => o.table).filter((n) => n && !this.sameName(n, src.table) && !this.sameName(n, triggerTable))
+          const blank = (txt) => (typeof txt === 'string' ? txt.replace(/\{\{\s*([^}.\s]+)\.[^}]*\}\}/g, (m, tn) => (others.some((n) => this.sameName(n, tn)) ? '' : m)) : txt)
+          subject = blank(subject)
+          body = blank(body)
+        }
 
         let to = ''
-        const recipientType = data.emailRecipientType || 'system'
 
-        if (recipientType === 'table' && targetRow && data.actionEmailField) {
-          to = this.rowField(targetRow, data.actionEmailField)
+        if (recipientType === 'table' && targetRow && src.emailField) {
+          to = this.rowField(targetRow, src.emailField)
         } else if (recipientType === 'custom') {
           to = await this.replaceVariables(data.customEmailField, triggerTable, triggerData)
         } else if (recipientType === 'system') {
@@ -1259,7 +1294,7 @@ class BpmCore {
 
           let specificEmails = ''
           if (data.emailSpecificUsers) {
-            specificEmails = await this.replaceVariables(data.emailSpecificUsers, triggerTable, triggerData, actionTable, targetRow)
+            specificEmails = await this.replaceVariables(data.emailSpecificUsers, triggerTable, triggerData, src.table, targetRow)
           }
           if (specificEmails) {
             to = to ? `${to},${specificEmails}` : specificEmails
@@ -1280,6 +1315,11 @@ class BpmCore {
           this.log.error('[BPM] E-mail não enviado: este ambiente não tem envio de e-mail configurado.')
           this.noteIssue('E-mail não enviado: envio de e-mail não configurado.')
           continue
+        }
+        if (alreadySent && recipientType === 'table') {
+          const key = String(to).trim().toLowerCase()
+          if (alreadySent.has(key)) { this.log.debug('[BPM-DEBUG] Endereço já recebeu a mensagem por outra origem: ignorado.'); continue }
+          alreadySent.add(key)
         }
 
         const templateType = data.emailTemplate || 'free'

@@ -260,6 +260,18 @@ export async function POST(request: Request) {
               node.data.actionEmailField = replaceColName(node.data.actionModelId, node.data.actionEmailField);
            }
 
+           if (Array.isArray(node.data.emailExtraSources)) {
+              node.data.emailExtraSources.forEach((src: any) => {
+                 if (src.emailField) src.emailField = replaceColName(src.modelId, src.emailField);
+                 if (Array.isArray(src.filters)) {
+                    src.filters.forEach((filter: any) => {
+                       if (filter.field) filter.field = replaceColName(src.modelId, filter.field);
+                       if (typeof filter.value === 'string') filter.value = updateBpmTextVariables(filter.value);
+                    });
+                 }
+              });
+           }
+
            if (node.data.actionFilters && Array.isArray(node.data.actionFilters)) {
               node.data.actionFilters.forEach((filter: any) => {
                  if (filter.field) filter.field = replaceColName(node.data.actionModelId, filter.field);
