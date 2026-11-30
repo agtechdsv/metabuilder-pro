@@ -75,13 +75,31 @@ export async function POST(req: NextRequest) {
       if (r.op === 'delete' && actor.kind === 'end_user' && !endUserMayDeleteFlow(cur.data as any)) return fail(403, 'Fluxo publicado: só o dono ou o desenvolvedor do projeto exclui.')
       workflowName = r.name || (cur.data as any).name
       const now = new Date().toISOString()
+      // ligar/desligar um botão (ação personalizada) ao fluxo: mexe SÓ em linked_bpm_workflows da ação, no caso de uso deste projeto
+      if (r.op === 'link_action') {
+        const view = await sb.from('ui_views').select('id, layout_config').eq('id', r.viewId!).eq('project_id', r.projectId).maybeSingle()
+        if (view.error || !view.data) return fail(404, 'Caso de uso não encontrado.')
+        const layout: any = typeof (view.data as any).layout_config === 'string' ? JSON.parse((view.data as any).layout_config) : ((view.data as any).layout_config || {})
+        const actions: any[] = Array.isArray(layout.custom_actions) ? layout.custom_actions : []
+        const idx = actions.findIndex((a: any) => (a?.id || a?.label) === r.actionId)
+        if (idx < 0) return fail(404, 'Botão não encontrado neste caso de uso.')
+        const current: string[] = Array.isArray(actions[idx].linked_bpm_workflows) ? actions[idx].linked_bpm_workflows : []
+        const next = r.link ? [...new Set([...current, workflowId!])] : current.filter(id => id !== workflowId)
+        const newActions = actions.map((a, i) => (i === idx ? { ...a, linked_bpm_workflows: next } : a))
+        const upView = await sb.from('ui_views').update({ layout_config: { ...layout, custom_actions: newActions } }).eq('id', r.viewId!).eq('project_id', r.projectId).select('id')
+        if (upView.error || !upView.data || upView.data.length === 0) return fail(422, 'Não foi possível gravar o botão.')
+        data = { linked: next }
+      }
       let upd: any
-      if (r.op === 'save_draft') upd = sb.from('bpm_workflows').update({ draft_flow_data: r.flow, updated_at: now })
+      if (r.op === 'link_action') upd = null
+      else if (r.op === 'save_draft') upd = sb.from('bpm_workflows').update({ draft_flow_data: r.flow, updated_at: now })
       else if (r.op === 'publish') upd = sb.from('bpm_workflows').update({ flow_data: r.flow, draft_flow_data: null, is_active: true, updated_at: now })
       else if (r.op === 'rename') upd = sb.from('bpm_workflows').update({ name: r.name, updated_at: now })
       else upd = sb.from('bpm_workflows').delete()
-      const res = await upd.eq('id', workflowId!).eq('project_id', r.projectId).select('id')
-      if (res.error || !res.data || res.data.length === 0) return fail(422, 'Não foi possível gravar o fluxo.')
+      if (upd) {
+        const res = await upd.eq('id', workflowId!).eq('project_id', r.projectId).select('id')
+        if (res.error || !res.data || res.data.length === 0) return fail(422, 'Não foi possível gravar o fluxo.')
+      }
     }
 
     // histórico: falha ao gravar (tabela ainda não criada) nunca desfaz a operação

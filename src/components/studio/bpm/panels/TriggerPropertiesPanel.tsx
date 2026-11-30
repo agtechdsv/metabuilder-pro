@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Check, Box, X } from "lucide-react";
+import { flowsCall } from "@/lib/automationsFlowsClient";
 
 const sha256Hex = async (text: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -7,7 +8,7 @@ const sha256Hex = async (text: string) => {
 };
 
 export function TriggerPropertiesPanel(props: any) {
-  const { selectedNode, updateNodeData, dbModels, dbFields, localViews, setLocalViews, currentWorkflowId, supabase, toast, t } = props;
+  const { selectedNode, updateNodeData, dbModels, dbFields, localViews, setLocalViews, currentWorkflowId, projectId, toast, t } = props;
   const enums: any[] = props.enums || [];
   const triggerEnum = enums.find((en: any) => en.id === selectedNode.data?.triggerEnumId);
   // o segredo em texto só existe aqui, logo após ser gerado; no fluxo fica apenas o hash
@@ -302,14 +303,11 @@ export function TriggerPropertiesPanel(props: any) {
                         newLocalViews[viewIndex] = { ...view, layout_config: newLayoutConfig };
                         setLocalViews(newLocalViews);
 
-                        // Salva no banco de dados
+                        // Salva pelo servidor: ele confere a permissão (dono/dev ou grupo com "Automações") e mexe só na ligação do botão.
+                        // Gravar direto do navegador falhava em silêncio para o usuário do aplicativo (sem login de membro).
                         try {
-                          const { error } = await supabase
-                            .from('ui_views')
-                            .update({ layout_config: newLayoutConfig })
-                            .eq('id', viewId);
-                          
-                          if (error) throw error;
+                          if (!projectId) throw new Error('projeto não identificado');
+                          await flowsCall(projectId, { op: 'link_action', workflowId: currentWorkflowId, viewId, actionId: actId, link: !isLinked });
                           toast(isLinked ? t('bpm.canvas.toasts.button_unlinked', 'Botão desvinculado do fluxo!') : t('bpm.canvas.toasts.button_linked', 'Botão vinculado ao fluxo!'), 'success');
                         } catch (err: any) {
                           // Rollback visual em caso de erro

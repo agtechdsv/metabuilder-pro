@@ -34,6 +34,21 @@ describe('parseFlowRequest', () => {
   })
 })
 
+describe('parseFlowRequest: link_action (ligar o botão ao fluxo)', () => {
+  const VID = '5aa7d580-92d1-47cf-a2ce-e65a7ff014e6'
+  it('aceita ligar e desligar', () => {
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: VID, actionId: 'v6dyw6bl8', link: true })).toMatchObject({ ok: true, req: { op: 'link_action', viewId: VID, actionId: 'v6dyw6bl8', link: true } })
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: VID, actionId: 'Produtos', link: false })).toMatchObject({ ok: true, req: { link: false } })
+  })
+  it('recusa pedido incompleto ou perigoso', () => {
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: 'x', actionId: 'a', link: true })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: VID, actionId: '', link: true })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: VID, actionId: 'a<script>', link: true })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', workflowId: WID, viewId: VID, actionId: 'a', link: 'sim' })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: PID, op: 'link_action', viewId: VID, actionId: 'a', link: true })).toMatchObject({ ok: false })
+  })
+})
+
 /** Banco de mentira: cada tabela devolve a linha configurada. */
 function fakeDb(tables: Record<string, any>) {
   const q = (row: any) => {
@@ -67,5 +82,16 @@ describe('endUserMayEditAutomations', () => {
   it('falha ao ler = nega', async () => {
     const boom = { from: () => { throw new Error('x') } } as any
     expect(await endUserMayEditAutomations(boom, { projectId: PID, session })).toBe(false)
+  })
+})
+
+describe('o painel do gatilho liga o botão pelo servidor (não direto do navegador)', () => {
+  // gravar em ui_views direto do navegador falhava em silêncio para o usuário do aplicativo (sem login de membro)
+  const nodefs = require('node:fs') as typeof import('node:fs')
+  const nodepath = require('node:path') as typeof import('node:path')
+  const panel = nodefs.readFileSync(nodepath.resolve(__dirname, '../../components/studio/bpm/panels/TriggerPropertiesPanel.tsx'), 'utf8')
+  it('usa flowsCall(link_action) e não atualiza ui_views pelo navegador', () => {
+    expect(panel).toContain("op: 'link_action'")
+    expect(panel).not.toMatch(/\.from\('ui_views'\)\s*\.update/)
   })
 })

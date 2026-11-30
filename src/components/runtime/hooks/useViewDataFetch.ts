@@ -8,6 +8,7 @@ import { getModelSchemaName } from '@/components/runtime/utils/schemaHelper'
 import { clearViewCaches } from '@/lib/tunnel/logoutClient'
 import { getCachedData, setCachedData } from '@/lib/viewCache'
 import { isDemoMode } from '@/lib/demo/demoMode'
+import { oracleDistinctColumns } from '@/lib/oracleDistinct'
 
 export function useViewDataFetch({
   projectId,
@@ -595,9 +596,13 @@ export function useViewDataFetch({
             ? `OFFSET ${currentOffset} ROWS FETCH NEXT ${itemsPerPage} ROWS ONLY`
             : `LIMIT ${itemsPerPage} OFFSET ${currentOffset}`;
         const aliasStr = dbType === 'oracle' ? `"${modelName}"` : `AS "${modelName}"`;
+        // Oracle: DISTINCT não aceita CLOB (ORA-22848): na lista de colunas do DISTINCT o CLOB vira texto de até 4000 caracteres
+        const distinctCols = dbType === 'oracle'
+          ? oracleDistinctColumns(modelName, (project?.models || []).find((m: any) => String(m.db_table_name || '').toLowerCase() === modelName.toLowerCase())?.fields)
+          : null;
 
         rawQuery = `SELECT ${columns} FROM (
-    SELECT DISTINCT "${modelName}".* FROM "${modelName}"
+    SELECT DISTINCT ${distinctCols ?? `"${modelName}".*`} FROM "${modelName}"
     ${joinsSql}
     __WHERE_PLACEHOLDER__
     ORDER BY ${orderSql}

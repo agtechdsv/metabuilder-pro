@@ -5,7 +5,7 @@
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete'
+export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete' | 'link_action'
 
 /** Fluxo publicado = ativo e com versão publicada (mesmo critério do painel de escolha). */
 export const isFlowPublished = (w: { is_active?: unknown; flow_data?: unknown } | null | undefined): boolean => !!w && !!w.is_active && !!w.flow_data
@@ -22,13 +22,17 @@ export interface FlowRequest {
   name?: string
   flow?: { nodes: unknown[]; edges: unknown[]; [k: string]: unknown }
   useCaseId?: string | null
+  /** link_action: o caso de uso, o botão (ação personalizada) e se liga (true) ou desliga (false) o fluxo workflowId */
+  viewId?: string
+  actionId?: string
+  link?: boolean
 }
 
 export function parseFlowRequest(body: unknown): { ok: true; req: FlowRequest } | { ok: false; error: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Pedido inválido.' }
   const b = body as Record<string, unknown>
   if (typeof b.projectId !== 'string' || !UUID.test(b.projectId)) return { ok: false, error: 'Projeto inválido.' }
-  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete']
+  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete', 'link_action']
   if (typeof b.op !== 'string' || !ops.includes(b.op as FlowOp)) return { ok: false, error: 'Operação inválida.' }
   const op = b.op as FlowOp
   const req: FlowRequest = { projectId: b.projectId, op }
@@ -50,6 +54,14 @@ export function parseFlowRequest(body: unknown): { ok: true; req: FlowRequest } 
     if (size > FLOW_MAX_BYTES) return { ok: false, error: 'O fluxo é grande demais.' }
     req.flow = f
   }
+  if (op === 'link_action') {
+    if (typeof b.viewId !== 'string' || !UUID.test(b.viewId)) return { ok: false, error: 'Caso de uso inválido.' }
+    if (typeof b.actionId !== 'string' || !/^[\w\-. ]{1,120}$/.test(b.actionId)) return { ok: false, error: 'Botão inválido.' }
+    if (typeof b.link !== 'boolean') return { ok: false, error: 'Informe se liga ou desliga o botão.' }
+    req.viewId = b.viewId
+    req.actionId = b.actionId
+    req.link = b.link
+  }
   if (op === 'create' && typeof b.useCaseId === 'string' && UUID.test(b.useCaseId)) req.useCaseId = b.useCaseId
   return { ok: true, req }
 }
@@ -61,4 +73,5 @@ export const FLOW_HISTORY_ACTION: Record<FlowOp, string> = {
   publish: 'published',
   rename: 'renamed',
   delete: 'deleted',
+  link_action: 'action_linked',
 }

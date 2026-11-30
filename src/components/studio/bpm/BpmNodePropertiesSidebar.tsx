@@ -63,6 +63,7 @@ export function BpmNodePropertiesSidebar(props: any) {
                 localViews={localViews}
                 setLocalViews={setLocalViews}
                 currentWorkflowId={currentWorkflowId}
+                projectId={props.projectId}
                 supabase={supabase}
                 toast={toast}
                 t={t}

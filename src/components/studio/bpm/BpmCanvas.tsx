@@ -419,6 +419,7 @@ function BpmCanvasContent({
           localViews={localViews}
           setLocalViews={setLocalViews}
           currentWorkflowId={currentWorkflowId}
+          projectId={project?.id}
           supabase={supabase}
           toast={toast}
           setCursorPos={setCursorPos}
