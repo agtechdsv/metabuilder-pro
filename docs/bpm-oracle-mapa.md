@@ -4,7 +4,7 @@ Primeiro passo da **onda 1** de `docs/bpm-plano-evolucao.md` (item 3.1). Escopo:
 
 **Legenda:** ☑ implementado e coberto por teste com banco de mentira · ☐ não feito · ⚠ implementado, mas só vale depois do **roteiro no seu Oracle real** (não há Oracle aqui para rodar).
 
-**Roteiro no Oracle real (30/11/2026): passos 1 a 4, 6 e 7 aprovados; 5 (botão), 8 e 9 (Ajuda e log) pendentes. Em 30/11 também foi criado o script scripts/copiar-ajuda-pg-para-ora.sql (ajuda textual e interativa do PostgreSQL para o Oracle; simulação conferida). Achados do teste, corrigidos na sequência: variáveis `{{TABELA.CAMPO}}` por maiúsculas (1.0.23); combo "Usar enum" vazio para usuário final e SQL `CAST ... AS text` dos membros do grupo (ORA-00902).**
+**Roteiro no Oracle real (30/11/2026): **TODOS os passos (1 a 10) aprovados: a onda 1 está concluída**. Em 30/11 também foi criado o script scripts/copiar-ajuda-pg-para-ora.sql (ajuda textual e interativa do PostgreSQL para o Oracle; simulação conferida). Achados do teste, corrigidos na sequência: variáveis `{{TABELA.CAMPO}}` por maiúsculas (1.0.23); combo "Usar enum" vazio para usuário final e SQL `CAST ... AS text` dos membros do grupo (ORA-00902).**
 
 **Situação em 29/11/2026:** itens A, B e C implementados (☑), com 21 testes novos em `src/lib/bpm/__tests__/oracleParity.test.ts`. **Nada foi executado contra um Oracle de verdade**: o critério de pronto da onda continua sendo o roteiro de Aprovação e o de gatilhos passando no projeto Oracle do dono.
 
@@ -66,7 +66,7 @@ O núcleo (`cli/bpmCore.js`, `cli/bpmEngine.js`, `cli/recipients.js`, `cli/sqlPo
 3. ☑ **Testes** nos dois dialetos. A releitura saiu do `index.js` para `readRowById` (`cli/dbAdapter.js`), testável sem o túnel.
 4. ☑ **C:** `mb_help_feedback` e `mb_logs` em Oracle + bloco no script do cliente.
 5. ☐ **Pool de conexão** (D): adiado, só se o roteiro mostrar lentidão.
-6. ☐ **Roteiro no Oracle real do dono** (critério de pronto: Aprovação e gatilhos passam). **É o que falta para dar a onda 1 como concluída.**
+6. ☑ **Roteiro no Oracle real do dono** (critério de pronto: Aprovação e gatilhos passam): **aprovado em 30/11/2026**. Onda 1 concluída.
 
 Release da IDE (CLI) primeiro; o servidor já aceita. Esta onda mexe só no Agente CLI (e no motor compartilhado, que também vai ao app Node exportado pelo `npm run gen:bpm`).
 
@@ -78,9 +78,9 @@ Pré-requisito: Oracle 12c ou superior (as colunas `IDENTITY`), projeto Oracle c
 2. ☑ **Gatilho ao inserir** (testado em 30/11/2026 no Oracle 26ai Free: pedido criado, `[BPM] Disparando fluxo`, e-mail ao funcionário do pedido recebido). *Revelou e corrigiu um defeito: as variáveis `{{PEDIDOS.CAMPO}}` não eram substituídas por causa de maiúsculas/minúsculas (release 1.0.23).*
 3. ☑ **Gatilho ao atualizar** (B1; testado em 30/11/2026, inclusive com campo restrito De/Para: e-mail "Pedido enviado" recebido; e o gatilho **Antes de salvar (novo)** e **Antes de editar** bloqueando com mensagem, "Um novo pedido não pode começar como Cancelado" e "não pode ser editado pois foi entregue").
 4. ☑ **Gatilho ao excluir** (B2; testado em 30/11/2026: e-mail "Exclusão" com o id do pedido e o nome de quem excluiu; e o gatilho **Antes de excluir** bloqueando com mensagem, "João, pedido enviado não pode ser excluído"). Também aprovado: o gatilho **Ao carregar o formulário** (status Pendente de um pedido novo).
-5. ◐ **Botão** (30/11/2026: o teste achou 2 defeitos, já corrigidos no código e a revalidar: (a) a ligação botão→fluxo era gravada direto do navegador em ui_views e falhava em silêncio para o usuário do aplicativo, agora vai pelo servidor (op link_action); (b) ORA-22848 na lista de Produtos: SELECT DISTINCT com coluna CLOB (URL_IMAGEM), agora o CLOB vira TO_CHAR(SUBSTR(...,4000)) dentro do DISTINCT. Falta o dono refazer o mapeamento dos parâmetros da ação e testar o clique) (B4): acionar uma ação personalizada ligada a um fluxo.
+5. ☑ **Botão** (aprovado em 30/11/2026 no Oracle 26ai Free: o clique dispara o fluxo (`Executar trigger_bpm`, `Disparando fluxo customizado`), o modal de Produtos abre filtrado pelos itens do pedido e aparece a mensagem do bloco Resposta ("Edição de produtos - Teste"). O teste achou 4 defeitos, todos corrigidos: ligação botão→fluxo gravada pelo navegador (agora pelo servidor, op link_action); ORA-22848 no DISTINCT com CLOB; comando trigger_bpm sem queryId recusado pelo relay; bloco Resposta ignorado em fluxos sem validação)
 6. ☑ **Aprovação** (itens 6 e 7 do roteiro aprovados pelo dono em 30/11/2026; primeiros resultados em 30/11/2026 no Oracle 26ai Free, **sem rodar o script**: as tabelas `MB_APPROVAL_TASKS` e `MB_APPROVAL_HISTORY` foram criadas sozinhas; e-mail ao gerente no modelo novo; bolinha vermelha, "A decidir" (1), detalhe e histórico; **aprovar** com "Decidido por" no "Meus pedidos" do solicitante. demais fluxos da aprovação aprovados em seguida) (`docs/automacao-aprovacao-roteiro-teste.md`, Partes 1 e 2): pedido, aprovar, rejeitar, cancelar, "Minhas tarefas". As tabelas `mb_approval_*` precisam existir (rodar o bloco Oracle do script, ou dar permissão de criar).
 7. ☑ **E-mail por perfil** (aprovado pelo dono em 30/11/2026) ("usuários e grupos do sistema", com um grupo marcado "Enviar para todos"): o `recipients.js` precisa achar os membros.
-8. **Ajuda contextual**: votar "Isto ajudou?" e abrir o painel de feedback no Studio.
-9. **Log de banco**: ligar o log no projeto, fazer algumas operações e ler no Studio (tela de logs).
-10. **Anotar** qualquer erro `ORA-` do console do Agente e me enviar.
+8. ☑ **Ajuda contextual** (aprovado pelo dono em 30/11/2026): votar "Isto ajudou?" e abrir o painel de feedback no Studio.
+9. ☑ **Log de banco** (aprovado pelo dono em 30/11/2026): ligar o log no projeto, fazer algumas operações e ler no Studio (tela de logs).
+10. ☑ **Anotar** (feito: todos os erros do roteiro foram enviados e corrigidos) qualquer erro `ORA-` do console do Agente e me enviar.

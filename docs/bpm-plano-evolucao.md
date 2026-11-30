@@ -1,6 +1,6 @@
 # Automação de processos (BPM): plano de evolução — para decidirmos juntos
 
-Rascunho de 28/11/2026 (decisões do dono registradas na seção 6). **Andamento (29/11/2026): a onda 1 (Oracle, item 3.1) está implementada no código e coberta por teste com banco de mentira; falta o roteiro no Oracle real do dono.** O mapa detalhado está em `docs/bpm-oracle-mapa.md`. O restante do plano **não está implementado**, além do que a seção 2 diz que já existe. Legenda de andamento: ☑ feito · ⚠ feito, a validar em Oracle real · ☐ não feito. Os esforços são **estimativas minhas**, em "sessões de trabalho" (uma sessão = uma rodada de implementação, testes e commit, como as que fizemos nesta semana), e servem para comparar itens entre si, não como prazo.
+Rascunho de 28/11/2026 (decisões do dono registradas na seção 6). **Andamento (30/11/2026): a onda 1 (Oracle, item 3.1) está CONCLUÍDA: implementada, testada com banco de mentira e aprovada no roteiro do Oracle real do dono. Próxima: onda 2 (aprovação no app Node exportado).** O mapa detalhado está em `docs/bpm-oracle-mapa.md`. O restante do plano **não está implementado**, além do que a seção 2 diz que já existe. Legenda de andamento: ☑ feito · ⚠ feito, a validar em Oracle real · ☐ não feito. Os esforços são **estimativas minhas**, em "sessões de trabalho" (uma sessão = uma rodada de implementação, testes e commit, como as que fizemos nesta semana), e servem para comparar itens entre si, não como prazo.
 
 Legenda de esforço: **P** = 1 a 2 sessões · **M** = 3 a 5 · **G** = 6 a 10 · **XG** = mais de 10.
 
@@ -34,7 +34,7 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 
 ## 3. Compromissos: escopo, dependências e riscos
 
-### 3.1 Automação em Oracle  ·  esforço **M a G** (o feedback da Ajuda e o log de banco em Oracle somam um pouco)  ·  **andamento: ☑ implementado (29/11/2026), ⚠ falta o roteiro no Oracle real**
+### 3.1 Automação em Oracle  ·  esforço **M a G** (o feedback da Ajuda e o log de banco em Oracle somam um pouco)  ·  **andamento: ☑ CONCLUÍDA (30/11/2026): roteiro aprovado no Oracle real**
 
 **Objetivo:** projetos Oracle passam a executar fluxos e aprovações pelo Agente, como os de PostgreSQL.
 
@@ -53,7 +53,7 @@ Os dois estão detalhados na seção 3. A seção 4 é o catálogo do que mais s
 **Dependências:** nenhuma de código. **Precisa do projeto Oracle do dono** para validar (eu não tenho Oracle aqui).
 **Ordem de release:** IDE (CLI) primeiro; o site já aceita.
 **Riscos:** comportamentos do Oracle que só aparecem com dados reais; regressão no PostgreSQL (mitigada pelos testes nos dois dialetos).
-**Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono. ☐ *(código e testes prontos; falta rodar no Oracle do dono)*
+**Pronto quando:** o roteiro de Aprovação e o de gatilhos passam no projeto Oracle do dono. ☑ *(roteiro aprovado no Oracle 26ai Free do dono em 30/11/2026)*
 
 ### 3.2 Aprovação no app exportado Node  ·  esforço **G**
 
