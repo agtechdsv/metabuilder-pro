@@ -140,7 +140,7 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 
 **Ordem proposta:** H1 → H2 → H3 (nível 1, depois nível 2), no início da onda 4. Pela regra "sempre juntos" cada item só é anunciado quando existir também no Java, o que pede o porte do motor Java (onda 3). **Decidido (dono, 30/11/2026):** H1 adiantado para antes das ondas 2 e 3, com o app Node e o Java exportados como **exceção declarada** até lá.
 
-**Estado do H1 (30/11/2026):**
+**Estado do H1 (30/11/2026): Fatias 1 e 2 testadas e aprovadas pelo dono (roteiro `docs/roteiro-teste-gravar-documento.md`, Oracle). Falta a mesma bateria no PostgreSQL, se ainda não rodada, e a Fatia 3.**
 - Fatia 1 (Agente): comando `save_document` em `cli/documentSave.js` (PostgreSQL com transação; Oracle com conexão própria e commit/rollback), ligações por `ref` (chave gerada do pai vai para o filho), usuário final passa pela política de gravação em cada operação, eventos do motor (Ao criar/editar/excluir) disparam só depois do commit, com mestre e itens já visíveis. Relay: `save_document` liberado a usuário final, com as tabelas das operações conferidas (`tableAccess.ts`).
 - Fatia 2 (runtime): `useMasterData.ts` monta as operações (mestre + detalhes + subdetalhes) e envia de uma vez; Agente antigo ("Ação não suportada") volta ao caminho antigo; falha avisa e nada é gravado.
 - Fatia 3 (apps exportados): **exceção declarada**. O app Node e o Java exportados continuam gravando mestre e depois cada item (sem transação). Entram na onda 3, junto do porte do motor.
