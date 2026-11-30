@@ -52,6 +52,8 @@ export function referencedTables(payload: Record<string, any>): string[] {
     if (name) found.add(name)
   }
   add(payload.table)
+  // gravação de documento: TODAS as tabelas das operações precisam ser do projeto (o Agente ainda confere permissão e regra por linha em cada uma)
+  for (const op of Array.isArray(payload.ops) ? payload.ops : []) if (op && typeof op === 'object') add((op as any).table)
   for (const j of Array.isArray(payload.joins) ? payload.joins : []) {
     if (j && typeof j === 'object') for (const k of ['table', 'toTable', 'to', 'from', 'fromTable']) add((j as any)[k])
   }
@@ -102,7 +104,7 @@ export interface AccessContext {
 }
 
 /** Ações que as telas do app publicado usam. Qualquer outra (ferramentas de desenvolvedor, SQL livre) não é de usuário final. */
-const END_USER_ACTIONS = new Set(['select', 'count_records', 'insert', 'update', 'delete', 'execute_custom', 'trigger_bpm', 'trigger_bpm_sync'])
+const END_USER_ACTIONS = new Set(['select', 'count_records', 'insert', 'update', 'delete', 'execute_custom', 'trigger_bpm', 'trigger_bpm_sync', 'save_document'])
 /** O CLI lê o texto `query` como SELECT nestas ações. Em insert/update/delete ele ignora o texto e monta o SQL com tabela, coluna e valor. */
 const READ_ACTIONS = new Set(['select', 'count_records'])
 

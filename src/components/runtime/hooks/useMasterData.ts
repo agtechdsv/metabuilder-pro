@@ -1,6 +1,7 @@
 import { useToast } from '@/components/ui/Toast'
 import { resolveFkColumn, warnFkResolution, missingRelationMessage } from '@/lib/schemaResolver'
 import { readKey, isUntouchedAutoDetail } from '@/lib/detailRelations'
+import { sendDocumentSave, documentSaveUnsupported, markDocumentSaveUnsupported, type DocumentOp } from '@/lib/documentSaveClient'
 import { createClient } from '@/utils/supabase/client'
 import { wrapChannelWithChunking } from '@/lib/chunkedChannel'
 import { invalidateRelOptions } from '@/lib/relationalOptionsCache'
@@ -342,29 +343,16 @@ export function useMasterData({
         return { success: false }
       }
 
-      const saveResult = await sendWithRetry()
-      console.timeEnd('handleSave_master')
 
-      if (!saveResult.success) {
-        setIsProcessing(false)
-        console.timeEnd('handleSave_total')
-        return
-      }
-
-      console.time('handleSave_details')
-      // ----------------------------------------------------
-      // SALVAR DETALHES INLINE (N níveis via recursão)
-      // ----------------------------------------------------
-      let masterId = pkValue
-      if (action === 'insert' && saveResult.data && saveResult.data.length > 0) {
-        masterId = saveResult.data[0][cleanPkName] || saveResult.data[0][pkName] || saveResult.data[0][cleanPkName.toUpperCase()] || saveResult.data[0].id || saveResult.data[0].ID
-      }
-
+      // Gravação de DOCUMENTO: com `docOps` preenchido a função só COLETA as operações (nada é enviado); o Agente grava tudo em uma transação.
+      // `parentRef` = a operação do pai quando o pai é NOVO (a chave dele só existe depois de gravar, então o filho leva um vínculo, não um valor).
+      let docOps: DocumentOp[] | null = null
       const saveNestedDetails = async (
         detailRows: any[],
         parentTable: string,
         parentPkVal: any,
-        origParentRow?: any
+        origParentRow?: any,
+        parentRef?: string
       ): Promise<void> => {
         for (const row of detailRows) {
           const rowTable = row.model_name
@@ -420,6 +408,7 @@ export function useMasterData({
           }
 
           const sanitized: any = {}
+          let fkInfo: { column: string; parentRef: string } | null = null
           for (const [k, v] of Object.entries(row)) {
             const lk = k.toLowerCase()
             const isJsonStr = typeof v === 'string' && (
@@ -455,7 +444,7 @@ export function useMasterData({
             sanitized[finalKey] = newVal
           }
 
-          if (isNew && parentPkVal !== undefined && parentPkVal !== null) {
+          if (isNew && ((parentPkVal !== undefined && parentPkVal !== null) || (docOps && parentRef))) {
             // FK do filho novo: relação declarada > join do caso de uso > metadado do campo (foreign_key_table).
             // Palpite por nome só como último recurso (e avisado). Sem nenhuma relação: erro claro, nunca coluna inventada.
             const fkRes = resolveFkColumn({ models: (project as any)?.models, relations: projectRelations, joins, childTable: rowTable, parentTable })
@@ -470,7 +459,8 @@ export function useMasterData({
                 || (project?.db_type === 'oracle' ? fkCol.toUpperCase() : fkCol)
 
               if (isNew) {
-                sanitized[actualFkCol] = String(parentPkVal)
+                if (docOps && parentRef) fkInfo = { column: actualFkCol, parentRef } // a chave do pai é gerada na transação
+                else sanitized[actualFkCol] = String(parentPkVal)
               }
             }
           }
@@ -515,7 +505,7 @@ export function useMasterData({
               })
               .join(', ')
             sql = `UPDATE ${rowTable} SET ${set} WHERE ${actualRowPkName} = '${String(rowPkVal).replace(/'/g, "''")}'`
-          } else if (isNew && Object.keys(sanitized).length > 0) {
+          } else if (isNew && (Object.keys(sanitized).length > 0 || fkInfo)) {
             const keys = Object.keys(sanitized).join(', ')
             const vals = Object.entries(sanitized)
               .map(([k, v]) => {
@@ -532,7 +522,21 @@ export function useMasterData({
 
           // Linhas devolvidas pelo INSERT (trazem o ID gerado pelo banco, ex.: PK por DEFAULT no Oracle)
           let insertedRows: any[] | undefined
-          if (sql) {
+          let thisRef: string | undefined
+          if (sql && docOps) {
+            // documento: só coleta; o Agente aplica maiúsculas (Oracle), datas e a repetição sem coluna recusada
+            thisRef = `d${docOps.length}`
+            docOps.push({
+              ref: thisRef,
+              action: isNew ? 'insert' : 'update',
+              table: rowTable,
+              data: { ...sanitized },
+              idColumn: actualRowPkName,
+              idValue: rowPkVal,
+              pk: rowPkName,
+              ...(fkInfo ? { fk: fkInfo } : {}),
+            })
+          } else if (sql) {
             const qId = crypto.randomUUID()
             insertedRows = await new Promise<any[] | undefined>((resolve, reject) => {
               let done = false
@@ -590,6 +594,11 @@ export function useMasterData({
             )
             // Registro NOVO: o pai dos filhos é o ID gerado pelo banco no INSERT, nunca o id temporário da tela
             let childParentPk = rowPkVal
+            if (isNew && docOps) {
+              if (!thisRef) throw new Error(`Não foi possível gravar o novo registro de ${rowTable} para vincular os itens filhos. Nada foi salvo.`)
+              await saveNestedDetails(row._details, rowTable, undefined, origRow ? { _details: origRow._details } : undefined, thisRef)
+              continue
+            }
             if (isNew) {
               const inserted = insertedRows && insertedRows.length > 0 ? insertedRows[0] : null
               const generated = inserted ? (readKey(inserted, rowPkName) ?? readKey(inserted, actualRowPkName)) : undefined
@@ -603,7 +612,65 @@ export function useMasterData({
         }
       }
 
-      if (formData._details && formData._details.length > 0) {
+
+      // ── DOCUMENTO EM UMA TRANSAÇÃO ──────────────────────────────────────────────────────────────────────────
+      // Mestre com detalhes: monta as operações e manda ao Agente de uma vez (tudo ou nada). Sem detalhes, ou com Agente antigo
+      // ("Ação não suportada", que não grava nada), segue o caminho de sempre: mestre e depois cada detalhe.
+      let documentSaved = false
+      let documentMasterRow: any = null
+      const hasDetails = Array.isArray(formData._details) && formData._details.length > 0
+      const tunnelReadyForDocument = Boolean(project?.id && tunnelChannel && isTunnelReady)
+      if (hasDetails && tunnelReadyForDocument && !documentSaveUnsupported(project.id) && Object.keys(sanitizedData).length > 0) {
+        const ops: DocumentOp[] = []
+        docOps = ops
+        try {
+          ops.push({ ref: 'm0', action: action as 'insert' | 'update', table: modelName, data: { ...sanitizedData }, idColumn: actualPkKey, idValue: pkValue, pk: cleanPkName })
+          await saveNestedDetails(formData._details, modelName, action === 'insert' ? undefined : pkValue, selectedRow, action === 'insert' ? 'm0' : undefined)
+        } catch (err) {
+          docOps = null
+          throw err // erro de montagem (ex.: relação não declarada): nada foi gravado ainda
+        }
+        if (ops.length < 2) {
+          docOps = null // só o mestre: o envio simples é equivalente
+        } else {
+          const doc = await sendDocumentSave({ channel: tunnelChannel, project, ops, schemaName: getModelSchemaName(project, modelName), tableName: modelName })
+          if (doc.unsupported) {
+            markDocumentSaveUnsupported(project.id) // Agente antigo: nada foi gravado, volta ao caminho antigo
+            docOps = null
+          } else if (!doc.success) {
+            docOps = null
+            toast(doc.error || 'Erro ao salvar. Nada foi gravado.', 'error')
+            setIsProcessing(false)
+            console.timeEnd('handleSave_master')
+            console.timeEnd('handleSave_total')
+            return
+          } else {
+            documentSaved = true
+            documentMasterRow = (doc.results || []).find((r) => r.ref === 'm0')?.row || null
+            docOps = null
+          }
+        }
+      }
+
+      const saveResult = documentSaved ? { success: true, data: documentMasterRow ? [documentMasterRow] : [] } : await sendWithRetry()
+      console.timeEnd('handleSave_master')
+
+      if (!saveResult.success) {
+        setIsProcessing(false)
+        console.timeEnd('handleSave_total')
+        return
+      }
+
+      console.time('handleSave_details')
+      // ----------------------------------------------------
+      // SALVAR DETALHES INLINE (N níveis via recursão)
+      // ----------------------------------------------------
+      let masterId = pkValue
+      if (action === 'insert' && saveResult.data && saveResult.data.length > 0) {
+        masterId = saveResult.data[0][cleanPkName] || saveResult.data[0][pkName] || saveResult.data[0][cleanPkName.toUpperCase()] || saveResult.data[0].id || saveResult.data[0].ID
+      }
+
+      if (!documentSaved && formData._details && formData._details.length > 0) {
         await saveNestedDetails(formData._details, modelName, masterId, selectedRow)
       }
       console.timeEnd('handleSave_details')

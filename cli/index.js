@@ -33,6 +33,7 @@ oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
 oracledb.fetchAsString = [ oracledb.CLOB ];
 const { BpmEngine } = require('./bpmEngine');
 const { makeAdapter, readRowById, lowerKeys } = require('./dbAdapter');
+const { validateOps, executeDocument, createPgTx, createOracleTx } = require('./documentSave');
 const logger = require('./logger');
 const { cliDbLogger } = require('./cliDbLogger');
 const { saveHelpFeedback, readHelpFeedback } = require('./helpFeedback');
@@ -244,6 +245,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
 
   let pgClient = null;
   let oracleConnection = null;
+  let oracleConnectConfig = null; // a mesma configuração, para abrir uma conexão EXCLUSIVA por documento (transação)
   let isDbConnected = false;
   console.log(chalk.blue('\n' + t('tunnel_connecting_db', { dbType })));
 
@@ -261,6 +263,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
       const connectConfig = { connectString: connectStr };
       if (user) connectConfig.user = user;
       if (password) connectConfig.password = password;
+      oracleConnectConfig = connectConfig;
       
       oracleConnection = await oracledb.getConnection(connectConfig);
       isDbConnected = true;
@@ -388,6 +391,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
       else if (action === 'clear_logs') actionDesc = 'Limpar Logs';
       else if (action === 'sync_log_config') actionDesc = 'Sincronizar Configuração de Logs';
       else if (action === 'raw_sql') actionDesc = 'Comando SQL Nativo (RAW)';
+      else if (action === 'save_document') actionDesc = 'Gravar documento (transação)';
       else if (action === 'select' || action === 'insert' || action === 'update' || action === 'delete') {
         actionDesc = `${action.toUpperCase()} na tabela '${table || 'desconhecida'}'`;
       }
@@ -1673,6 +1677,40 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
         } else if (action === 'get_log_stats') {
           const stats = await cliDbLogger.getStats();
           result = { rows: [stats] };
+        } else if (action === 'save_document') {
+          // Documento (mestre + detalhes + subdetalhes) em UMA transação: grava tudo ou nada (veja documentSave.js)
+          const checkedOps = validateOps(payload.payload.ops);
+          if (!checkedOps.ok) throw new Error(checkedOps.error);
+          if (dbType === 'oracle' && !oracleConnectConfig) throw new Error('Conexão Oracle indisponível para a transação.');
+          sql = 'save_document';
+          const tx = dbType === 'oracle'
+            ? createOracleTx(() => oracledb.getConnection(oracleConnectConfig), oracledb)
+            : createPgTx(pgClient);
+          const doc = await executeDocument({
+            ops: checkedOps.ops, tx, dbType, oracledb,
+            access: endUser ? access : undefined,
+            enforceWrite: endUser ? enforceWrite : undefined,
+            wantOldRow: bpmEngine ? (tbl) => bpmEngine.needsOldRow(tbl) : undefined,
+          });
+          // só DEPOIS de confirmar: motor de automação (Ao criar/editar/excluir), log e resposta
+          for (const r of doc.results) {
+            const evt = r.action === 'insert' ? 'INSERT' : r.action === 'update' ? 'UPDATE' : 'DELETE';
+            const eventRow = evt === 'DELETE' ? r.oldRow : r.row;
+            if (evt === 'INSERT') cliDbLogger.logInsert(r.table, 'save_document', null);
+            else if (evt === 'UPDATE') cliDbLogger.logUpdate(r.table, 'save_document', null);
+            else cliDbLogger.logDelete(r.table, 'save_document', null);
+            if (!bpmEngine || !eventRow) continue;
+            const forEngine = dbType === 'oracle' ? lowerKeys(eventRow) : eventRow;
+            const oldForEngine = r.oldRow && evt === 'UPDATE' ? (dbType === 'oracle' ? lowerKeys(r.oldRow) : r.oldRow) : null;
+            bpmEngine.processEvent(r.table, evt, forEngine, oldForEngine, bpmActor).then((bpmMessages) => {
+              router.broadcast('bpm_workflow_completed', { table: r.table, action: evt, data: eventRow });
+              if (replyTo && bpmMessages && bpmMessages.length) router.reply(replyTo, 'bpm_user_message', { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, messages: bpmMessages });
+            }).catch((err) => {
+              console.error(chalk.red(`[BPM] Erro ao processar ${evt}:`), err);
+            });
+          }
+          result = { rows: doc.results.map((r) => ({ ref: r.ref, action: r.action, table: r.table, row: r.row })) };
+          console.log(chalk.green(`[ OK ] DOCUMENTO: ${doc.results.length} operação(ões) gravada(s) em uma transação.`));
         } else {
           throw new Error('Ação não suportada');
         }

@@ -58,3 +58,15 @@ describe('leitura do feedback da ajuda', () => {
     expect(actionAllowed('end_user', 'read_help_feedback').ok).toBe(false)
   })
 })
+
+describe('save_document (gravação de documento)', () => {
+  it('é uma gravação de dados como insert/update: livre para membro e para usuário final (a permissão por tabela e linha é conferida no Agente)', () => {
+    expect(actionAllowed('member', 'save_document').ok).toBe(true)
+    expect(actionAllowed('end_user', 'save_document').ok).toBe(true)
+  })
+
+  it('o comando exige queryId (sem ele o relay recusa)', () => {
+    expect(parseRelayRequest(ok({ payload: { action: 'save_document', ops: [] } })).ok).toBe(false)
+    expect(parseRelayRequest(ok({ payload: { queryId: 'q1', action: 'save_document', ops: [] } })).ok).toBe(true)
+  })
+})

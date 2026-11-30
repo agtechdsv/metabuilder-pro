@@ -117,6 +117,34 @@ Pela **definição de pronto** (seção 6), cada item novo precisa existir em **
 
 ☑⚠ **Implementado em 30/11/2026** (a validar na tela): cada regra do bloco If/Else ganhou a caixa **"Usar o valor anterior (do banco)"**. Caso real do roteiro Oracle: o fluxo "Antes de salvar (edição)" com `STATUS == Entregue` olhava o valor NOVO, então deixava trocar um pedido entregue para Pendente e bloqueava, por engano, mudar Enviado para Entregue. Com a caixa marcada a regra olha o registro como estava antes da edição. Sem registro anterior (criação), o campo vale vazio. O Agente só lê o registro anterior quando algum fluxo precisa (`needsOldRow`). Núcleo + painel + 11 testes; o app Node exportado já passava o registro anterior ao motor. Vale nos dois bancos.
 
+### Debate do dono (30/11/2026): aprovação que TRAVA, gravação atômica e campos calculados
+
+**Situação hoje (conferida no código):** a aprovação é um aviso **depois de gravar**: o registro já está no banco quando o gerente decide. O app grava o mestre e depois cada detalhe em comandos separados, **sem transação nem desfazer** (`useMasterData.ts`); se um item falha, o pedido já foi salvo. E o gatilho de PEDIDOS recebe só a linha do pedido (os itens são gravados depois), então uma condição como `ITENS_PEDIDO.QUANTIDADE >= 1000` no gatilho de PEDIDOS **pode não enxergar a quantidade** (a validar com teste).
+
+**Decisões do dono:**
+| # | Tema | Decisão |
+|---|---|---|
+| 1 | Aprovação pode barrar? | **Sim, por escolha de quem monta o fluxo.** O bloco de aprovação ganha um **modo**: (a) **informativo** (grava e avisa; é o padrão e o que existe hoje, para não quebrar fluxos); (b) **gravar como pendente** (nível 1: grava e marca o estado "Aguardando aprovação"); (c) **só gravar após aprovar** (nível 2, retenção: a alteração só entra no banco depois da aprovação). Os modos que travam só valem em gatilhos "Antes de..." (síncronos) |
+| 2 | Nível preferido | O dono tende ao **nível 2 (retenção)** e o pedido **precisa ser retido COM os itens** (mestre + detalhes + subdetalhes como um conjunto) |
+| 3 | Gravação do documento | Passa a existir um comando **"gravar documento"** (mestre, detalhes e subdetalhes em **uma transação**, tudo ou nada). É pré-requisito do nível 2 e corrige o risco de pedido gravado sem os itens |
+| 4 | Condição com valor calculado | A regra do If/Else ganha a fonte **"Campo calculado"**: um campo calculado do caso de uso ou função (SOMA, MÁXIMO, CONTAGEM...) + tabela filha + campo, calculados pelo Agente para o registro atual |
+
+**Itens do catálogo gerados (esforço do motor JS em PostgreSQL; some Oracle, Java e app exportado):**
+| # | Item | Esforço | Depende de | Observações |
+|---|---|---|---|---|
+| H1 | **Gravação atômica de documento** (comando "gravar documento" do Agente, transação PostgreSQL e Oracle, mapa de ids gerados para os filhos, "detecta se o Agente suporta" com retorno ao caminho antigo) | G | — | Toca o caminho de gravação de TODOS os apps: entrar em fatias e com testes. O app Node e o Java exportados precisam gravar na mesma transação |
+| H2 | **Campo calculado/agregado nas condições** | M | H1 (para valer com os itens já gravados) | Reaproveita `virtualFields.ts` e a compilação em SQL da consulta |
+| H3 | **Modos do bloco de aprovação** | P (nível 1) + G (nível 2) | H1, H2 | Nível 2: reter a alteração na tarefa, aplicar na aprovação, descartar na rejeição, tratar conflito (registro mudou enquanto esperava), reaplicar sem pedir aprovação de novo e disparando "Ao criar/editar", e tela "Minhas tarefas" mostrando atual contra proposto |
+
+**Limite comum:** a trava só vale por caminhos que passam pelo MetaBuilder (alterar direto no banco, ou por outro sistema, não é barrado).
+
+**Ordem proposta:** H1 → H2 → H3 (nível 1, depois nível 2), no início da onda 4. Pela regra "sempre juntos" cada item só é anunciado quando existir também no Java, o que pede o porte do motor Java (onda 3). **Decidido (dono, 30/11/2026):** H1 adiantado para antes das ondas 2 e 3, com o app Node e o Java exportados como **exceção declarada** até lá.
+
+**Estado do H1 (30/11/2026):**
+- Fatia 1 (Agente): comando `save_document` em `cli/documentSave.js` (PostgreSQL com transação; Oracle com conexão própria e commit/rollback), ligações por `ref` (chave gerada do pai vai para o filho), usuário final passa pela política de gravação em cada operação, eventos do motor (Ao criar/editar/excluir) disparam só depois do commit, com mestre e itens já visíveis. Relay: `save_document` liberado a usuário final, com as tabelas das operações conferidas (`tableAccess.ts`).
+- Fatia 2 (runtime): `useMasterData.ts` monta as operações (mestre + detalhes + subdetalhes) e envia de uma vez; Agente antigo ("Ação não suportada") volta ao caminho antigo; falha avisa e nada é gravado.
+- Fatia 3 (apps exportados): **exceção declarada**. O app Node e o Java exportados continuam gravando mestre e depois cada item (sem transação). Entram na onda 3, junto do porte do motor.
+
 ---
 
 ## 5. Ordem sugerida

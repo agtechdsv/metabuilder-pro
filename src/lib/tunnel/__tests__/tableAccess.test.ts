@@ -131,3 +131,20 @@ describe('loadAccessContext', () => {
     expect(calls).toHaveLength(4)
   })
 })
+
+describe('save_document (gravação de documento em uma transação)', () => {
+  it('as tabelas de TODAS as operações entram na conferência', () => {
+    const t = referencedTables({ action: 'save_document', ops: [{ table: 'Pedidos' }, { table: 'itens_pedido' }, { table: 'segredos' }] })
+    expect(t.sort()).toEqual(['itens_pedido', 'pedidos', 'segredos'])
+  })
+
+  it('usuário final pode gravar documento só com tabelas do projeto', () => {
+    const ok = evaluateEndUserAccess({ action: 'save_document', ops: [{ table: 'pedidos' }, { table: 'itens_pedido' }] }, ctx)
+    expect(ok).toEqual([])
+  })
+
+  it('uma operação em tabela de fora do projeto reprova o documento inteiro', () => {
+    const v = evaluateEndUserAccess({ action: 'save_document', ops: [{ table: 'pedidos' }, { table: 'pg_authid' }] }, ctx)
+    expect(v.map(x => x.rule)).toContain('table_not_in_project')
+  })
+})
