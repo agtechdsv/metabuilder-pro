@@ -25,6 +25,14 @@ describe('gravação atômica de documento: guarda do runtime (useMasterData)', 
     expect(trecho).toContain('return')
   })
 
+  it('edição só dos itens (mestre sem mudança) também grava em transação e com erro traduzido', () => {
+    // a condição de entrada NÃO pode exigir colunas no mestre
+    expect(src).not.toMatch(/documentSaveUnsupported\(project\.id\) && Object\.keys\(sanitizedData\)/)
+    expect(src).toContain("action === 'insert' || Object.keys(sanitizedData).length > 0")
+    expect(src).toContain("!ops.some((o) => o.ref !== 'm0')")
+    expect(src).toContain('documentErrorMessage(doc, t)')
+  })
+
   it('o filho novo leva vínculo (fk.parentRef), não o valor da chave', () => {
     expect(src).toContain('fkInfo = { column: actualFkCol, parentRef }')
   })

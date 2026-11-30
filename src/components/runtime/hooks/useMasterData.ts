@@ -620,18 +620,21 @@ export function useMasterData({
       let documentMasterRow: any = null
       const hasDetails = Array.isArray(formData._details) && formData._details.length > 0
       const tunnelReadyForDocument = Boolean(project?.id && tunnelChannel && isTunnelReady)
-      if (hasDetails && tunnelReadyForDocument && !documentSaveUnsupported(project.id) && Object.keys(sanitizedData).length > 0) {
+      if (hasDetails && tunnelReadyForDocument && !documentSaveUnsupported(project.id)) {
         const ops: DocumentOp[] = []
         docOps = ops
         try {
-          ops.push({ ref: 'm0', action: action as 'insert' | 'update', table: modelName, data: { ...sanitizedData }, idColumn: actualPkKey, idValue: pkValue, pk: cleanPkName })
+          // edição em que só os itens mudaram: o mestre não entra (não há coluna a atualizar), mas os itens ainda vão em transação
+          if (action === 'insert' || Object.keys(sanitizedData).length > 0) {
+            ops.push({ ref: 'm0', action: action as 'insert' | 'update', table: modelName, data: { ...sanitizedData }, idColumn: actualPkKey, idValue: pkValue, pk: cleanPkName })
+          }
           await saveNestedDetails(formData._details, modelName, action === 'insert' ? undefined : pkValue, selectedRow, action === 'insert' ? 'm0' : undefined)
         } catch (err) {
           docOps = null
           throw err // erro de montagem (ex.: relação não declarada): nada foi gravado ainda
         }
-        if (ops.length < 2) {
-          docOps = null // só o mestre: o envio simples é equivalente
+        if (!ops.some((o) => o.ref !== 'm0')) {
+          docOps = null // nenhum item a gravar: o envio simples do mestre é equivalente
         } else {
           const doc = await sendDocumentSave({ channel: tunnelChannel, project, ops, schemaName: getModelSchemaName(project, modelName), tableName: modelName })
           if (doc.unsupported) {
@@ -652,7 +655,7 @@ export function useMasterData({
         }
       }
 
-      const saveResult = documentSaved ? { success: true, data: documentMasterRow ? [documentMasterRow] : [] } : await sendWithRetry()
+      const saveResult = documentSaved ? { success: true, data: documentMasterRow ? [documentMasterRow] : [formData] } : await sendWithRetry()
       console.timeEnd('handleSave_master')
 
       if (!saveResult.success) {
