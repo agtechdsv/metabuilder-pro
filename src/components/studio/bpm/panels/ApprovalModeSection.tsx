@@ -54,6 +54,26 @@ function ConflictOptions({ data, set, t, name }: { data: any; set: (patch: Recor
   );
 }
 
+const enumLabel = (v: any) => (v.description ? `${String(v.value)} - ${String(v.description)}` : String(v.value));
+
+/** "Usar enum?" (igual ao do gatilho): os valores de "aguardando" e "rejeitado" passam a ser escolhidos na lista do enum. */
+function EnumPicker({ data, set, t, enums }: { data: any; set: (patch: Record<string, unknown>) => void; t: any; enums: any[] }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <label className={LABEL}>{t('bpm.canvas.use_enum', 'Usar Enum?')}</label>
+        <input type="checkbox" checked={!!data.approvalUseEnum} onChange={(e) => set({ approvalUseEnum: e.target.checked || undefined, approvalEnumId: undefined, approvalPendingValue: '', approvalRejectValue: undefined })} />
+      </div>
+      {data.approvalUseEnum && (
+        <select value={data.approvalEnumId || ''} onChange={(e) => set({ approvalEnumId: e.target.value, approvalPendingValue: '', approvalRejectValue: undefined })} className={INPUT}>
+          <option value="">{t('bpm.canvas.select_enum', 'Selecione o Enum...')}</option>
+          {enums.map((en: any) => <option key={en.id} value={en.id}>{en.name}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
 export function ApprovalModeSection(props: any) {
   const { selectedNode, updateNodeData, t, dbModels, dbFields } = props;
   const data = selectedNode.data || {};
@@ -64,6 +84,9 @@ export function ApprovalModeSection(props: any) {
   const modelId: string | undefined = props.scope && props.scope.kind === 'table' ? props.scope.modelId : undefined;
   const fields = modelId ? (dbFields as any[]).filter((f) => f.model_id === modelId) : [];
   const tableName = modelId ? ((dbModels as any[]).find((m) => m.id === modelId)?.display_name || '') : '';
+
+  // com "Usar enum", os dois valores saem da lista do enum (o que se grava é o valor, como no gatilho)
+  const enumValues: any[] | null = data.approvalUseEnum ? ((props.enums || []).find((en: any) => en.id === data.approvalEnumId)?.values || []) : null;
 
   const modeOption = (value: Mode, title: string, desc: string) => (
     <label key={value} className="flex items-start gap-2 cursor-pointer">
@@ -104,13 +127,28 @@ export function ApprovalModeSection(props: any) {
             )}
             <p className={HINT}>{tableName ? t('bpm.approval.state_field_hint_table', 'Campo da tabela {table} que guarda o estado (ex.: Status).').replace('{table}', tableName) : t('bpm.approval.state_field_hint', 'Campo da tabela do gatilho que guarda o estado (ex.: status).')}</p>
           </div>
+          <EnumPicker data={data} set={set} t={t} enums={props.enums || []} />
           <div>
             <label className={LABEL}>{t('bpm.approval.pending_value', 'Valor enquanto aguarda')}</label>
-            <input type="text" value={data.approvalPendingValue || ''} onChange={(e) => set({ approvalPendingValue: e.target.value })} placeholder={t('bpm.approval.pending_value_ph', 'Aguardando aprovação')} className={INPUT} />
+            {enumValues ? (
+              <select value={data.approvalPendingValue || ''} onChange={(e) => set({ approvalPendingValue: e.target.value })} className={INPUT}>
+                <option value="">{t('bpm.approval.state_field_pick', 'Escolha o campo...')}</option>
+                {enumValues.map((v: any) => <option key={String(v.value)} value={String(v.value)}>{enumLabel(v)}</option>)}
+              </select>
+            ) : (
+              <input type="text" value={data.approvalPendingValue || ''} onChange={(e) => set({ approvalPendingValue: e.target.value })} placeholder={t('bpm.approval.pending_value_ph', 'Aguardando aprovação')} className={INPUT} />
+            )}
           </div>
           <div>
             <label className={LABEL}>{t('bpm.approval.reject_value', 'Valor se for rejeitado (opcional)')}</label>
-            <input type="text" value={data.approvalRejectValue || ''} onChange={(e) => set({ approvalRejectValue: e.target.value || undefined })} className={INPUT} />
+            {enumValues ? (
+              <select value={data.approvalRejectValue || ''} onChange={(e) => set({ approvalRejectValue: e.target.value || undefined })} className={INPUT}>
+                <option value="">{t('bpm.approval.reject_value_previous', 'Voltar ao valor anterior')}</option>
+                {enumValues.map((v: any) => <option key={String(v.value)} value={String(v.value)}>{enumLabel(v)}</option>)}
+              </select>
+            ) : (
+              <input type="text" value={data.approvalRejectValue || ''} onChange={(e) => set({ approvalRejectValue: e.target.value || undefined })} className={INPUT} />
+            )}
             <p className={HINT}>{t('bpm.approval.reject_value_hint', 'Em branco: volta o valor que o campo tinha antes da edição. As outras edições já gravadas não voltam sozinhas.')}</p>
           </div>
           <LockEditsOption data={data} set={set} t={t} />

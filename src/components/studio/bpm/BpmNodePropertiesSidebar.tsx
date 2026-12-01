@@ -117,6 +117,7 @@ export function BpmNodePropertiesSidebar(props: any) {
                 openGroupUsersModal={openGroupUsersModal}
                 queryNames={props.queryNames || []}
                 t={t}
+                enums={enums}
               />
             )}
 

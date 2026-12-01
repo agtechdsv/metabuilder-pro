@@ -3748,6 +3748,7 @@
       "pending_value": "Value while waiting",
       "pending_value_ph": "Waiting for approval",
       "reject_value": "Value if rejected (optional)",
+      "reject_value_previous": "Back to the previous value",
       "reject_value_hint": "Empty: the field goes back to the value it had before the edit. Required on \"Before create\" (a new record has no previous value). The other edits already saved do not go back by themselves.",
       "lock_edits": "Block editing and deleting the record while it waits for approval",
       "lock_edits_hint": "On (default): the record screen opens read-only with a notice, and the list shows a padlock. The requester can cancel the request. Off: the record can be edited; the state stays \"waiting\".",

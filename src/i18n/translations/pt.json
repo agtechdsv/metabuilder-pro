@@ -3748,6 +3748,7 @@
       "pending_value": "Valor enquanto aguarda",
       "pending_value_ph": "Aguardando aprovação",
       "reject_value": "Valor se for rejeitado (opcional)",
+      "reject_value_previous": "Voltar ao valor anterior",
       "reject_value_hint": "Em branco: volta o valor que o campo tinha antes da edição. Obrigatório em \"Antes de criar\" (o registro novo não tem valor anterior). As outras edições já gravadas não voltam sozinhas.",
       "lock_edits": "Bloquear edição e exclusão do registro enquanto aguarda aprovação",
       "lock_edits_hint": "Ligado (padrão): a tela do registro abre somente leitura, com aviso, e a lista mostra um cadeado. Quem pediu pode cancelar o pedido. Desligado: o registro pode ser editado; o estado continua \"aguardando\".",
