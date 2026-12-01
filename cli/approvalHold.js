@@ -20,13 +20,17 @@ module.exports = function approvalHold(deps) {
   const { approvalAssignees, safeIdent, pkOfRow, parseJson } = deps
 
   const has = (v) => v !== undefined && v !== null && String(v).trim() !== ''
-  // Troca o valor do campo na chave que a linha JÁ tem (sem diferenciar maiúsculas): nunca cria uma segunda chave "STATUS" ao lado de "status"
-  // (a tela junta as chaves iguais ficando com a primeira, e o valor "aguardando" se perdia: a gravação era barrada e o estado nunca mudava).
+  // Troca o valor do campo em TODAS as chaves que a linha já tem para ele (sem diferenciar maiúsculas: a tela costuma ter "status" e "STATUS" ao mesmo
+  // tempo, e ao gravar as chaves iguais se juntam ficando com a ÚLTIMA). Se não há nenhuma, cria a chave. Nunca deixa uma variante com o valor antigo:
+  // o valor "aguardando" se perdia, a gravação era barrada pela trava e o estado nunca mudava.
   const withField = (data, field, value) => {
     const out = { ...data }
     const wanted = String(field).toLowerCase()
-    const key = Object.keys(out).find((k) => k.toLowerCase() === wanted)
-    out[key === undefined ? field : key] = value
+    let found = false
+    for (const k of Object.keys(out)) {
+      if (k.toLowerCase() === wanted) { out[k] = value; found = true }
+    }
+    if (!found) out[field] = value
     return out
   }
 
@@ -92,6 +96,10 @@ module.exports = function approvalHold(deps) {
     const sent = core.rowField(data, field)
     const requested = sent === undefined ? previous : sent
     const swapped = withField(data, field, pendingValue)
+    try {
+      const keys = Object.keys(swapped).filter((k) => k.toLowerCase() === field.toLowerCase())
+      core.log.info(`[BPM] Aprovação em modo pendente: campo "${field}" ${JSON.stringify(sent === undefined ? null : sent)} -> "${pendingValue}" (chaves trocadas: ${keys.join(', ') || '(nova)'})`)
+    } catch (e) { /* só diagnóstico */ }
 
     // já aguarda (trava desligada e a pessoa edita de novo): mantém o estado pendente e não abre outra tarefa
     if (!isCreate && (await activeLocks(core, table, true)).some((l) => l.recordPk === pk && l.ctx.stateField === field)) {
@@ -201,6 +209,11 @@ module.exports = function approvalHold(deps) {
       await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [JSON.stringify({ ...lock.ctx, awaitingSave: false }), lock.id])
       return null
     }
+    // diagnóstico: por que esta gravação foi barrada (aparece no log do Agente)
+    try {
+      const sent = core.rowField(row || {}, field)
+      core.log.warn(`[BPM] Trava barrou a gravação de ${table} (registro ${pk}): campo "${field}" veio ${sent === undefined ? 'AUSENTE' : `"${sent}"`}, o valor "aguardando" é "${lock.ctx.pendingValue}", libera uma gravação=${lock.ctx.awaitingSave ? 'sim' : 'NÃO (já usada)'}. Colunas recebidas: ${Object.keys(row || {}).join(', ') || '(nenhuma)'}.`)
+    } catch (e) { /* só diagnóstico */ }
     return lockMessage(lock)
   }
 

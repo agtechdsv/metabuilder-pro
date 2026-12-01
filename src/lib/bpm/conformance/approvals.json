@@ -1367,19 +1367,19 @@
           "op": "sync",
           "table": "pedidos",
           "type": "BEFORE_UPDATE",
-          "row": { "id": 9, "status": "Aprovado", "total": 62000 },
+          "row": { "id": 9, "status": "Aprovado", "Status": "Aprovado", "total": 62000 },
           "oldRow": { "id": 9, "status": "Em análise", "total": 100 },
           "actor": "ana",
           "expect": {
             "sync": {
               "success": true,
-              "data": { "id": 9, "status": "Aguardando aprovação", "total": 62000 }
+              "data": { "id": 9, "status": "Aguardando aprovação", "Status": "Aguardando aprovação", "total": 62000 }
             },
             "tasks": [
               {
                 "status": "pending",
                 "ctx": { "stateField": "STATUS", "pendingValue": "Aguardando aprovação", "requestedValue": "Aprovado", "previousValue": "Em análise" },
-                "record_snapshot": { "id": 9, "status": "Aprovado", "total": 62000 }
+                "record_snapshot": { "id": 9, "status": "Aprovado", "Status": "Aprovado", "total": 62000 }
               }
             ]
           }

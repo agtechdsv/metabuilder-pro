@@ -120,14 +120,14 @@ final class BpmApprovalHold {
         return h;
     }
 
-    /** Troca o valor do campo na chave que a linha JÁ tem (sem diferenciar maiúsculas): nunca cria uma segunda chave "STATUS" ao lado de "status". */
+    /** Troca o valor do campo em TODAS as chaves que a linha já tem para ele (sem diferenciar maiúsculas); se não há nenhuma, cria a chave. */
     private static Map<String, Object> withField(Map<String, Object> data, String field, Object value) {
         Map<String, Object> out = new LinkedHashMap<>(data);
-        String key = field;
-        for (String k : out.keySet()) {
-            if (k.equalsIgnoreCase(field)) { key = k; break; }
+        boolean found = false;
+        for (String k : new ArrayList<>(out.keySet())) {
+            if (k.equalsIgnoreCase(field)) { out.put(k, value); found = true; }
         }
-        out.put(key, value);
+        if (!found) out.put(field, value);
         return out;
     }
 
