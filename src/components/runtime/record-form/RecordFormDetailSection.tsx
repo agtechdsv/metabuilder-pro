@@ -15,6 +15,8 @@ interface RecordFormDetailSectionProps {
   parentData?: any;
   titleNode?: any;
   hideToolbar?: boolean;
+  /** Registro mestre aguardando aprovação (trava): os itens não podem ser criados, editados nem excluídos por aqui. */
+  readOnly?: boolean;
   expandedDetails: any;
   setExpandedDetails: (val: any) => void;
   loadingSubDetails: any;
@@ -59,6 +61,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
     parentData = props.formData,
     titleNode,
     hideToolbar,
+    readOnly,
     expandedDetails,
     setExpandedDetails,
     loadingSubDetails,
@@ -209,6 +212,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
             <button
               type="button"
               data-tour-add={modelId || String(tableName)}
+              hidden={readOnly}
               onClick={() => {
                 if (true) {
                   const newTempId = `temp-${Date.now()}`
@@ -258,6 +262,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
             {true && (
               <button
                 type="button"
+                hidden={readOnly}
                 onClick={() => onAddDetail?.(tableName, parentKeyValue, parentTableName)}
                 title={detailsInterfaceTypes[modelId || ''] === 'drawer' ? t('common.open_drawer', 'Abrir Gaveta') : t('common.open_modal', 'Abrir Modal')}
                 className="p-1.5 bg-neutral-50 dark:bg-neutral-800 text-neutral-400 hover:text-indigo-600 rounded-lg transition-colors border border-transparent hover:border-indigo-200"
@@ -503,6 +508,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
                     })}
                     <button
                       type="button"
+                      hidden={readOnly}
                       onClick={(e) => { e.stopPropagation(); onEditDetail?.(detail); }}
                       className="p-1.5 bg-blue-50 dark:bg-blue-900/20 rounded-lg text-blue-500 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/40 shadow-sm transition-all"
                     >
@@ -527,6 +533,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
                           onDeleteDetail?.(detail, itemTitle);
                         }
                       }}
+                      hidden={readOnly}
                       className="p-1.5 bg-red-50 dark:bg-red-900/20 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/40 shadow-sm transition-all"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1016,6 +1023,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
                                     detailsTabTitles={detailsTabTitles}
                                     dictionary={dictionary}
                                     onAddDetail={onAddDetail}
+                                    readOnly={readOnly}
                                     masterTableName={masterTableName}
                                     onEditDetail={onEditDetail}
                                     onDeleteDetail={onDeleteDetail}

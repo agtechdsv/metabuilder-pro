@@ -565,6 +565,7 @@ export default function RecordForm({
                               }
                             }}
                             className="p-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors shadow-sm"
+                            hidden={!!approvalLock}
                             title={t('common.add_record', 'Adicionar')}
                           >
                             <Plus className="w-4 h-4" />
@@ -572,6 +573,7 @@ export default function RecordForm({
                           {true && (
                             <button
                               type="button"
+                              hidden={!!approvalLock}
                               onClick={() => onAddDetail?.(activeTab, getParentKeyValue(findParentJoin(effectiveJoins, activeTab, masterTableName), formData, getPrimaryKeyColumn(project?.models, masterTableName)), masterTableName)}
                               title={detailsInterfaceTypes[activeModelId || ''] === 'drawer' ? t('common.open_drawer', 'Abrir Gaveta') : t('common.open_modal', 'Abrir Modal')}
                               className="p-1.5 bg-neutral-50 dark:bg-neutral-800 text-neutral-400 hover:text-indigo-600 rounded-lg transition-colors border border-transparent hover:border-indigo-200"
@@ -686,6 +688,7 @@ export default function RecordForm({
     dictionary={dictionary}
     detailsItemTitles={detailsItemTitles}
     onAddDetail={onAddDetail}
+    readOnly={!!approvalLock}
     onEditDetail={onEditDetail}
     onDeleteDetail={onDeleteDetail}
     buildActionContext={buildActionContext}
@@ -728,6 +731,7 @@ export default function RecordForm({
     dictionary={dictionary}
     detailsItemTitles={detailsItemTitles}
     onAddDetail={onAddDetail}
+    readOnly={!!approvalLock}
     onEditDetail={onEditDetail}
     onDeleteDetail={onDeleteDetail}
     buildActionContext={buildActionContext}
@@ -766,6 +770,7 @@ export default function RecordForm({
     dictionary={dictionary}
     detailsItemTitles={detailsItemTitles}
     onAddDetail={onAddDetail}
+    readOnly={!!approvalLock}
     onEditDetail={onEditDetail}
     onDeleteDetail={onDeleteDetail}
     buildActionContext={buildActionContext}
