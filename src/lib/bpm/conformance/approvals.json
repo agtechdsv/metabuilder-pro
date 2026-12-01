@@ -254,6 +254,29 @@
         }
       ]
     },
+    "hold_status_ramos": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["BEFORE_UPDATE"], "triggerModelId": "m_orders" } },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": { "Gerente": "all" },
+            "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
+            "approvalMode": "pending",
+            "approvalStateField": "status",
+            "approvalPendingValue": "Aguardando aprovação"
+          }
+        },
+        { "id": "ok", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Aprovado pedido {{pedidos.id}}" }] } },
+        { "id": "no", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Negado pedido {{pedidos.id}}" }] } }
+      ],
+      "edges": [
+        { "source": "t", "target": "ap" },
+        { "source": "ap", "target": "ok", "sourceHandle": "approved" },
+        { "source": "ap", "target": "no", "sourceHandle": "rejected" }
+      ]
+    },
     "hold_sem_trava": {
       "nodes": [
         {
@@ -1307,6 +1330,45 @@
           "nowPlusHours": 20,
           "expect": {
             "sent": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 1: as saídas Aprovado e Rejeitado só correm depois da decisão (no pedido nada é executado; aprovar roda só a verde)",
+      "dialect": "postgres",
+      "flow": "hold_status_ramos",
+      "tables": {
+        "pedidos": [
+          { "id": 9, "status": "Aguardando aprovação", "total": 100 }
+        ],
+        "audit_log": []
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": { "id": 9, "status": "Aprovado", "total": 62000 },
+          "oldRow": { "id": 9, "status": "Em análise", "total": 100 },
+          "actor": "ana",
+          "expect": {
+            "sync": { "success": true },
+            "queries": [],
+            "events": ["requested"]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": { "ok": true, "resumed": true },
+            "queries": [
+              { "sql": "UPDATE \"pedidos\" SET \"status\" = $1 WHERE \"id\" = $2", "params": ["Aprovado", "9"] },
+              { "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)", "params": ["Aprovado pedido 9"] }
+            ]
           }
         }
       ]

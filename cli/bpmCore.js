@@ -2129,7 +2129,8 @@ class BpmCore {
           if (held.block) return { success: false, data: currentData, error: held.block, message: held.block }
           currentData = held.data
           if (held.message) finalMessage = held.message
-          const edges = flowData.edges.filter(e => e.source === currentNode.id)
+          // as saídas "Aprovado" e "Rejeitado" só correm DEPOIS da decisão (decideApproval retoma o fluxo); agora seguem só as ligações sem essas saídas
+          const edges = flowData.edges.filter(e => e.source === currentNode.id && e.sourceHandle !== 'approved' && e.sourceHandle !== 'rejected')
           for (const edge of edges) {
             const targetNode = flowData.nodes.find(n => n.id === edge.target)
             if (targetNode) queue.push(targetNode)

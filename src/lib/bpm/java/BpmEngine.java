@@ -1286,7 +1286,15 @@ public class BpmEngine {
                     }
                     current = held.data;
                     if (held.message != null) finalMessage = held.message;
-                    queue.addAll(next(flowData, node, null));
+                    // as saídas "Aprovado" e "Rejeitado" só correm DEPOIS da decisão (a decisão retoma o fluxo); agora seguem só as ligações sem essas saídas
+                    for (JsonNode e : arr(flowData, "edges")) {
+                        if (!str(node, "id").equals(str(e, "source"))) continue;
+                        String h = str(e, "sourceHandle");
+                        if ("approved".equals(h) || "rejected".equals(h)) continue;
+                        for (JsonNode n : arr(flowData, "nodes")) {
+                            if (str(e, "target") != null && str(e, "target").equals(str(n, "id"))) { queue.add(n); break; }
+                        }
+                    }
                 } else {
                     // a tela espera a resposta na hora: não há como aguardar uma pessoa aqui
                     noteIssue("\"Aguardar aprovação\" não funciona em fluxos \"antes de salvar\": use um gatilho depois de salvar (ou o modo \"gravar como pendente\" em \"Antes de editar\").");
