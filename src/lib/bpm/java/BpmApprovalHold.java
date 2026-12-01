@@ -120,6 +120,17 @@ final class BpmApprovalHold {
         return h;
     }
 
+    /** Troca o valor do campo na chave que a linha JÁ tem (sem diferenciar maiúsculas): nunca cria uma segunda chave "STATUS" ao lado de "status". */
+    private static Map<String, Object> withField(Map<String, Object> data, String field, Object value) {
+        Map<String, Object> out = new LinkedHashMap<>(data);
+        String key = field;
+        for (String k : out.keySet()) {
+            if (k.equalsIgnoreCase(field)) { key = k; break; }
+        }
+        out.put(key, value);
+        return out;
+    }
+
     /** Nó de aprovação no modo "pendente", dentro de um fluxo "Antes de editar". */
     Held holdByState(JsonNode node, String table, Map<String, Object> data, String actionType) throws Exception {
         JsonNode d = node.path("data");
@@ -149,8 +160,7 @@ final class BpmApprovalHold {
         }
         Object sent = BpmEngine.rowField(data, field);
         Object requested = sent == BpmEngine.UNDEF ? previous : sent;
-        Map<String, Object> swapped = new LinkedHashMap<>(data);
-        swapped.put(field, pendingValue);
+        Map<String, Object> swapped = withField(data, field, pendingValue);
 
         // já aguarda (trava desligada e a pessoa edita de novo): mantém o estado pendente e não abre outra tarefa
         if (!isCreate) for (Lock l : activeLocks(table, true)) {
@@ -177,8 +187,7 @@ final class BpmApprovalHold {
             extra.put("awaitingKey", true);
             extra.put("createSig", createSignature(data, field));
         }
-        Map<String, Object> proposed = new LinkedHashMap<>(data);
-        proposed.put(field, requested == BpmEngine.UNDEF ? null : requested);
+        Map<String, Object> proposed = withField(data, field, requested == BpmEngine.UNDEF ? null : requested);
         String made = host.requestApproval(node, table, proposed, extra);
         if (made == null) return fail("não foi possível pedir a aprovação");
         Held h = new Held();

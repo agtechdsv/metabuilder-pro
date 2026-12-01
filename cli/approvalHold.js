@@ -20,6 +20,15 @@ module.exports = function approvalHold(deps) {
   const { approvalAssignees, safeIdent, pkOfRow, parseJson } = deps
 
   const has = (v) => v !== undefined && v !== null && String(v).trim() !== ''
+  // Troca o valor do campo na chave que a linha JÁ tem (sem diferenciar maiúsculas): nunca cria uma segunda chave "STATUS" ao lado de "status"
+  // (a tela junta as chaves iguais ficando com a primeira, e o valor "aguardando" se perdia: a gravação era barrada e o estado nunca mudava).
+  const withField = (data, field, value) => {
+    const out = { ...data }
+    const wanted = String(field).toLowerCase()
+    const key = Object.keys(out).find((k) => k.toLowerCase() === wanted)
+    out[key === undefined ? field : key] = value
+    return out
+  }
 
   /**
    * Tarefas pendentes em modo "pendente" da tabela. Por padrão só as que TRAVAM o registro (trava ligada); com `includeUnlocked` também as de trava
@@ -82,7 +91,7 @@ module.exports = function approvalHold(deps) {
     }
     const sent = core.rowField(data, field)
     const requested = sent === undefined ? previous : sent
-    const swapped = { ...data, [field]: pendingValue }
+    const swapped = withField(data, field, pendingValue)
 
     // já aguarda (trava desligada e a pessoa edita de novo): mantém o estado pendente e não abre outra tarefa
     if (!isCreate && (await activeLocks(core, table, true)).some((l) => l.recordPk === pk && l.ctx.stateField === field)) {
@@ -100,7 +109,7 @@ module.exports = function approvalHold(deps) {
       // criação: a tarefa será ligada ao registro quando ele existir; a assinatura ajuda a reconhecê-lo se houver mais de uma criação ao mesmo tempo
       ...(isCreate ? { awaitingKey: true, createSig: createSignature(core, data, field) } : {}),
     }
-    const made = await core.requestApproval(node, table, { ...data, [field]: requested }, extraCtx)
+    const made = await core.requestApproval(node, table, withField(data, field, requested), extraCtx)
     if (!made) return fail('não foi possível pedir a aprovação')
     return { data: swapped, message: has(d.approvalHoldMessage) ? String(d.approvalHoldMessage) : `Enviado para aprovação. O campo ${field} ficou como "${pendingValue}" até a decisão.` }
   }

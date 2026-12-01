@@ -277,6 +277,25 @@
         { "source": "ap", "target": "no", "sourceHandle": "rejected" }
       ]
     },
+    "hold_status_maiusculo": {
+      "nodes": [
+        { "id": "t", "type": "trigger", "data": { "triggerType": ["BEFORE_UPDATE"], "triggerModelId": "m_orders" } },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": { "Gerente": "all" },
+            "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
+            "approvalMode": "pending",
+            "approvalStateField": "STATUS",
+            "approvalPendingValue": "Aguardando aprovação"
+          }
+        }
+      ],
+      "edges": [
+        { "source": "t", "target": "ap" }
+      ]
+    },
     "hold_sem_trava": {
       "nodes": [
         {
@@ -1331,6 +1350,53 @@
           "expect": {
             "sent": 0
           }
+        }
+      ]
+    },
+    {
+      "name": "nível 1: campo de estado em maiúsculas (STATUS) e linha da tela em minúsculas (status): o valor \"aguardando\" vai na chave que a tela já tem",
+      "dialect": "postgres",
+      "flow": "hold_status_maiusculo",
+      "tables": {
+        "pedidos": [
+          { "id": 9, "status": "Em análise", "total": 100 }
+        ]
+      },
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": { "id": 9, "status": "Aprovado", "total": 62000 },
+          "oldRow": { "id": 9, "status": "Em análise", "total": 100 },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "data": { "id": 9, "status": "Aguardando aprovação", "total": 62000 }
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": { "stateField": "STATUS", "pendingValue": "Aguardando aprovação", "requestedValue": "Aprovado", "previousValue": "Em análise" },
+                "record_snapshot": { "id": 9, "status": "Aprovado", "total": 62000 }
+              }
+            ]
+          }
+        },
+        {
+          "op": "write",
+          "table": "pedidos",
+          "id": "9",
+          "data": { "status": "Aguardando aprovação", "total": 62000 },
+          "expect": {}
+        },
+        {
+          "op": "write",
+          "table": "pedidos",
+          "id": "9",
+          "data": { "status": "Aprovado" },
+          "expect": { "error": "Este registro aguarda aprovação (pedido por Ana) e não pode ser alterado até a decisão." }
         }
       ]
     },
