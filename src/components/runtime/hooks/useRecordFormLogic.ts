@@ -789,7 +789,9 @@ export function useRecordFormLogic(props: UseRecordFormLogicProps) {
                 if (typeof v === 'string') return { label: v, value: v }
                 return {
                   label: v.description || v.label || v.value || '',
-                  value: v.value !== undefined ? v.value : (v.description || '')
+                  value: v.value !== undefined ? v.value : (v.description || ''),
+                  // "oculto nos formulários" (Studio, Enums): o formulário não oferece, mas o registro que já tem o valor continua mostrando-o
+                  ...(v.hidden ? { hidden: true } : {})
                 }
               })
             })

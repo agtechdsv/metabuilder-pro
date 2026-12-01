@@ -846,6 +846,8 @@
           "fixed_values": "Fixed Values",
           "fixed_values_hint": "Value (saved to database) • Description (shown to user)",
           "add_value": "Add Value",
+          "hide_in_forms": "Hide in forms (this value does not appear in combos, radios and checkboxes)",
+          "show_in_forms": "Hidden in forms: click to show it again",
           "no_values_added": "No values added yet.",
           "cancel": "Cancel",
           "save_enum": "Save Enumeration",

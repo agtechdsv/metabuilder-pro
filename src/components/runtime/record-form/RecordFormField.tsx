@@ -3,6 +3,7 @@ import React, { useMemo, Suspense } from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import * as LucideReact from 'lucide-react'
 import { HelpPopover } from '../HelpPopover'
+import { visibleOptions } from './visibleOptions'
 import { visibleHelp } from '@/lib/helpText'
 
 const ByocRemoteRenderer = ({ compiledCode, fieldName, componentProps }: { compiledCode: string, fieldName: string, componentProps?: any }) => {
@@ -255,6 +256,8 @@ export function RecordFormField(props: RecordFormFieldProps) {
       ? (relationalOptions[field.id] || (field.db_column_name ? relationalOptions[field.db_column_name] : undefined) || (cleanCol ? relationalOptions[cleanCol] : undefined) || [])
       : parseFixedOptions(comp.fixed_options)
       
+    options = visibleOptions(options, value)
+
     if (comp.depends_on && comp.filter_column) {
       const depValue = formData[comp.depends_on]
       if (depValue !== undefined && depValue !== null && depValue !== '') {

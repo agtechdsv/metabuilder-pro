@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { ArrowLeft, Plus, Trash2, Save, Database, Edit2, List, X, Download } from 'lucide-react'
+import { ArrowLeft, Plus, Trash2, Save, Database, Edit2, List, X, Download, Eye, EyeOff } from 'lucide-react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
 import { useToast } from '@/components/ui/Toast'
@@ -11,6 +11,8 @@ import DeleteConfirmModal from '@/components/runtime/DeleteConfirmModal'
 interface EnumValue {
   value: string
   description: string
+  /** não é oferecido em combos, radios e checks dos formulários (o registro que já tem o valor continua mostrando-o) */
+  hidden?: boolean
 }
 
 interface Enumeration {
@@ -300,6 +302,17 @@ export function EnumerationsClient({ workspace, project, workspace_slug, project
     }
   }
 
+  const toggleEnumValueHidden = (index: number) => {
+    if (editingEnum) {
+      const newValues = editingEnum.values.map((v, i) => {
+        if (i !== index) return v
+        const { hidden: _was, ...rest } = v
+        return v.hidden ? rest : { ...rest, hidden: true }
+      })
+      setEditingEnum({ ...editingEnum, values: newValues })
+    }
+  }
+
   const removeEnumValue = (index: number) => {
     if (editingEnum) {
       const newValues = [...editingEnum.values]
@@ -375,7 +388,7 @@ export function EnumerationsClient({ workspace, project, workspace_slug, project
                 
                 <div className="flex flex-wrap gap-2 mt-auto">
                   {e.values.slice(0, 3).map((v, i) => (
-                    <span key={i} className="px-2 py-1 bg-neutral-100 dark:bg-neutral-800 rounded-md text-[10px] font-bold text-neutral-700 dark:text-neutral-300 truncate max-w-full">
+                    <span key={i} className={`px-2 py-1 bg-neutral-100 dark:bg-neutral-800 rounded-md text-[10px] font-bold text-neutral-700 dark:text-neutral-300 truncate max-w-full ${v.hidden ? 'opacity-50 line-through' : ''}`}>
                       {v.description} ({v.value})
                     </span>
                   ))}
@@ -524,6 +537,16 @@ export function EnumerationsClient({ workspace, project, workspace_slug, project
                           placeholder="Description (ex: Pendente)"
                           className="flex-1 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-indigo-500 transition-colors"
                         />
+                        <button
+                          type="button"
+                          onClick={() => toggleEnumValueHidden(i)}
+                          title={v.hidden ? t('dashboard.projects.studio.enums.show_in_forms') : t('dashboard.projects.studio.enums.hide_in_forms')}
+                          data-testid={`enum-value-hidden-${i}`}
+                          aria-pressed={!!v.hidden}
+                          className={`p-2.5 border rounded-xl transition-colors ${v.hidden ? 'text-amber-600 bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700' : 'text-neutral-400 hover:text-indigo-500 bg-neutral-50 dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'}`}
+                        >
+                          {v.hidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                         <button onClick={() => removeEnumValue(i)} className="p-2.5 text-neutral-400 hover:text-red-500 bg-neutral-50 hover:bg-red-50 dark:bg-neutral-900 dark:hover:bg-red-900/20 border border-neutral-200 dark:border-neutral-800 hover:border-red-500/50 rounded-xl transition-colors">
                           <Trash2 className="w-4 h-4" />
                         </button>

@@ -846,6 +846,8 @@
           "fixed_values": "Valores Fixos",
           "fixed_values_hint": "Value (salvo no banco) • Description (mostrado ao usuário)",
           "add_value": "Adicionar Valor",
+          "hide_in_forms": "Ocultar nos formulários (este valor não aparece em combos, radios e checks)",
+          "show_in_forms": "Oculto nos formulários: clique para voltar a exibir",
           "no_values_added": "Nenhum valor adicionado ainda.",
           "cancel": "Cancelar",
           "save_enum": "Salvar Enumeration",

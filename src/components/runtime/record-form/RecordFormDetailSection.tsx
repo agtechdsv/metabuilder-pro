@@ -2,6 +2,7 @@ import React from 'react';
 import { resolveFkColumn, warnFkResolution, pickRecordTitle, findModelByTable, getPkFieldOrDefault } from '@/lib/schemaResolver';
 import { findParentJoin, getParentKeyValue, getPrimaryKeyColumn, isUnsavedRecord } from '@/lib/detailRelations'
 import { Loader2, Pencil, Plus, Trash2, ChevronDown, ChevronUp, PanelRight, ExternalLink } from 'lucide-react';
+import { visibleOptions } from './visibleOptions';
 import { cn } from '@/lib/utils';
 import { getActionContexts } from '@/lib/customActionsHelper';
 import { getActionIcon, getActionColorClasses, getFontFamily, getFontSize, applyMask, parseMaskedNumber, parseFixedOptions } from './RecordFormUtils';
@@ -785,6 +786,7 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
                                 if (['select', 'Combo (Select)', 'Seleção (Dropdown)'].includes(type) || (relationalOptions[field.id] && relationalOptions[field.id].length > 0) || (relationalOptions[field.db_column_name] && relationalOptions[field.db_column_name].length > 0)) {
                                   const cleanCol = field.db_column_name ? field.db_column_name.split('.').pop() : undefined
                                   let options = relationalOptions[field.id] || relationalOptions[field.db_column_name] || (cleanCol ? relationalOptions[cleanCol] : undefined) || parseFixedOptions(fieldConfig.component?.fixed_options || fieldConfig.component?.options || fieldConfig.fixed_options || fieldConfig.options);
+                                  options = visibleOptions(options, cleanCol ? (detail[cleanCol] ?? detail[cleanCol.toUpperCase()] ?? detail[cleanCol.toLowerCase()]) : undefined);
                                   if (fieldConfig.component?.depends_on && fieldConfig.component?.filter_column) {
                                     const depName = fieldConfig.component.depends_on;
                                     const depBase = depName.split('.').pop() || depName;
@@ -823,6 +825,8 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
 
                                 if (['radio', 'Radio Buttons'].includes(type)) {
                                   let options = relationalOptions[field.id] || parseFixedOptions(fieldConfig.component?.options);
+                                  const radioCol = field.db_column_name ? field.db_column_name.split('.').pop() : undefined;
+                                  options = visibleOptions(options, radioCol ? (detail[radioCol] ?? detail[radioCol.toUpperCase()] ?? detail[radioCol.toLowerCase()]) : undefined);
                                   if (fieldConfig.component?.depends_on && fieldConfig.component?.filter_column) {
                                     const depName = fieldConfig.component.depends_on;
                                     const depBase = depName.split('.').pop() || depName;
@@ -858,6 +862,8 @@ export function RecordFormDetailSection(props: RecordFormDetailSectionProps) {
 
                                 if (['checkbox', 'Checkbox Group'].includes(type)) {
                                   let options = relationalOptions[field.id] || parseFixedOptions(fieldConfig.component?.options);
+                                  const checkCol = field.db_column_name ? field.db_column_name.split('.').pop() : undefined;
+                                  options = visibleOptions(options, checkCol ? (detail[checkCol] ?? detail[checkCol.toUpperCase()] ?? detail[checkCol.toLowerCase()]) : undefined);
                                   if (fieldConfig.component?.depends_on && fieldConfig.component?.filter_column) {
                                     const depName = fieldConfig.component.depends_on;
                                     const depBase = depName.split('.').pop() || depName;
