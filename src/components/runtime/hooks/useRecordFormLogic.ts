@@ -609,7 +609,7 @@ export function useRecordFormLogic(props: UseRecordFormLogicProps) {
       }
 
       // Enums (ex.: Status) também são cacheados — antes cada abertura do formulário fazia uma chamada HTTP nova
-      const enumCacheKey = (comp: any) => relOptionsKey(projectId || '', '__enum__' + comp.rel_table, '')
+      const enumCacheKey = (comp: any) => relOptionsKey(projectId || '', '__enum2__' + comp.rel_table, '')
 
       const relCacheKey = (comp: any) =>
         relOptionsKey(projectId || '', comp.rel_table, `${comp.rel_label}|${comp.rel_value}|${comp.filter_column || ''}`)

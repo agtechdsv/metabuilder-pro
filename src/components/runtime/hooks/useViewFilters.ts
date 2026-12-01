@@ -161,7 +161,7 @@ export function useViewFilters({
       }
 
       // Enums (ex.: Status) também são cacheados — antes cada abertura da tela fazia uma chamada HTTP nova
-      const enumCacheKey = (comp: any) => relOptionsKey(projectId, '__enum__' + comp.rel_table, '')
+      const enumCacheKey = (comp: any) => relOptionsKey(projectId, '__enum2__' + comp.rel_table, '')
 
       const relCacheKey = (comp: any) =>
         relOptionsKey(projectId, comp.rel_table, `${comp.rel_label}|${comp.rel_value}|${comp.filter_column || ''}`)
@@ -317,7 +317,9 @@ export function useViewFilters({
                 if (typeof v === 'string') return { label: v, value: v }
                 return {
                   label: v.description || v.label || v.value || '',
-                  value: v.value !== undefined ? v.value : (v.description || '')
+                  value: v.value !== undefined ? v.value : (v.description || ''),
+                  // mesma forma da lista do formulário (que divide este cache): o filtro mostra todos, só o formulário esconde os "ocultos"
+                  ...(v.hidden ? { hidden: true } : {})
                 }
               })
             })
