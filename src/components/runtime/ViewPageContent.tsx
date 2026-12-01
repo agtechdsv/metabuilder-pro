@@ -92,6 +92,8 @@ interface ViewPageContentProps {
   projectRelations?: any[]
   initialItemsPerPage?: number
   filterGridColumns?: string
+  /** 'auto' (padrão) ou 'manual' (os filtros só pesquisam ao clicar em Pesquisar / Enter) */
+  filterSearchMode?: string
 }
 
 export default function ViewPageContent({
@@ -153,7 +155,8 @@ export default function ViewPageContent({
   formHeaderTitle,
   formHeaderSubtitleField,
   projectRelations = [],
-  initialItemsPerPage
+  initialItemsPerPage,
+  filterSearchMode
 }: ViewPageContentProps) {
   const router = useRouter()
   const { t } = useI18n()
@@ -734,6 +737,7 @@ export default function ViewPageContent({
               onCustomAction={handleCustomAction}
               projectRelations={projectRelations}
               initialItemsPerPage={initialItemsPerPage}
+              filterSearchMode={filterSearchMode}
             />
           </>
         )}

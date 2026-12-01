@@ -753,6 +753,7 @@ export default function CustomUseCaseRenderer({
           tunnelChannel={tunnelChannel}
           isTunnelReady={isTunnelReady}
           filterGridColumns={uc.filterGridColumns}
+          filterSearchMode={uc.filterSearchMode}
           initialItemsPerPage={uc.initialItemsPerPage}
         />
       </div>

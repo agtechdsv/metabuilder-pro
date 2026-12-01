@@ -1076,6 +1076,7 @@ export default async function SlugPage({ params, searchParams }: PageProps) {
           screenHelp={view.layout_config?.screen_help_hidden === true ? undefined : view.layout_config?.screen_help}
           interactiveHelp={view.layout_config?.interactive_help}
           filterGridColumns={view.layout_config?.filter_grid_columns}
+          filterSearchMode={view.layout_config?.filter_search_mode}
           galleryClickBehavior={view.layout_config?.gallery_click_behavior}
           galleryConfig={view.layout_config?.gallery_config}
           customActions={view.layout_config?.custom_actions || []}

@@ -51,6 +51,7 @@ export interface BuiltViewProps {
   projectRelations: any[]
   exportFormats?: string[]
   filterGridColumns?: string
+  filterSearchMode?: string
   initialItemsPerPage?: number
   detailsDisplayMode?: Record<string, string>
   detailsInterfaceTypes?: Record<string, string>
@@ -681,6 +682,7 @@ export async function buildViewProps(
     projectRelations,
     exportFormats: view.layout_config?.export_formats,
     filterGridColumns: view.layout_config?.filter_grid_columns,
+    filterSearchMode: view.layout_config?.filter_search_mode,
     initialItemsPerPage: view.layout_config?.items_per_page,
     detailsDisplayMode: view.layout_config?.details_display_mode,
     detailsInterfaceTypes: view.layout_config?.details_interface_types,

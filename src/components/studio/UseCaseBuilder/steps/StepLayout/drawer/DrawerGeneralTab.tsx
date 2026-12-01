@@ -91,6 +91,25 @@ export function DrawerGeneralTab({
                 </select>
               </div>
 
+              <div className="space-y-2">
+                <label className="text-[9px] font-bold text-neutral-500 uppercase tracking-wider ml-1">
+                  {t('wizard.layout.drawer.search_trigger', 'Quando pesquisar')}
+                </label>
+                <select
+                  value={currentFieldMeta.content?.search_trigger || ''}
+                  onChange={(e) => updateMeta('content', 'search_trigger', e.target.value || undefined)}
+                  data-testid="filter-search-trigger"
+                  className="w-full bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-4 py-2.5 text-xs font-bold outline-none cursor-pointer focus:border-indigo-500 transition-colors"
+                >
+                  <option value="">{t('wizard.layout.drawer.search_trigger_default', 'Seguir o modo da tela (padrão)')}</option>
+                  <option value="change">{t('wizard.layout.drawer.search_trigger_change', 'Pesquisar ao alterar este filtro')}</option>
+                  <option value="manual">{t('wizard.layout.drawer.search_trigger_manual', 'Só ao clicar em Pesquisar (ou Enter)')}</option>
+                </select>
+                <p className="text-[9px] text-neutral-400 ml-1 leading-snug">
+                  {t('wizard.layout.drawer.search_trigger_hint', 'Ex.: combos e datas pesquisam na hora; campos de texto só no Enter. A pesquisa sempre usa tudo o que está na tela.')}
+                </p>
+              </div>
+
               {(() => {
                 const isDateField = models.some((m: any) =>
                   m.fields?.some(

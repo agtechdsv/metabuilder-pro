@@ -81,6 +81,8 @@ interface ViewContainerProps {
   detailsDisplayMode?: Record<string, string>
   initialItemsPerPage?: number
   filterGridColumns?: string
+  /** 'auto' (padrão) ou 'manual' (só pesquisa ao clicar em Pesquisar / Enter) */
+  filterSearchMode?: string
   exportFormats?: string[]
 }
 
@@ -171,7 +173,8 @@ export default function ViewContainer({
   projectRelations = [],
   initialItemsPerPage,
   onEditLevel,
-  filterGridColumns = '12'
+  filterGridColumns = '12',
+  filterSearchMode
 }: ViewContainerProps) {
   const { toast } = useToast()
   const router = useRouter()
@@ -248,8 +251,12 @@ export default function ViewContainer({
   const {
     searchQuery,
     setSearchQuery,
-    internalFilters,
+    appliedFilters,
     filterValues,
+    appliedValues,
+    isDirty,
+    hasManualFilters,
+    applyFilters,
     setFilterValues,
     relationalOptions,
     parseFixedOptions,
@@ -275,7 +282,8 @@ export default function ViewContainer({
     onFiltersChange,
     refreshTrigger,
     initialItemsPerPage,
-    viewMode
+    viewMode,
+    searchMode: filterSearchMode
   })
 
   // 3. Hook de Fetch de Dados
@@ -317,7 +325,7 @@ export default function ViewContainer({
     timelineDirection,
     currentPage,
     itemsPerPage,
-    filterValues,
+    filterValues: appliedValues,
     initialEditId,
     onEdit,
     onCustomAction
@@ -333,6 +341,8 @@ export default function ViewContainer({
 
   // Efeitos para Sincronizar Fetch com Filtros e Eventos
   const isFirstRender = useRef(true)
+  // filtros (em JSON) que o botão Pesquisar / Enter acabou de buscar: o efeito abaixo não repete essa busca
+  const searchedNowRef = useRef<string | null>(null)
   const isTunnelMode = Boolean(tunnelChannel)
 
   useEffect(() => {
@@ -342,18 +352,25 @@ export default function ViewContainer({
       // already managed mostly by hook init, debounce to fetch fresh
     }
 
+    const appliedKey = JSON.stringify(appliedValues)
     const handler = setTimeout(() => {
-      fetchData(filterValues, true)
+      // Pesquisar / Enter já buscou na hora com estes mesmos filtros: não busca de novo
+      if (searchedNowRef.current === appliedKey) {
+        searchedNowRef.current = null
+        isFirstRender.current = false
+        return
+      }
+      fetchData(appliedValues, true)
       isFirstRender.current = false
     }, isFirstRender.current ? 50 : 400)
 
     return () => clearTimeout(handler)
-  }, [projectId, modelName, isTunnelReady, JSON.stringify(filterValues)])
+  }, [projectId, modelName, isTunnelReady, JSON.stringify(appliedValues)])
 
   useEffect(() => {
     if ((!isTunnelMode || (isTunnelReady && tunnelChannel)) && !hasFetchedInitial && data.length === 0) {
       setHasFetchedInitial(true)
-      fetchData(filterValues)
+      fetchData(appliedValues)
     }
   }, [isTunnelReady, tunnelChannel, hasFetchedInitial, data.length])
 
@@ -364,20 +381,20 @@ export default function ViewContainer({
       return
     }
     if (!isTunnelMode || isTunnelReady) {
-      fetchData(filterValues, true)
+      fetchData(appliedValues, true)
     }
   }, [currentPage, itemsPerPage, timelineDirection])
 
   useEffect(() => {
     if (refreshTrigger > 0) {
       toast('Atualizando dados...', 'info')
-      fetchData(filterValues, true)
+      fetchData(appliedValues, true)
     }
   }, [refreshTrigger])
 
   useEffect(() => {
     if (externalRefreshTrigger > 0) {
-      fetchData(filterValues, true)
+      fetchData(appliedValues, true)
     }
   }, [externalRefreshTrigger])
 
@@ -387,14 +404,19 @@ export default function ViewContainer({
     if (prevExternalFiltersStr.current !== currentStr) {
       prevExternalFiltersStr.current = currentStr
       if (hasFetchedInitial && (!isTunnelMode || isTunnelReady)) {
-        const newFilterValues = { ...(externalFilters || {}), ...internalFilters }
+        const newFilterValues = { ...(externalFilters || {}), ...appliedFilters }
         fetchData(newFilterValues, true)
       }
     }
-  }, [externalFilters, hasFetchedInitial, isTunnelReady, internalFilters])
+  }, [externalFilters, hasFetchedInitial, isTunnelReady, appliedFilters])
 
+  // Pesquisar / Enter: o que está nos campos passa a valer e a busca sai na hora (sem esperar o efeito de 400 ms)
   const handleSearchClick = () => {
-    fetchData(filterValues, true)
+    const next = filterValues
+    // só quando há o que aplicar: aí o efeito vai rodar (os filtros aplicados mudam) e precisa saber que esta busca já saiu
+    if (isDirty) searchedNowRef.current = JSON.stringify(next)
+    applyFilters()
+    fetchData(next, true)
   }
 
   // Ordenação Local (como os dados já vêm ordenados do servidor se a coluna assim mandar, isso permite sort na página)
@@ -411,7 +433,8 @@ export default function ViewContainer({
   const totalPages = totalServerRows > 0 ? Math.ceil(totalServerRows / itemsPerPage) : Math.ceil(sortedData.length / itemsPerPage)
   const paginatedData = sortedData
 
-  const canSearch = buttonsConfig.find((b: any) => b.id === 'search')?.visible === true
+  // Com algum filtro que só pesquisa ao clicar (modo manual da tela ou gatilho do campo) o botão Pesquisar é obrigatório, mesmo que o Studio o tenha escondido
+  const canSearch = buttonsConfig.find((b: any) => b.id === 'search')?.visible === true || hasManualFilters
   const canClear = buttonsConfig.find((b: any) => b.id === 'clear')?.visible === true
 
   const getButtonStyles = (btn: any) => {
@@ -510,7 +533,7 @@ export default function ViewContainer({
         filterFields={filterFields} filterValues={filterValues} setFilterValues={setFilterValues}
         relationalOptions={relationalOptions} parseFixedOptions={parseFixedOptions}
         btnSearch={btnSearch} btnClear={btnClear} canSearch={canSearch} canClear={canClear}
-        handleSearchClick={handleSearchClick} handleClear={handleClear} fetchData={fetchData}
+        handleSearchClick={handleSearchClick} handleClear={handleClear} fetchData={fetchData} searchPending={isDirty}
         t={t} getButtonStyles={getButtonStyles} getFontFamily={getFontFamily} getFontSize={getFontSize}
         filterGridColumns={filterGridColumns}
         feedbackBase={{ projectId, screen: viewId }}
@@ -535,7 +558,7 @@ export default function ViewContainer({
           handleSort={handleSort} sortConfig={sortConfig} onView={onView} onEdit={onEdit} onDelete={onDelete}
           isFetchingBackground={isFetchingBackground} isLoading={isLoading} itemsPerPage={itemsPerPage}
           setItemsPerPage={setItemsPerPage} currentPage={currentPage} setCurrentPage={setCurrentPage}
-          totalServerRows={totalServerRows} totalPages={totalPages} fetchData={fetchData} filterValues={filterValues} data={data}
+          totalServerRows={totalServerRows} totalPages={totalPages} fetchData={fetchData} filterValues={appliedValues} data={data}
           t={t} getFontFamily={getFontFamily} getFontSize={getFontSize}
           feedbackBase={{ projectId, screen: viewId }}
           lockedPks={lockedPks}
@@ -592,11 +615,11 @@ export default function ViewContainer({
             onView={onView}
             onEdit={onEdit}
             onDelete={onDelete}
-            onRefresh={() => fetchData(filterValues, true)}
+            onRefresh={() => fetchData(appliedValues,true)}
             dictionary={dictionary}
             customActions={customActions}
             onCustomAction={handleCustomAction}
-            onLoadMore={() => fetchData(filterValues, false, true)}
+            onLoadMore={() => fetchData(appliedValues,false, true)}
             hasMore={data.length < totalServerRows}
             totalRecords={totalServerRows}
             direction={timelineDirection}
@@ -645,7 +668,7 @@ export default function ViewContainer({
             onEdit={onEdit!}
             onDelete={onDelete!}
             onMove={handleMove}
-            onRefresh={() => fetchData(filterValues, true)}
+            onRefresh={() => fetchData(appliedValues,true)}
             dictionary={dictionary}
             customActions={customActions}
             onCustomAction={handleCustomAction}
@@ -719,7 +742,7 @@ export default function ViewContainer({
                 <>
                   <span className="mx-1 opacity-20">|</span>
                   <button
-                    onClick={() => fetchData(filterValues, false, true)}
+                    onClick={() => fetchData(appliedValues,false, true)}
                     disabled={isLoading}
                     className="text-indigo-600 dark:text-indigo-400 hover:opacity-80 transition-all disabled:opacity-50 flex items-center gap-1 font-black"
                   >
@@ -743,7 +766,7 @@ export default function ViewContainer({
       {viewMode !== 'list' && viewMode !== 'card' && data.length > 0 && data.length < totalServerRows && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 pointer-events-auto">
           <button
-            onClick={() => fetchData(filterValues, false, true)}
+            onClick={() => fetchData(appliedValues,false, true)}
             disabled={isLoading}
             className="px-6 py-3 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded-full text-[11px] font-black uppercase tracking-[0.2em] transition-all shadow-2xl disabled:opacity-50 flex items-center gap-2 ring-1 ring-black/5 dark:ring-white/10"
           >

@@ -203,6 +203,7 @@ export function generateFeatures(zip: JSZip, models: any[], uiViews: any[], dbTy
       analyticsConfig: layoutConfig.analytics_config || layoutConfig.analyticsConfig,
       exportFormats: layoutConfig.export_formats || layoutConfig.exportFormats,
       filterGridColumns: layoutConfig.filter_grid_columns || layoutConfig.filterGridColumns,
+      filterSearchMode: layoutConfig.filter_search_mode || layoutConfig.filterSearchMode,
       galleryClickBehavior: layoutConfig.gallery_click_behavior || layoutConfig.galleryClickBehavior,
       customSlots: layoutConfig.custom_slots || layoutConfig.customSlots || [],
       formHeaderTitle: layoutConfig.form_header_title || layoutConfig.formHeaderTitle,

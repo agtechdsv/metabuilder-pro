@@ -31,6 +31,25 @@ export function FieldZones({
                 <span className="px-3 py-1 bg-indigo-500/10 text-indigo-600 rounded-full text-[9px] font-black tracking-widest">{config.layout_config.filter_fields.length} {t('dashboard.projects.studio.fields_count')}</span>
               </div>
               <div className="flex items-center gap-2">
+                <div
+                  className="flex items-center gap-1 bg-indigo-50/50 dark:bg-indigo-900/20 px-2 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/50"
+                  onClick={e => e.stopPropagation()}
+                  title={t('wizard.layout.zones.search_mode_hint', 'Automática: cada filtro alterado já pesquisa. Só ao clicar: os filtros só vão ao banco ao clicar em Pesquisar ou apertar Enter. Cada filtro pode ter a sua própria regra.')}
+                  data-testid="filter-search-mode"
+                >
+                  <span className="text-[8px] font-bold text-indigo-500 uppercase tracking-widest">{t('wizard.layout.zones.search_mode', 'PESQUISA')}</span>
+                  <select
+                    value={config.layout_config.filter_search_mode === 'manual' ? 'manual' : 'auto'}
+                    onChange={e => {
+                      const { filter_search_mode: _old, ...rest } = config.layout_config
+                      setConfig({ ...config, layout_config: e.target.value === 'manual' ? { ...rest, filter_search_mode: 'manual' } : rest })
+                    }}
+                    className="bg-transparent text-[9px] font-black text-indigo-600 outline-none cursor-pointer"
+                  >
+                    <option value="auto">{t('wizard.layout.zones.search_mode_auto', 'AUTOMÁTICA (PADRÃO)')}</option>
+                    <option value="manual">{t('wizard.layout.zones.search_mode_manual', 'SÓ AO CLICAR EM PESQUISAR')}</option>
+                  </select>
+                </div>
                 <div className="flex items-center gap-1 bg-indigo-50/50 dark:bg-indigo-900/20 px-2 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/50" onClick={e => e.stopPropagation()}>
                   <span className="text-[8px] font-bold text-indigo-500 uppercase tracking-widest">{t('wizard.layout.zones.grid_cols', 'GRID')}</span>
                   <select

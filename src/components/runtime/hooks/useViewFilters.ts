@@ -3,6 +3,7 @@ import { createClient } from '@/utils/supabase/client'
 import { filtersFromSearch } from '@/lib/urlFilters'
 import { getModelSchemaName } from '@/components/runtime/utils/schemaHelper'
 import { relOptionsKey, getCachedRelOptions, setCachedRelOptions, dedupeRelFetch } from '@/lib/relationalOptionsCache'
+import { changedKeys, filtersDiffer, needsSearchButton, normalizeSearchMode, shouldApplyNow } from '@/lib/filterSearchMode'
 
 export function useViewFilters({
   projectId,
@@ -17,7 +18,8 @@ export function useViewFilters({
   onFiltersChange,
   refreshTrigger,
   initialItemsPerPage,
-  viewMode
+  viewMode,
+  searchMode
 }: {
   projectId: string
   modelName: string
@@ -32,6 +34,8 @@ export function useViewFilters({
   refreshTrigger: number
   initialItemsPerPage?: number
   viewMode: string
+  /** 'auto' (padrão) ou 'manual': veja src/lib/filterSearchMode.ts */
+  searchMode?: string
 }) {
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -80,12 +84,37 @@ export function useViewFilters({
     return defaults
   })
 
+  // `internalFilters` é o RASCUNHO (o que está nos campos da tela); `appliedFilters` é o que de fato pesquisa no banco. Com todos os filtros
+  // pesquisando ao alterar (modo automático, o padrão) os dois andam juntos, como sempre foi.
+  const [appliedFilters, setAppliedFilters] = useState<Record<string, any>>(() => internalFilters)
+  const mode = normalizeSearchMode(searchMode)
+
   const filterValues = { ...(externalFilters || {}), ...internalFilters }
+  const appliedValues = { ...(externalFilters || {}), ...appliedFilters }
+  const isDirty = filtersDiffer(internalFilters, appliedFilters)
+  const hasManualFilters = needsSearchButton(filterFields || [], mode)
+
+  /** Rascunho e filtros aplicados de uma vez (limpar, valores padrão). */
+  const commitFilters = (updated: Record<string, any>) => {
+    setInternalFilters(updated)
+    setAppliedFilters(updated)
+    onFiltersChange?.(updated)
+  }
 
   const setFilterValues = (newVal: any) => {
     const updated = typeof newVal === 'function' ? newVal(filterValues) : newVal
     setInternalFilters(updated)
-    onFiltersChange?.(updated)
+    // só pesquisa agora se algum filtro alterado pesquisa ao alterar; os outros ficam pendentes até Pesquisar / Enter
+    if (shouldApplyNow(changedKeys(filterValues, updated), filterFields || [], mode)) {
+      setAppliedFilters(updated)
+      onFiltersChange?.(updated)
+    }
+  }
+
+  /** Pesquisar / Enter: o rascunho passa a valer. */
+  const applyFilters = () => {
+    setAppliedFilters(internalFilters)
+    onFiltersChange?.(filterValues)
   }
 
   const [relationalOptions, setRelationalOptions] = useState<Record<string, any[]>>({})
@@ -400,7 +429,7 @@ export function useViewFilters({
         }
       })
     }
-    setFilterValues(defaults)
+    commitFilters(defaults)
     fetchDataCallback({ ...(externalFilters || {}), ...defaults }, true)
   }
 
@@ -408,7 +437,12 @@ export function useViewFilters({
     searchQuery,
     setSearchQuery,
     internalFilters,
+    appliedFilters,
     filterValues,
+    appliedValues,
+    isDirty,
+    hasManualFilters,
+    applyFilters,
     setFilterValues,
     relationalOptions,
     parseFixedOptions,

@@ -7,7 +7,7 @@ import { visibleHelp } from '@/lib/helpText'
 export function ViewFilterBar({
   filterFields, filterValues, setFilterValues, relationalOptions, parseFixedOptions,
   btnSearch, btnClear, canSearch, canClear, handleSearchClick, handleClear, fetchData,
-  t, getButtonStyles, getFontFamily, getFontSize, filterGridColumns, feedbackBase
+  t, getButtonStyles, getFontFamily, getFontSize, filterGridColumns, feedbackBase, searchPending
 }: any) {
   const labelSearch = btnSearch?.custom_label !== undefined && btnSearch.custom_label !== '' ? btnSearch.custom_label : t('runtime.search');
   const labelClear = btnClear?.custom_label !== undefined && btnClear.custom_label !== '' ? btnClear.custom_label : t('runtime.clear');
@@ -16,7 +16,17 @@ export function ViewFilterBar({
     <>
       {filterFields.length > 0 && (
         <div className="p-6 bg-neutral-50 dark:bg-neutral-900/40 border border-neutral-200 dark:border-neutral-800 rounded-3xl shadow-inner">
-          <div className="flex flex-col lg:flex-row items-end gap-6">
+          {/* Enter em qualquer filtro pesquisa (o que está nos campos passa a valer) */}
+          <div
+            className="flex flex-col lg:flex-row items-end gap-6"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.defaultPrevented) return
+              const tag = (e.target as HTMLElement)?.tagName
+              if (tag === 'TEXTAREA' || tag === 'BUTTON') return
+              e.preventDefault()
+              handleSearchClick()
+            }}
+          >
             <div className={cn(
               "flex-1 grid gap-4 w-full",
               ({
@@ -119,9 +129,10 @@ export function ViewFilterBar({
 
             <div className="flex items-center gap-3 mb-[1px]">
               {canSearch && (
-                <button data-tour="search" onClick={handleSearchClick} style={getButtonStyles(btnSearch)} className={cn("h-[42px] px-8 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs transition-all shadow-lg shadow-indigo-500/20 flex items-center gap-2", (btnSearch?.custom_label !== undefined && btnSearch.custom_label !== '') ? "" : "capitalize tracking-wider")}>
+                <button data-tour="search" data-pending={searchPending ? 'true' : undefined} title={searchPending ? t('runtime.search_pending', 'Há filtros alterados que ainda não foram pesquisados') : undefined} onClick={handleSearchClick} style={getButtonStyles(btnSearch)} className={cn("relative h-[42px] px-8 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs transition-all shadow-lg shadow-indigo-500/20 flex items-center gap-2", (btnSearch?.custom_label !== undefined && btnSearch.custom_label !== '') ? "" : "capitalize tracking-wider")}>
                   <Search className="w-4 h-4" />
                   {labelSearch}
+                  {searchPending && <span aria-hidden="true" className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-white dark:border-neutral-900" />}
                 </button>
               )}
               {canClear && (
