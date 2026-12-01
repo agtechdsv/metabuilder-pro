@@ -195,6 +195,72 @@ export interface JavaBpmControllerParts {
   createBody: string
   updateBody: (patchRemovals: string[], keyExpr: string, guarded: boolean) => string
   deleteBody: (keyExpr: string, guarded: boolean) => string
+  /** "Só gravar após aprovar": o gravador da tabela (grava a alteração aprovada pelo mesmo caminho do controlador). */
+  heldWriter: (o: JavaHeldWriterOptions) => string
+}
+
+export interface JavaHeldWriterOptions {
+  /** expressão que converte a variável `pk` (texto) na chave que o serviço espera */
+  keyOfPk: string
+  /** colunas que a proposta não pode mudar (chave e auditoria), como na edição pela API */
+  patchRemovals: string[]
+  /** o serviço tem `update` (com regras de acesso por linha) em vez de `save` */
+  guarded: boolean
+  canCreate: boolean
+  canUpdate: boolean
+  canDelete: boolean
+}
+
+/**
+ * Gravador da tabela para "só gravar após aprovar": grava a alteração aprovada pelo mesmo caminho do controlador (entidade + serviço), SEM os "Antes de...":
+ * ela já passou pela aprovação. O controlador o registra no BpmService ao subir.
+ */
+function javaBpmHeldWriterCode(model: ModelNode, o: JavaHeldWriterOptions): string {
+  const M = model.name
+  const deny = (what: string) => `                throw new IllegalStateException("Esta tabela não permite ${what} registros.");`
+  const create = o.canCreate ? [
+    `                ${M} entity = mapper.convertValue(clean, ${M}.class);`,
+    '                var saved = service.save(entity);',
+    '                return new BpmPorts.Written("insert", BPM_TABLE, bpm.reload(BPM_TABLE, BPM_PK, bpmPk(saved), bpmMap(saved)), null);',
+  ] : [deny('criar')]
+  const update = o.canUpdate ? [
+    `                var existing = service.findById(${o.keyOfPk});`,
+    '                if (existing.isEmpty()) throw new IllegalStateException("O registro não existe mais.");',
+    '                Map<String, Object> bpmOld = bpmMap(existing.get());',
+    '                ObjectNode patch = mapper.valueToTree(clean);',
+    ...o.patchRemovals.map(c => `                patch.remove(${javaString(c)});`),
+    '                mapper.readerForUpdating(existing.get()).readValue(patch);',
+    `                var saved = service.${o.guarded ? 'update' : 'save'}(existing.get());`,
+    '                return new BpmPorts.Written("update", BPM_TABLE, bpm.reload(BPM_TABLE, BPM_PK, bpmPk(saved), bpmMap(saved)), bpmOld);',
+  ] : [deny('editar')]
+  const remove = o.canDelete ? [
+    `                var existing = service.findById(${o.keyOfPk});`,
+    '                if (existing.isEmpty()) throw new IllegalStateException("O registro não existe mais.");',
+    '                Map<String, Object> bpmRow = bpmMap(existing.get());',
+    `                service.delete(${o.keyOfPk});`,
+    '                return new BpmPorts.Written("delete", BPM_TABLE, bpmRow, bpmRow);',
+  ] : [deny('excluir')]
+  return [
+    '',
+    '    // ── "Só gravar após aprovar": grava a alteração aprovada (sem os "Antes de...": ela já passou pela aprovação) ──',
+    '    @PostConstruct',
+    '    void bpmRegisterHeldWriter() {',
+    '        bpm.registerHeldWriter(BPM_TABLE, this::bpmWriteHeld);',
+    '    }',
+    '',
+    '    private BpmPorts.Written bpmWriteHeld(String action, String pk, Map<String, Object> proposal) throws Exception {',
+    '        Map<String, Object> clean = new LinkedHashMap<>();',
+    '        for (Map.Entry<String, Object> e : proposal.entrySet()) if (BPM_COLUMNS.contains(e.getKey())) clean.put(e.getKey(), e.getValue());',
+    '        switch (action) {',
+    '            case "create": {', ...create, '            }',
+    '            case "update": {', ...update, '            }',
+    '            case "delete": {', ...remove, '            }',
+    '            default:',
+    '                throw new IllegalStateException("Ação desconhecida: " + action);',
+    '        }',
+    '    }',
+    '',
+  ].join('\n')
 }
 
 export function javaBpmControllerParts(groupId: string, model: ModelNode, pkColumns: string[]): JavaBpmControllerParts {
@@ -204,11 +270,13 @@ export function javaBpmControllerParts(groupId: string, model: ModelNode, pkColu
   // bloqueado pelo fluxo: 422 com a mensagem. Retido ("só gravar após aprovar"): nada é gravado. Hoje o app Java não tem como gravar depois da aprovação (o bloco
   // falha fechado antes), mas se algum dia vier retido, o controlador NÃO grava
   const blocked = (v: string) => `        if (!${v}.success) return ResponseEntity.status(422).body(Map.of("message", ${v}.error));\n`
-    + `        if (${v}.held != null) return ResponseEntity.status(202).body(Map.of("message", ${v}.message == null ? "Enviado para aprovação." : ${v}.message));\n`
+    + `        if (${v}.held != null) return ResponseEntity.status(202).body(Map.of("heldMessage", ${v}.message == null ? "Enviado para aprovação." : ${v}.message));\n`
   return {
     imports: [
       `import ${groupId}.bpm.BpmEngine;`,
       `import ${groupId}.bpm.BpmService;`,
+      `import ${groupId}.bpm.BpmPorts;`,
+      'import jakarta.annotation.PostConstruct;',
       'import com.fasterxml.jackson.core.type.TypeReference;',
       'import java.util.LinkedHashMap;',
       'import java.util.Objects;',
@@ -261,6 +329,7 @@ ${blocked('bpmBefore')}        bpmApply(existing.get(), bpmNew, bpmBefore.data);
         bpm.after(BPM_TABLE, "UPDATE", bpm.reload(BPM_TABLE, BPM_PK, bpmPk(saved), bpmMap(saved)), bpmOld);
         return ResponseEntity.ok(saved);
 `,
+    heldWriter: (o) => javaBpmHeldWriterCode(model, o),
     deleteBody: (keyExpr, guarded) => `        var bpmExisting = service.findById(${keyExpr});
 ${guarded ? '        if (bpmExisting.isEmpty()) return ResponseEntity.notFound().build();\n' : ''}        Map<String, Object> bpmRow = bpmExisting.isPresent() ? bpmMap(bpmExisting.get()) : null;
         if (bpmRow != null) {
@@ -355,11 +424,12 @@ export function applyJavaBpmRestWrappers(content: string, model: ModelNode): str
   return out + `
 // ── Automações (BPM): o erro da API vira resultado (o Next esconde a mensagem de um erro lançado numa action) ──
 export async function create${mn}(formData: FormData | Record<string, any>) {
-  try { return await __bpm_create${mn}(formData) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
+  // retido ("só gravar após aprovar"): a API responde 202 com { heldMessage }; o formulário mostra o aviso em vez de esperar o registro criado
+  try { const r: any = await __bpm_create${mn}(formData); return r && r.heldMessage ? { __bpmHeld: r.heldMessage } as any : r } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
 }
 
 export async function update${mn}(id: string, formData: FormData | Record<string, any>) {
-  try { return await __bpm_update${mn}(id, formData) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
+  try { const r: any = await __bpm_update${mn}(id, formData); return r && r.heldMessage ? { __bpmHeld: r.heldMessage } as any : r } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
 }
 
 export async function delete${mn}(id: string) {

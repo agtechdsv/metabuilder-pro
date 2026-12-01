@@ -1315,6 +1315,8 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
 
   const createBody = createGuard || (bpmParts ? bpmParts.createBody : `        return ResponseEntity.status(201).body(service.save(entity));\n`)
   const guarded = javaNeedsAccess(ast)
+  // "só gravar após aprovar": a chave chega como texto (a tarefa guarda a chave do registro como texto)
+  const keyOfPk = isComposite ? `${model.name}Id.parse(pk)` : javaParseExpr(pkType, 'pk')
   // colunas de auditoria: quem/quando é do servidor, o que a tela mandar nelas é descartado
   const auditCols = auditColumnNames(model)
   const updateBody = updateGuard || (bpmParts ? bpmParts.updateBody([...pkColumns, ...(guarded ? auditCols : [])], keyExpr, guarded) : `        if (!body.isObject()) return ResponseEntity.badRequest().body(Map.of("message", "Corpo inválido: esperado um objeto JSON."));
@@ -1344,7 +1346,7 @@ public class ${model.name}Controller {
     private final ${model.name}Service service;
     private final ObjectMapper mapper;
 ${outgoingSubResources.map(out => `    private final ${out.childModelName}Service ${toCamelCase(out.childModelName)}Service;`).join('\n')}
-${bpmParts ? bpmParts.field + '\n' : ''}${bpmParts ? bpmParts.helpers : ''}
+${bpmParts ? bpmParts.field + '\n' : ''}${bpmParts ? bpmParts.helpers : ''}${bpmParts ? bpmParts.heldWriter({ keyOfPk, patchRemovals: [...pkColumns, ...(guarded ? auditCols : [])], guarded, canCreate: model.canCreate !== false, canUpdate: model.canUpdate !== false, canDelete: model.canDelete !== false }) : ''}
     @GetMapping
     public ResponseEntity<Page<${model.name}>> list(
             @RequestParam Map<String, String> allParams,

@@ -81,6 +81,14 @@ public class BpmService {
     /** Aprovações ("Aguardar aprovação"): ligadas quando o app exportado leva resources/bpm/approvals.json (quem são os usuários e os grupos). */
     private final Map<String, Object> approvalAuth = new LinkedHashMap<>();
     private boolean approvalsOn;
+    /** "Só gravar após aprovar": cada controlador de tabela com gancho registra aqui como gravar a alteração aprovada (veja registerHeldWriter). */
+    private final Map<String, HeldWriter> heldWriters = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Grava, DEPOIS da aprovação, a alteração retida de UMA tabela (criar, editar ou excluir). Quem implementa é o controlador da tabela. */
+    @FunctionalInterface
+    public interface HeldWriter {
+        BpmPorts.Written write(String action, String pk, Map<String, Object> proposal) throws Exception;
+    }
 
     public BpmService(JdbcTemplate jdbc,
                       ObjectMapper mapper,
@@ -176,6 +184,17 @@ public class BpmService {
         if (approvalsOn) {
             p.approvals = true;
             p.recipients = d -> BpmRecipients.emails(d, approvalAuth, p.db, p.log);
+            // "Só gravar após aprovar": aprovar grava a proposta pelo gravador da tabela (o mesmo caminho do controlador, sem os "Antes de...")
+            p.writer = new BpmPorts.Writer() {
+                public boolean needsOps() { return false; }
+                public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception {
+                    HeldWriter w = heldWriters.get(table);
+                    if (w == null) throw new IllegalStateException("A tabela " + table + " não tem gravação depois da aprovação neste app.");
+                    List<BpmPorts.Written> out = new ArrayList<>();
+                    out.add(w.write(action, pk, proposal == null ? new LinkedHashMap<>() : proposal));
+                    return out;
+                }
+            };
         }
         // sem SMTP configurado o motor registra "e-mail não configurado" e o fluxo segue
         if (mail != null && !smtpHost.isEmpty()) p.mail = new BpmPorts.Mail() {
@@ -365,6 +384,16 @@ __ACTOR_BODY__
             } catch (Exception e) { /* sem a tabela de usuários: vale o e-mail */ }
         }
         return new BpmEngine.Actor(id, email, name, groups);
+    }
+
+    /** Chamado pelo controlador da tabela ao subir: como gravar a alteração aprovada dela. */
+    public void registerHeldWriter(String table, HeldWriter writer) {
+        heldWriters.put(table, writer);
+    }
+
+    /** O gravador registrado da tabela (null se não houver): é o que a aprovação usa para gravar; os testes o chamam direto. */
+    public HeldWriter heldWriterOf(String table) {
+        return heldWriters.get(table);
     }
 
     /** Ações de aprovação (listar, decidir, cancelar, histórico). O ator vem SEMPRE do JWT, nunca do corpo do pedido. */

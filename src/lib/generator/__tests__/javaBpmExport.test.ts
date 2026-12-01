@@ -160,6 +160,27 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(files.has('frontend/components/ApprovalHistoryButton.tsx')).toBe(true)
   })
 
+  it('"só gravar após aprovar" no app Java: a tabela com gancho registra o gravador (criar, editar, excluir) e o serviço o liga ao motor', async () => {
+    const files = await gen(FLOWS_APPROVAL, {}, true)
+    const controllers = [...files.entries()].filter(([p, c]) => p.endsWith('Controller.java') && c.includes('bpmWriteHeld'))
+    expect(controllers.length).toBeGreaterThan(0)
+    for (const [p, c] of controllers) {
+      expect(c, p).toContain('import jakarta.annotation.PostConstruct;')
+      expect(c, p).toContain('bpm.registerHeldWriter(BPM_TABLE, this::bpmWriteHeld);')
+      expect(c, p).toContain('case "create": {')
+      expect(c, p).toContain('case "update": {')
+      expect(c, p).toContain('case "delete": {')
+      // a proposta só leva colunas da tabela; a chave e a auditoria não mudam pela proposta (como na edição pela API)
+      expect(c, p).toContain('BPM_COLUMNS.contains(e.getKey())')
+      expect(c, p).toContain('patch.remove(')
+      // o gravador NÃO passa pelos "Antes de..." (a alteração já foi aprovada)
+      const body = c.slice(c.indexOf('private BpmPorts.Written bpmWriteHeld'))
+      expect(body.slice(0, body.indexOf('default:')), p).not.toContain('bpm.before(')
+    }
+    const svc = java(files, 'bpm/BpmService.java')
+    expect(svc).toContain('p.writer = new BpmPorts.Writer()')
+    expect(svc).toContain('public void registerHeldWriter(String table, HeldWriter writer)')
+  })
   it('aprovações no app Java: sem bloco de aprovação, sem login ou sem JWT nada disso é gerado', async () => {
     const has = (files: Map<string, string>) => [...files.keys()].some(k => k.includes('BpmApprovalController') || k.includes('approvals.json') || k.includes('app/actions/approvals') || k.includes('minhas-tarefas'))
     expect(has(await gen(FLOWS, {}, true))).toBe(false) // sem bloco de aprovação
@@ -334,6 +355,115 @@ class BpmApprovalTest {
 }
 `
 
+/** Teste JUnit do gravador pós-aprovação (só do teste): o Spring sobe SEM banco, o serviço da tabela é de mentira e o gravador registrado pelo controlador grava criar, editar e excluir. */
+const JUNIT_HELD = `package com.vendas;
+
+import com.vendas.bpm.BpmPorts;
+import com.vendas.bpm.BpmService;
+import com.vendas.entities.Pedidos;
+import com.vendas.services.PedidosService;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@SpringBootTest(properties = {
+    "spring.datasource.url=jdbc:postgresql://localhost:1/x",
+    "spring.datasource.hikari.initialization-fail-timeout=-1",
+    "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false",
+    "spring.jpa.hibernate.ddl-auto=none",
+    "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+    "spring.sql.init.mode=never",
+    "jwt.secret=0123456789012345678901234567890123456789",
+    "app.bpm.scheduler=off"
+})
+class BpmHeldWriterTest {
+
+    @Autowired
+    BpmService bpm;
+
+    @MockBean
+    JdbcTemplate jdbc;
+
+    @MockBean
+    PedidosService service;
+
+    @Test
+    void ocontroladorRegistraOGravadorDaTabela() {
+        assertNotNull(bpm.heldWriterOf("pedidos"));
+    }
+
+    @Test
+    void criarGravaPelaEntidadeComSoAsColunasDaTabela() throws Exception {
+        when(service.save(any(Pedidos.class))).thenAnswer(i -> i.getArgument(0));
+        Map<String, Object> proposal = new LinkedHashMap<>();
+        proposal.put("total", 10);
+        proposal.put("naoExiste", "x");
+        BpmPorts.Written w = bpm.heldWriterOf("pedidos").write("create", null, proposal);
+        ArgumentCaptor<Pedidos> saved = ArgumentCaptor.forClass(Pedidos.class);
+        verify(service).save(saved.capture());
+        assertEquals(0, new BigDecimal("10").compareTo(saved.getValue().getTotal()));
+        assertEquals("insert", w.action);
+        assertEquals("pedidos", w.table);
+    }
+
+    @Test
+    void editarMisturaAProposta() throws Exception {
+        Pedidos existing = new Pedidos();
+        existing.setId(7);
+        existing.setTotal(new BigDecimal("5"));
+        when(service.findById(7)).thenReturn(Optional.of(existing));
+        when(service.save(any(Pedidos.class))).thenAnswer(i -> i.getArgument(0));
+        Map<String, Object> proposal = new LinkedHashMap<>();
+        proposal.put("id", 99);
+        proposal.put("total", 20);
+        BpmPorts.Written w = bpm.heldWriterOf("pedidos").write("update", "7", proposal);
+        assertEquals(0, new BigDecimal("20").compareTo(existing.getTotal()));
+        assertEquals(7, existing.getId()); // a chave nunca muda pela proposta
+        assertEquals("update", w.action);
+        assertEquals(0, new BigDecimal("5").compareTo((BigDecimal) w.oldRow.get("total")));
+    }
+
+    @Test
+    void editarOuExcluirRegistroQueSumiuDaErro() {
+        when(service.findById(8)).thenReturn(Optional.empty());
+        assertThrows(IllegalStateException.class, () -> bpm.heldWriterOf("pedidos").write("update", "8", new LinkedHashMap<>()));
+        assertThrows(IllegalStateException.class, () -> bpm.heldWriterOf("pedidos").write("delete", "8", new LinkedHashMap<>()));
+    }
+
+    @Test
+    void excluirApagaPeloServico() throws Exception {
+        Pedidos existing = new Pedidos();
+        existing.setId(9);
+        when(service.findById(9)).thenReturn(Optional.of(existing));
+        BpmPorts.Written w = bpm.heldWriterOf("pedidos").write("delete", "9", new LinkedHashMap<>());
+        verify(service).delete(9);
+        assertEquals("delete", w.action);
+    }
+
+    @Test
+    void acaoDesconhecidaNaoGravaNada() {
+        assertThrows(IllegalStateException.class, () -> bpm.heldWriterOf("pedidos").write("truncate", null, new LinkedHashMap<>()));
+        verify(service, never()).save(any(Pedidos.class));
+    }
+}
+`
+
 /** Teste JUnit puro (sem Spring) dos destinatários do sistema: perfil por tabela de ligação, perfil por coluna do usuário, usuário escolhido e chaves próprias. */
 const JUNIT_RECIPIENTS = `package com.vendas.bpm;
 
@@ -468,14 +598,16 @@ describe.skipIf(!jdk || !mvn)('app Java exportado: o backend com automações (M
       const files = await gen(FLOWS_APPROVAL, db === 'oracle' ? { dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/s' } : {}, true)
       const dir = mkdtempSync(join(tmpdir(), 'mb-java-apr-'))
       try {
-        writeProject(files, dir, db === 'postgres' ? { 'src/test/java/com/vendas/BpmApprovalTest.java': JUNIT_APPROVALS, 'src/test/java/com/vendas/bpm/BpmRecipientsTest.java': JUNIT_RECIPIENTS } : {})
-        const r = db === 'postgres' ? maven(dir, ['test', '-Dtest=BpmApprovalTest,BpmRecipientsTest', '-DfailIfNoTests=false']) : maven(dir, ['compile', '-DskipTests'])
+        writeProject(files, dir, db === 'postgres' ? { 'src/test/java/com/vendas/BpmApprovalTest.java': JUNIT_APPROVALS, 'src/test/java/com/vendas/BpmHeldWriterTest.java': JUNIT_HELD, 'src/test/java/com/vendas/bpm/BpmRecipientsTest.java': JUNIT_RECIPIENTS } : {})
+        const r = db === 'postgres' ? maven(dir, ['test', '-Dtest=BpmApprovalTest,BpmHeldWriterTest,BpmRecipientsTest', '-DfailIfNoTests=false']) : maven(dir, ['compile', '-DskipTests'])
         const failures = r.out.split(/\r?\n/).filter(l => /Tests run:.*(Failures: [1-9]|Errors: [1-9])|FAIL|ERROR\]|error:/.test(l)).slice(0, 12).join('\n')
         expect(failures, db + ': ' + r.out.slice(-3000)).toBe('')
         expect(r.status).toBe(0)
         if (db === 'postgres') {
           const report = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.BpmApprovalTest.txt'), 'utf8')
           expect(report).toMatch(/Tests run: 5, Failures: 0, Errors: 0/)
+          const held = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.BpmHeldWriterTest.txt'), 'utf8')
+          expect(held).toMatch(/Tests run: 6, Failures: 0, Errors: 0/)
           const rec = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.bpm.BpmRecipientsTest.txt'), 'utf8')
           expect(rec).toMatch(/Tests run: 2, Failures: 0, Errors: 0/)
         }
