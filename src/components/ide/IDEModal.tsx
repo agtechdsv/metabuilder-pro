@@ -138,7 +138,11 @@ export function IDEModal({
           }`}
         >
           {/* Header */}
+          {/* key = projeto/workspace: ao trocar de alvo com a IDE já aberta, o cabeçalho recomeça do zero (nome, slug, pilha, gestão de acesso, login e
+              janelas da Sincronização). Sem isso a Sincronização do Vendas ORA vinha com o que estava escolhido no Vendas PG. A pasta NÃO entra na chave:
+              trocar de pasta do mesmo projeto precisa manter o cabeçalho (a Sincronização continua sozinha depois da troca). */}
           <IDEHeader
+            key={`${target.type}:${target.id}`}
             target={target}
             sandboxMode={git.sandboxMode}
             setShowDiscardConfirm={git.setShowDiscardConfirm}
