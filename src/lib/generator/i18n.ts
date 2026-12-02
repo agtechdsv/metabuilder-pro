@@ -101,6 +101,7 @@ export interface GeneratorDictionary {
     welcome_back: string
     subtitle: string
     err_invalid: string
+    err_inactive: string
     err_credentials: string
     err_server: string
     err_config: string
@@ -228,6 +229,7 @@ const DICTIONARIES: Record<GeneratorLanguage, GeneratorDictionary> = {
       welcome_back: 'Bem-vindo de volta!',
       subtitle: 'Entre com suas credenciais para acessar o sistema.',
       err_invalid: 'E-mail ou senha incorretos. Verifique suas credenciais.',
+      err_inactive: 'Usuário inativo. Fale com o administrador do sistema.',
       err_credentials: 'Por favor, preencha o e-mail e a senha.',
       err_server: 'Erro ao processar login. Verifique a conexão com o banco de dados.',
       err_config: 'Tabela de autenticação não encontrada nos modelos do projeto.',
@@ -353,6 +355,7 @@ const DICTIONARIES: Record<GeneratorLanguage, GeneratorDictionary> = {
       welcome_back: 'Welcome back!',
       subtitle: 'Enter your credentials to access the system.',
       err_invalid: 'Invalid email or password. Please verify your credentials.',
+      err_inactive: 'Inactive user. Please contact the system administrator.',
       err_credentials: 'Please enter both email and password.',
       err_server: 'Error processing login. Check database connection.',
       err_config: 'Authentication table not found in project models.',
@@ -478,6 +481,7 @@ const DICTIONARIES: Record<GeneratorLanguage, GeneratorDictionary> = {
       welcome_back: '¡Bienvenido de nuevo!',
       subtitle: 'Ingrese sus credenciales para acceder al sistema.',
       err_invalid: 'Correo o contraseña incorrectos. Verifique sus credenciales.',
+      err_inactive: 'Usuario inactivo. Contacte al administrador del sistema.',
       err_credentials: 'Por favor, complete el correo y la contraseña.',
       err_server: 'Error al procesar el inicio de sesión. Verifique la conexión con la base de datos.',
       err_config: 'Tabla de autenticación no encontrada en los modelos del proyecto.',

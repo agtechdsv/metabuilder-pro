@@ -1,4 +1,5 @@
 import type { AppAST, ResolvedField } from '../ast'
+import { credentialColumns } from './actions'
 import { getGeneratorDictionary } from '../i18n'
 
 /**
@@ -88,6 +89,12 @@ ${models.map(m => `  ${JSON.stringify(m.dbTable.split('.').pop()!.toLowerCase())
 
 export interface AutocompleteOption { label: string; value: any; [key: string]: any }
 
+// colunas que a busca pode usar como rótulo e valor, por tabela: só as do próprio modelo (nunca a coluna da senha). O navegador não escolhe colunas fora desta lista.
+const COLUMNS: Record<string, string[]> = {
+${models.map(m => `  ${JSON.stringify(m.dbTable.split('.').pop()!.toLowerCase())}: ${JSON.stringify(m.fields.filter(f => !f.dbColumn.includes('.') && !credentialColumns(ast, m).some(c => c.toLowerCase() === f.dbColumn.toLowerCase())).map(f => f.dbColumn.toLowerCase()))},`).join('\n')}
+}
+const colsOk = (table: string, ...cols: string[]) => { const allowed = COLUMNS[table]; return !!allowed && cols.every(c => !c || allowed.includes(String(c).toLowerCase())) }
+
 const SAFE = /^[A-Za-z0-9_.]+$/
 const rowsOf = (res: any): any[] => (Array.isArray(res) ? res : (res?.content ?? []))
 const pick = (row: any, col: string) => row?.[col] ?? row?.[col.toLowerCase()] ?? row?.[col.toUpperCase()] ?? row?.[col.replace(/_([a-z])/g, (_m, c) => c.toUpperCase())]
@@ -101,7 +108,7 @@ const toOption = (row: any, labelCol: string, valueCol: string): AutocompleteOpt
 export async function searchOptions(table: string, labelCol: string, valueCol: string, text: string, limit = 20): Promise<AutocompleteOption[]> {
   const source = SOURCES[String(table || '').toLowerCase()]
   const q = String(text || '').trim()
-  if (!source || !q || !SAFE.test(labelCol || 'id') || !SAFE.test(valueCol || 'id')) return []
+  if (!source || !q || !SAFE.test(labelCol || 'id') || !SAFE.test(valueCol || 'id') || !colsOk(String(table || '').toLowerCase(), labelCol, valueCol || 'id')) return []
   const lim = Math.min(Math.max(Number(limit) || 20, 1), 100)
   const col = labelCol || valueCol || 'id'
 ${java
@@ -122,7 +129,7 @@ ${java
 /** Texto do item já escolhido (para mostrar no campo ao abrir um registro). */
 export async function getOptionByValue(table: string, labelCol: string, valueCol: string, value: any): Promise<AutocompleteOption | null> {
   const source = SOURCES[String(table || '').toLowerCase()]
-  if (!source || value === undefined || value === null || value === '' || !SAFE.test(valueCol || 'id')) return null
+  if (!source || value === undefined || value === null || value === '' || !SAFE.test(valueCol || 'id') || !colsOk(String(table || '').toLowerCase(), labelCol, valueCol || 'id')) return null
   const res = rowsOf(await source.byField(valueCol || 'id', value))
   const hit = res.find(r => String(pick(r, valueCol || 'id') ?? '') === String(value)) ?? res[0]
   return hit ? toOption(hit, labelCol, valueCol) : null

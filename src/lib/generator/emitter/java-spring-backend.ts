@@ -1352,7 +1352,20 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
   const updateGuard = model.canUpdate === false ? deny('Esta tabela não permite editar registros.') : ''
   const deleteGuard = model.canDelete === false ? deny('Esta tabela não permite excluir registros.') : ''
 
-  const createBody = createGuard || (bpmParts ? bpmParts.createBody : `        return ResponseEntity.status(201).body(service.save(entity));\n`)
+  // POST cria: o save() do Spring Data trata entidade com id preenchido como EXISTENTE (merge) e sobrescreveria o registro de quem tem esse id.
+  // Chave gerada pelo banco (identity/UUID): o id vindo do cliente é descartado. Chave informada por quem cadastra (sigla, composta): se já existe, 409.
+  const createPrelude = createGuard ? '' : (() => {
+    if (isComposite) {
+      return `        if (entity.getId() != null && service.findById(entity.getId()).isPresent()) return ResponseEntity.status(409).body(Map.of("message", "Já existe um registro com essa chave."));\n`
+    }
+    const pkField = getEffectivePkField(model)
+    if (!pkField) return ''
+    const pascal = toPascalCaseJava(getPkFieldName(model))
+    const jt = toJavaType(pkField.dataType)
+    if (isGeneratedPk(jt) || isUuidGeneratedPk(pkField, jt)) return `        entity.set${pascal}(null);\n`
+    return `        if (entity.get${pascal}() != null && service.findById(entity.get${pascal}()).isPresent()) return ResponseEntity.status(409).body(Map.of("message", "Já existe um registro com essa chave."));\n`
+  })()
+  const createBody = createGuard || (bpmParts ? createPrelude + bpmParts.createBody : createPrelude + `        return ResponseEntity.status(201).body(service.save(entity));\n`)
   const guarded = javaNeedsAccess(ast)
   // "só gravar após aprovar": a chave chega como texto (a tarefa guarda a chave do registro como texto)
   const keyOfPk = isComposite ? `${model.name}Id.parse(pk)` : javaParseExpr(pkType, 'pk')

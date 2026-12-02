@@ -12,6 +12,31 @@ import { bpmPublicPaths } from '../layers/bpm'
  * lib/auth-user.ts do app exportado: busca o usuário (com a senha) para o login. Fica FORA de app/actions de propósito: arquivos "use server"
  * viram endpoints que o navegador pode chamar, e a senha/hash da tabela de login não pode sair por eles.
  */
+/**
+ * Coluna que diz se o usuário está ativo, procurada na tabela de login pelo nome (ativo, active, inativo, bloqueado...).
+ * Devolve o trecho que vai dentro da rota de login: só bloqueia valor explicitamente "desligado" (false, 0, N, inativo...); vazio (null) segue como ativo.
+ */
+export function inactiveUserCheck(fields: Array<{ dbColumn: string }>): string {
+  const names = fields.map(f => String(f.dbColumn))
+  const find = (cands: string[]) => names.find(n => cands.includes(n.toLowerCase()))
+  const positive = find(['ativo', 'is_active', 'active', 'habilitado', 'enabled', 'situacao_ativa'])
+  const negative = find(['inativo', 'is_inactive', 'inactive', 'bloqueado', 'is_blocked', 'blocked', 'desativado', 'disabled'])
+  if (!positive && !negative) return ''
+  const col = (positive || negative)!
+  const camel = col.replace(/_([a-z0-9])/g, (_m, c) => c.toUpperCase())
+  const read = `user?.['${col}'] ?? user?.['${col.toLowerCase()}'] ?? user?.['${col.toUpperCase()}'] ?? user?.['${camel}']`
+  return `
+    // usuário desativado no cadastro não entra (só depois de conferir a senha, para não revelar quais e-mails existem)
+    const statusValue: any = ${read}
+    const statusText = String(statusValue ?? '').trim().toLowerCase()
+    const isOff = statusValue === false || ['0', 'false', 'f', 'n', 'não', 'nao', 'no', 'inativo', 'inactive'].includes(statusText)
+    const isOn = statusValue === true || ['1', 'true', 't', 's', 'sim', 'y', 'yes', 'ativo', 'active'].includes(statusText)
+    ${positive ? 'if (isOff) {' : 'if (isOn) {'}
+      return NextResponse.redirect(new URL('/login?error=inactive', request.url))
+    }
+`
+}
+
 function authUserLibSource(ast: AppAST, authModel: { dbTable: string; name: string; fields: Array<{ dbColumn: string }> }, emailCol: string): string {
   const col = authModel.fields.find(f => String(f.dbColumn).toLowerCase() === emailCol.toLowerCase())?.dbColumn || emailCol
   const table = authModel.dbTable || authModel.name
@@ -205,6 +230,8 @@ export default async function LoginPage({ searchParams }: { searchParams?: Promi
   const error = resolvedSearchParams?.error
   const errorMessage = error === 'invalid'
     ? '${d.login.err_invalid}'
+    : error === 'inactive'
+    ? '${d.login.err_inactive}'
     : error === 'credentials'
     ? '${d.login.err_credentials}'
     : error === 'server'
@@ -413,7 +440,7 @@ export async function POST(request: Request) {
     if (!isValid) {
       return NextResponse.redirect(new URL('/login?error=invalid', request.url))
     }
-
+${inactiveUserCheck(authModel.fields)}
     const userName = String(
       user['nome'] || 
       user['nome_completo'] || 
