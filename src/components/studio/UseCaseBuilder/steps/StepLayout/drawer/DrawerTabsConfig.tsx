@@ -4,7 +4,7 @@ import React from 'react'
 
 interface DrawerTabsConfigProps {
   currentFieldMeta: any
-  updateMeta: (section: string, field: string, value: any) => void
+  updateMeta: (section: string, field: string | Record<string, any>, value?: any) => void
   editingTabId: string
   config: any
   setConfig: (config: any) => void

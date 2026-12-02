@@ -758,18 +758,23 @@ export function StepLayout({ config, setConfig, models, enumerations = [], relat
 
   const currentFieldMeta = editingFieldId ? getFieldMeta(editingFieldId, editingFieldZone) : null
 
-  const updateMeta = (section: 'label' | 'content' | 'component' | 'viacep', key: string, value: any) => {
+  /**
+   * Grava uma propriedade do campo. `key` também pode ser um OBJETO com várias propriedades de uma vez: duas chamadas seguidas leriam o mesmo
+   * `config` (a segunda desfaria a primeira, ex.: trocar o tipo para Autocomplete e já ligar a origem relacional), então o que muda junto vai junto.
+   */
+  const updateMeta = (section: 'label' | 'content' | 'component' | 'viacep', key: string | Record<string, any>, value?: any) => {
     if (!editingFieldId) return
+    const patch: Record<string, any> = typeof key === 'string' ? { [key]: value } : key
 
     const baseMeta = getFieldMeta(editingFieldId, null) // get current base meta or default
     const currentMetaInZone = getFieldMeta(editingFieldId, editingFieldZone)
 
     const newMetaForZone = { ...currentMetaInZone }
-    newMetaForZone[section] = { ...newMetaForZone[section], [key]: value }
+    newMetaForZone[section] = { ...newMetaForZone[section], ...patch }
 
     const newFieldsMetadata = { ...config.layout_config.fields_metadata }
 
-    const isLayoutProp = section === 'component' && ['gridSpan', 'modalGridSpan', 'width', 'modalWidth'].includes(key)
+    const isLayoutProp = section === 'component' && Object.keys(patch).every(k => ['gridSpan', 'modalGridSpan', 'width', 'modalWidth'].includes(k))
 
     if (isLayoutProp) {
       if (editingFieldZone) {
@@ -779,12 +784,12 @@ export function StepLayout({ config, setConfig, models, enumerations = [], relat
       }
     } else {
       const newMeta = { ...currentFieldMeta } // current meta being edited
-      newMeta[section] = { ...newMeta[section], [key]: value }
+      newMeta[section] = { ...newMeta[section], ...patch }
 
       // Merge the new property deeply with what already exists in the base config, so we don't wipe it
       const existingBaseMeta = newFieldsMetadata[editingFieldId] || { label: {}, component: { type: 'text' } }
       const newBaseMeta = { ...existingBaseMeta }
-      newBaseMeta[section] = { ...(existingBaseMeta[section] || {}), [key]: value }
+      newBaseMeta[section] = { ...(existingBaseMeta[section] || {}), ...patch }
 
       // 1. Atualizar a chave base (para servir de herança quando arrastar para uma nova zona)
       newFieldsMetadata[editingFieldId] = newBaseMeta
@@ -798,7 +803,7 @@ export function StepLayout({ config, setConfig, models, enumerations = [], relat
             ...(newFieldsMetadata[zKey] || newMeta),
             [section]: {
               ...((newFieldsMetadata[zKey] || newMeta)[section] || {}),
-              [key]: value
+              ...patch
             }
           }
         }

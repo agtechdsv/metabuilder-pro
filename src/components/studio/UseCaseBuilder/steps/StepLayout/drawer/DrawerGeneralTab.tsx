@@ -7,7 +7,7 @@ import { ZoneHelpEditor } from './ZoneHelpEditor'
 
 interface DrawerGeneralTabProps {
   currentFieldMeta: any
-  updateMeta: (section: string, field: string, value: any) => void
+  updateMeta: (section: string, field: string | Record<string, any>, value?: any) => void
   editingFieldZone: string
   editingFieldId: string
   models: any[]
@@ -560,10 +560,8 @@ export function DrawerGeneralTab({
             <select
               value={currentFieldMeta.component?.type || 'text'}
               onChange={(e) => {
-                updateMeta('component', 'type', e.target.value)
-                if (e.target.value === 'autocomplete') {
-                  updateMeta('component', 'options_type', 'relational')
-                }
+                // numa só gravação: duas chamadas seguidas faziam a segunda desfazer a primeira (o tipo voltava para Combo)
+                updateMeta('component', e.target.value === 'autocomplete' ? { type: e.target.value, options_type: 'relational' } : { type: e.target.value })
               }}
               className="w-full bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl px-3 py-2.5 text-xs font-bold outline-none"
             >
@@ -601,8 +599,7 @@ export function DrawerGeneralTab({
                 <select
                   value={currentFieldMeta.component?.rel_table || ''}
                   onChange={(e) => {
-                    updateMeta('component', 'rel_table', e.target.value)
-                    updateMeta('component', 'options_type', 'relational')
+                    updateMeta('component', { rel_table: e.target.value, options_type: 'relational' })
                   }}
                   className="w-full bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl px-3 py-2 text-xs font-bold outline-none"
                 >

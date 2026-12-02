@@ -5,7 +5,7 @@ import { Copy } from 'lucide-react'
 
 interface DrawerStylesTabProps {
   currentFieldMeta: any
-  updateMeta: (section: string, field: string, value: any) => void
+  updateMeta: (section: string, field: string | Record<string, any>, value?: any) => void
   handleApplyStylesToZone: () => void
   editingFieldZone: string
   t: (key: string, fallback?: string) => string

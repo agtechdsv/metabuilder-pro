@@ -6,7 +6,7 @@ import { getModelsWithRelations } from '@/lib/relationPathFinder'
 
 interface DrawerFormulaTabProps {
   currentFieldMeta: any
-  updateMeta: (section: string, field: string, value: any) => void
+  updateMeta: (section: string, field: string | Record<string, any>, value?: any) => void
   models: any[]
   relations: any[]
   config: any
