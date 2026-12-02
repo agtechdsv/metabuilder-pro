@@ -17,6 +17,7 @@ export function generateAiDbRoute(ast: AppAST): string {
     .map(m => (m.dbTable || m.name).split('.').pop() as string)
     .filter(t => t && t.toLowerCase() !== authTable)
     .map(t => t.toLowerCase())
+    .filter((t, i, all) => all.indexOf(t) === i)
 
   return `import { NextResponse } from 'next/server'
 import { query } from '@/app/actions/db'

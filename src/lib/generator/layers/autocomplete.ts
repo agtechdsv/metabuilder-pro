@@ -59,7 +59,17 @@ export function appNeedsAutocomplete(ast: AppAST): boolean {
 }
 
 const ACTION = (ast: AppAST) => {
-  const models = ast.models.filter(m => m.dbTable)
+  // um modelo por nome: a mesma tabela pode vir duas vezes (ex.: tabela de acesso do Studio + a da gestão de acesso) e o import repetido quebraria a compilação
+  // (e uma tabela por chave: duas chaves iguais no objeto SOURCES também não compilam)
+  const seen = new Set<string>()
+  const seenTable = new Set<string>()
+  const models = ast.models.filter(m => {
+    if (!m.dbTable) return false
+    const n = m.name.toLowerCase(), t = m.dbTable.split('.').pop()!.toLowerCase()
+    if (seen.has(n) || seenTable.has(t)) return false
+    seen.add(n); seenTable.add(t)
+    return true
+  })
   const lower = (m: { name: string }) => m.name.toLowerCase()
   const java = ast.backendStack === 'java-spring'
   const serverFilter = !java && (ast.dbStack === 'postgres' || ast.dbStack === 'supabase')

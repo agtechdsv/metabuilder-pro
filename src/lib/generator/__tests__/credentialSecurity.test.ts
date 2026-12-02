@@ -118,3 +118,26 @@ describe('backend Java exportado: senha fora da API, filtros e ordenação segur
     expect(props).toContain('springdoc.swagger-ui.enabled=${SWAGGER_ENABLED:false}')
   })
 })
+
+describe('modelo repetido não quebra o app exportado (autocomplete e ai-db)', () => {
+  it('a mesma tabela duas vezes gera um só import, uma só chave e uma só entrada na lista do ai-db', async () => {
+    const dup = fakeSupabase({
+      projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: 'postgres' },
+      models: [
+        { id: 'mc', db_table_name: 'clientes', display_name: 'Clientes', db_schema_name: 'public', fields: [f('a', 'mc', 'id', 'integer', true), f('b', 'mc', 'nome', 'varchar')] },
+        { id: 'm1', db_table_name: 'mb_role_permissions', display_name: 'MbRolePermissions', db_schema_name: 'public', fields: [f('r1', 'm1', 'id', 'integer', true), f('r2', 'm1', 'role_id', 'integer')] },
+        { id: 'm2', db_table_name: 'mb_role_permissions', display_name: 'MbRolePermissions', db_schema_name: 'public', fields: [f('s1', 'm2', 'id', 'integer', true), f('s2', 'm2', 'role_id', 'integer')] },
+      ],
+      ui_views: [{ id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'list', model_id: 'mc', layout_config: {}, ui_components: [] }],
+      relations: [], project_enumerations: [],
+      project_auth_config: { auth_type: 'none', ui_config: {} },
+    })
+    const { files } = await buildProjectSource(dup, { projectId: 'p1' })
+    const ac = files.get('app/actions/autocomplete.ts')!
+    expect((ac.match(/^import \{ getMbRolePermissions/gm) || []).length).toBe(1)
+    expect((ac.match(/"mb_role_permissions":/g) || []).length).toBe(1)
+    const ai = files.get('app/api/ai-db/route.ts')
+    if (ai) expect((ai.match(/"mb_role_permissions"/g) || []).length).toBe(1)
+    expect(syntax(ac)).toBe(true)
+  })
+})
