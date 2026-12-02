@@ -157,7 +157,10 @@ describe('gestão de acesso no app exportado', () => {
     expect(u7.ro).toEqual(['clientes'])
     expect(u7.no).not.toContain('acesso-usuarios')
     expect(u7.no).toEqual(expect.arrayContaining(['acesso-grupos', 'acesso-permissoes']))
-    expect(u7.wt).toEqual(['clientes'])
+    // as tabelas de acesso só gravam com escrita na tela de gestão: o administrador de usuários grava usuários e vínculos, mas não grupos nem permissões
+    expect([...u7.wt].sort()).toEqual(['clientes', 'mb_role_permissions', 'perfis'])
+    // e quem não tem nenhuma tela de gestão não grava em NENHUMA tabela de acesso (era possível se dar o grupo de administração)
+    expect(u8.wt).toEqual(expect.arrayContaining(['usuarios', 'perfis_usuarios', 'perfis', 'mb_role_permissions']))
     // nomes dos grupos do usuário (exceção por grupo das regras de acesso por linha)
     expect(u7.gr.sort()).toEqual(['Administrador', 'Funcionária'])
     expect(u8.gr).toEqual(['Funcionária'])
@@ -294,5 +297,24 @@ describe('tela só de leitura no app exportado', () => {
     expect(guard).toContain('acc.ro.includes(screen)')
     expect(syntaxErrors(files, ['lib/access-guard.ts'])).toEqual([])
     expect([...files.values()].some(c => c.includes('data-mb-write="save"'))).toBe(true)
+  })
+})
+
+describe('rota /api/ai-db com a gestão de acesso', () => {
+  it('não alcança as tabelas de acesso nem as internas e grava só como as telas permitem', () => {
+    const withAi = (r: any) => { r.views.push({ id: 'v-ia', slug: 'ia', name: 'IA', logic_type: 'list', view_type: 'advanced_use_case', model_id: 'm-cli', layout_config: { generated_by_ai: true, component_code: 'export default function X() { return null }' } }); return r }
+    const files = generateNodeProject(parseMetaBuilderJSON(withAi(raw()), 'postgres'))
+    const route = files.get('app/api/ai-db/route.ts')!
+    const allowed = JSON.parse(/const ALLOWED_TABLES = new Set<string>\((\[.*?\])\)/.exec(route)![1]) as string[]
+    // o vínculo usuário-grupo, os grupos, as permissões, o login e as tabelas mb_* ficam de fora
+    for (const t of ['usuarios', 'perfis', 'perfis_usuarios', 'mb_role_permissions']) expect(allowed).not.toContain(t)
+    expect(allowed).toContain('clientes')
+    // gravar passa pela mesma regra das telas (grupo só de leitura não grava)
+    expect(route).toContain("import { assertWriteAllowed } from '@/lib/access-guard'")
+    expect((route.match(/await assertWriteAllowed\(cleanTable\)/g) || []).length).toBe(3)
+    // sem a gestão de acesso, a rota não depende dessa regra
+    const r: any = withAi(raw()); delete r.access_admin
+    const plain = generateNodeProject(parseMetaBuilderJSON(r, 'postgres')).get('app/api/ai-db/route.ts')!
+    expect(plain).not.toContain('assertWriteAllowed')
   })
 })

@@ -251,12 +251,18 @@ export async function loadAccess(user: any): Promise<AccessInfo> {
   const ro: string[] = []
   const seen = new Set<string>()
   const writable = new Set<string>()
-  for (const v of S.views as ReadonlyArray<{ slug: string; table: string | null; denyByDefault?: boolean }>) {
+  for (const v of S.views as ReadonlyArray<{ slug: string; table: string | null; tables?: string[]; denyByDefault?: boolean }>) {
     const lvl = levelOf(v.slug, !!v.denyByDefault)
     if (lvl === 'none') no.push(v.slug)
     else if (lvl === 'read') ro.push(v.slug)
     if (v.table) {
       const t = v.table.toLowerCase().split('.').pop() as string
+      seen.add(t)
+      if (lvl === 'write') writable.add(t)
+    }
+    // tabelas da gestão de acesso (usuários, grupos, vínculos, permissões): só grava quem tem escrita na tela de gestão correspondente
+    for (const tb of v.tables || []) {
+      const t = String(tb).toLowerCase().split('.').pop() as string
       seen.add(t)
       if (lvl === 'write') writable.add(t)
     }

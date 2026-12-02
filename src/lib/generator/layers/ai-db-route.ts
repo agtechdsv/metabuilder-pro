@@ -13,17 +13,28 @@ import type { AppAST } from '../ast'
  */
 export function generateAiDbRoute(ast: AppAST): string {
   const authTable = (ast.authConfig?.tableName || '').split('.').pop()?.toLowerCase()
+  // tabelas da gestão de acesso (usuários, grupos, vínculo usuário-grupo, permissões) e as internas (mb_*) nunca passam por esta rota:
+  // quem alcançasse o vínculo usuário-grupo se daria o grupo de administração
+  const last = (t: string) => String(t || '').split('.').pop()!.toLowerCase()
+  const aa = ast.accessAdmin
+  const blocked = new Set<string>([authTable || ''])
+  if (aa) {
+    blocked.add(last(aa.usersTable)); blocked.add(last(aa.groups.table)); blocked.add(last(aa.perms.table))
+    if (aa.link.kind === 'table') blocked.add(last(aa.link.table))
+  }
   const allowed = ast.models
     .map(m => (m.dbTable || m.name).split('.').pop() as string)
-    .filter(t => t && t.toLowerCase() !== authTable)
     .map(t => t.toLowerCase())
+    .filter(t => t && !blocked.has(t) && !t.startsWith('mb_'))
     .filter((t, i, all) => all.indexOf(t) === i)
+  // com a gestão de acesso, gravar aqui segue a mesma regra das telas (grupo só de leitura não grava)
+  const guard = !!aa
 
   return `import { NextResponse } from 'next/server'
 import { query } from '@/app/actions/db'
 import { secureSelect, secureCustom, secureWrite } from '@/app/actions/access'
-
-// Tabelas que esta rota pode tocar: as do projeto, nunca a de login
+${guard ? "import { assertWriteAllowed } from '@/lib/access-guard'\n" : ''}
+// Tabelas que esta rota pode tocar: as do projeto; nunca a de login, as de gestão de acesso nem as internas (mb_*)
 const ALLOWED_TABLES = new Set<string>(${JSON.stringify(allowed)})
 
 // Operadores aceitos nos filtros (o que vier fora desta lista é recusado)
@@ -119,7 +130,7 @@ export async function POST(request: Request) {
 
     // ── INSERT ─────────────────────────────────────────────────────────
     if (action === 'insert') {
-      const payload: Record<string, any> = Array.isArray(mutationPayload) ? { ...mutationPayload[0] } : { ...mutationPayload }
+${guard ? '      await assertWriteAllowed(cleanTable)\n' : ''}      const payload: Record<string, any> = Array.isArray(mutationPayload) ? { ...mutationPayload[0] } : { ...mutationPayload }
       delete payload.project_id
       const realCols = await realColumns()
       adaptProdutos(payload, realCols)
@@ -136,7 +147,7 @@ export async function POST(request: Request) {
 
     // ── UPDATE ─────────────────────────────────────────────────────────
     if (action === 'update') {
-      const payload: Record<string, any> = { ...mutationPayload }
+${guard ? '      await assertWriteAllowed(cleanTable)\n' : ''}      const payload: Record<string, any> = { ...mutationPayload }
       delete payload.project_id
       const realCols = await realColumns()
       adaptProdutos(payload, realCols)
@@ -158,7 +169,7 @@ export async function POST(request: Request) {
 
     // ── DELETE ─────────────────────────────────────────────────────────
     if (action === 'delete') {
-      const valid = cleanFilters(filters)
+${guard ? '      await assertWriteAllowed(cleanTable)\n' : ''}      const valid = cleanFilters(filters)
       if (!valid) return fail('Operador de filtro não permitido')
       if (valid.length === 0) return fail('Exclusão sem filtro não é permitida')
       const params: any[] = []

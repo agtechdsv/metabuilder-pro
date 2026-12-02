@@ -120,9 +120,9 @@ export function buildAccessAdmin(args: {
   // Telas controladas por permissão
   const views: AccessAdminConfig['views'] = [
     ...routes.filter(r => r.path && r.viewSlug).map(r => ({ slug: r.viewSlug, title: r.title, path: r.path, table: r.modelTable || null })),
-    { slug: ACCESS_SLUGS.users, title: tt.users_title, path: `/${ACCESS_SLUGS.users}`, table: null, denyByDefault: true },
-    { slug: ACCESS_SLUGS.groups, title: tt.groups_title, path: `/${ACCESS_SLUGS.groups}`, table: null, denyByDefault: true },
-    { slug: ACCESS_SLUGS.permissions, title: tt.perms_title, path: `/${ACCESS_SLUGS.permissions}`, table: null, denyByDefault: true },
+    { slug: ACCESS_SLUGS.users, title: tt.users_title, path: `/${ACCESS_SLUGS.users}`, table: null, tables: [usersModel.dbTable, ...(link.kind === 'table' ? [link.table] : [])], denyByDefault: true },
+    { slug: ACCESS_SLUGS.groups, title: tt.groups_title, path: `/${ACCESS_SLUGS.groups}`, table: null, tables: [groups.table], denyByDefault: true },
+    { slug: ACCESS_SLUGS.permissions, title: tt.perms_title, path: `/${ACCESS_SLUGS.permissions}`, table: null, tables: [pm.dbTable], denyByDefault: true },
   ]
 
   // Dados atuais do MetaBuilder para o script SQL

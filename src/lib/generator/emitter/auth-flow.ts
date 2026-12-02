@@ -338,7 +338,7 @@ export async function POST(request: Request) {
   const formData = await request.formData()
   const email = (formData.get('email') as string || '').trim()
   const password = formData.get('password') as string || ''
-  const redirect = new URL(request.url).searchParams.get('redirect') || '/'
+  const redirect = safeRedirect(new URL(request.url).searchParams.get('redirect'))
 
   if (!email || !password) {
     return NextResponse.redirect(new URL('/login?error=credentials', request.url))
@@ -470,7 +470,7 @@ export async function POST(request: Request) {
   const formData = await request.formData()
   const username = (formData.get('email') as string || '').trim()
   const password = formData.get('password') as string || ''
-  const redirect = new URL(request.url).searchParams.get('redirect') || '/'
+  const redirect = safeRedirect(new URL(request.url).searchParams.get('redirect'))
 
   if (!username || !password) {
     return NextResponse.redirect(new URL('/login?error=credentials', request.url))
@@ -522,7 +522,7 @@ export async function POST(request: Request) {
   const formData = await request.formData()
   const email = (formData.get('email') as string || '').trim()
   const password = formData.get('password') as string || ''
-  const redirect = new URL(request.url).searchParams.get('redirect') || '/'
+  const redirect = safeRedirect(new URL(request.url).searchParams.get('redirect'))
 
   if (!email || !password) {
     return NextResponse.redirect(new URL('/login?error=credentials', request.url))
@@ -563,7 +563,7 @@ ${ATTRS_MANAGED_BLOCK}    const response = NextResponse.redirect(new URL(redirec
 export async function POST(request: Request) {
   const formData = await request.formData()
   const email = (formData.get('email') as string || '').trim() || 'user@example.com'
-  const redirect = new URL(request.url).searchParams.get('redirect') || '/'
+  const redirect = safeRedirect(new URL(request.url).searchParams.get('redirect'))
 
   // Autenticação desativada ou mock
   let sessionToken: string
@@ -594,6 +594,12 @@ export async function POST(request: Request) {
   }
 
   loginApiContent += `
+/** Só volta para um caminho DESTE app (pedidos, por exemplo); endereço de outro site, "//" e barra invertida viram a raiz (evita mandar o usuário logado para um site falso). */
+function safeRedirect(value: string | null): string {
+  const v = (value || '').trim()
+  return v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\\\') ? v : '/'
+}
+
 /** Cookie Secure só em HTTPS (atrás de proxy/Caddy o protocolo vem em x-forwarded-proto); em http local o navegador descartaria o cookie. */
 function isHttps(request: Request): boolean {
   const proto = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.replace(':', '')

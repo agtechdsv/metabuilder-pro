@@ -48,6 +48,7 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
   for (const model of ast.models) {
     // tabela de login: a coluna da senha nunca sai nas leituras (o login usa lib/auth-user.ts, que só roda no servidor)
     const secretCols = credentialColumns(ast, model)
+    const appSecretCols = ast.models.flatMap(m => credentialColumns(ast, m))
     let actionContent = ast.dbStack === 'supabase'
       ? generateSupabaseActions(model, ast.models, secretCols)
       : ast.dbStack === 'oracle'
@@ -56,7 +57,7 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
           ? generateMysqlActions(model, ast.models, secretCols)
           : ast.dbStack === 'sqlserver'
             ? generateSqlServerActions(model, ast.models, secretCols)
-            : generatePgActions(model, ast.models, secretCols)
+            : generatePgActions(model, ast.models, secretCols, appSecretCols)
 
     // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos (antes da gestão de acesso: a conferência de acesso vai por fora)
     actionContent = applyBpmHooks(actionContent, model, ast.bpm)
@@ -854,7 +855,7 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
+function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], denyCols: string[] = []) {
   const pk = model.fields.find((f: FieldNode) => f.isPrimary)?.dbColumn || 'id'
   const tableRef = model.dbTable.includes('.')
     ? model.dbTable.split('.').map((p: string) => `"${p}"`).join('.')
@@ -881,6 +882,7 @@ import { secureSelect, secureWrite, secureCustom } from './access'
 
 ${generateParsePayloadCode(model, 'postgres', secretCols)}
 
+const deniedFilterColumns = new Set<string>(${JSON.stringify(denyCols.map(c => c.toLowerCase()))})
 const schemaRelations: Array<{ fromTable: string; fromCol: string; toTable: string; toCol: string }> = ${JSON.stringify(schemaRelations)}
 
 function findRelationPath(startTable: string, targetTable: string): Array<{ table: string; on: string }> | null {
@@ -939,6 +941,8 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
         const tCol = String(targetCol || '').toLowerCase()
         // nomes que vão para o SQL: só letras, números e _
         if (!/^[a-z0-9_]+$/.test(tTable) || !/^[a-z0-9_]+$/.test(tCol)) continue
+        // a coluna da senha nunca serve de filtro, nem pela tabela relacionada; na própria tabela a coluna precisa existir
+        if (deniedFilterColumns.has(tCol)) continue
         if (tTable === '${modelTableLower}' || tTable.replace(/s$/, '') === '${modelTableLower}'.replace(/s$/, '')) {
           params.push(rawVal)
           conditions.push(\`"\${tCol}"::text = $\${params.length}::text\`)

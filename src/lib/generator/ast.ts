@@ -519,7 +519,7 @@ export interface AccessAdminConfig {
     | { kind: 'table'; model: string; table: string; pk: string; userCol: string; roleCol: string; synthetic: boolean }
   perms: { model: string; table: string; pk: string; roleCol: string; viewCol: string; levelCol: string }
   /** telas controladas por permissão (as do projeto + as 3 de gestão de acesso) */
-  views: Array<{ slug: string; title: string; path: string; table: string | null; denyByDefault?: boolean }>
+  views: Array<{ slug: string; title: string; path: string; table: string | null; /** outras tabelas que só quem grava esta tela pode gravar (as tabelas da própria gestão de acesso) */ tables?: string[]; denyByDefault?: boolean }>
   /** dados atuais do MetaBuilder, gravados no script SQL de criação das tabelas de acesso */
   seed: {
     roles: Array<{ id: string; name: string }>

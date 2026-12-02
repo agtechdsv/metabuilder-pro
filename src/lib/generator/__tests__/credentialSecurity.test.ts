@@ -141,3 +141,26 @@ describe('modelo repetido não quebra o app exportado (autocomplete e ai-db)', (
     expect(syntax(ac)).toBe(true)
   })
 })
+
+describe('login e filtros: redirecionamento só interno e coluna da senha fora do filtro com ponto', () => {
+  it('o redirect do login aceita só caminho deste app', async () => {
+    const { files } = await buildProjectSource(world(), { projectId: 'p1' })
+    const login = files.get('app/api/login/route.ts')!
+    expect(login).toContain('function safeRedirect(')
+    expect(login).not.toContain("searchParams.get('redirect') || '/'")
+    // executa o código gerado: caminho interno passa; site externo e variações viram "/"
+    const src = /function safeRedirect[\s\S]*?\n}\n/.exec(login)![0].replace(/\(value: string \| null\): string/, '(value)')
+    const safe = new Function(src + '; return safeRedirect')()
+    expect(safe('/pedidos?x=1')).toBe('/pedidos?x=1')
+    for (const bad of ['https://site-falso.com', '//site-falso.com', '/\\site-falso.com', 'javascript:alert(1)', '', null]) expect(safe(bad)).toBe('/')
+  })
+
+  it('PostgreSQL: o filtro "tabela.coluna" não aceita a coluna da senha', async () => {
+    const { files } = await buildProjectSource(world(), { projectId: 'p1', dbStack: 'postgres' })
+    const users = files.get('app/actions/usuarios.ts')!
+    expect(users).toContain('const deniedFilterColumns = new Set<string>(["hash_senha"])')
+    expect(users).toContain('if (deniedFilterColumns.has(tCol)) continue')
+    // também nas outras tabelas (o EXISTS com JOIN chega à coluna da tabela de login)
+    expect(files.get('app/actions/clientes.ts')!).toContain('deniedFilterColumns = new Set<string>(["hash_senha"])')
+  })
+})
