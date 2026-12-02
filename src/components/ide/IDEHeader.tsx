@@ -56,6 +56,8 @@ export interface IDEHeaderProps {
   onDelivery: () => void
   /** troca para outra pasta do mesmo projeto (uma por pilha, uma cópia de teste...) */
   onSwitchFolder: (name: string) => void | Promise<void>
+  /** arquivos não salvos por projeto/workspace (id): o combo marca quem tem alterações guardadas */
+  dirtyByTarget?: Record<string, number>
   /** combo de projetos e workspaces do usuário: troca de alvo sem fechar a IDE */
   onSwitchTarget?: (next: { type: 'project' | 'workspace'; id: string; name: string; slug: string }) => void | Promise<void>
   /** pasta cujo Sync local já está pronto: a sincronização que espera uma troca de pasta segue quando bate com a aberta */
@@ -719,6 +721,7 @@ export function IDEHeader({
   onDelivery,
   onSwitchFolder,
   onSwitchTarget,
+  dirtyByTarget,
   syncReadyFolder,
   onResetProject,
   deliveryReady,
@@ -902,7 +905,7 @@ export function IDEHeader({
             {t('workspace_components.ide_local.title', 'IDE Local')}
           </span>
           {onSwitchTarget ? (
-            <IDETargetSwitcher target={target} onSwitch={next => { void onSwitchTarget(next) }} />
+            <IDETargetSwitcher target={target} onSwitch={next => { void onSwitchTarget(next) }} dirtyById={dirtyByTarget} />
           ) : (
             <span className="text-xs text-neutral-500">
               {target.type === 'workspace' ? t('workspace_components.ide_local.workspace_label', 'Workspace') : t('workspace_components.ide_local.project_label', 'Projeto')}: {target.name}

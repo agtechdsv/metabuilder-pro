@@ -6119,6 +6119,22 @@
     "confirm_ok": "Cambiar",
     "confirm_cancel": "Cancelar"
   },
+  "ide_session": {
+    "too_big": "Hay mucho texto sin guardar en los proyectos en segundo plano. Guarde o descarte lo que ya no necesite para que la IDE no se ponga pesada.",
+    "conflict_title": "Archivos cambiaron en el disco",
+    "conflict_body": "Estos archivos tienen cambios suyos, pero cambiaron en el disco mientras el proyecto estaba en segundo plano (por ejemplo, por una sincronización):",
+    "conflict_hint": "¿Mantener sus cambios? Al guardar, reemplazan lo que está en el disco.",
+    "conflict_keep": "Mantener los míos",
+    "conflict_disk": "Usar la versión del disco",
+    "close_title": "Cerrar proyecto",
+    "close_dirty": "{name} tiene {n} archivo(s) con cambios sin guardar. Cerrar el proyecto descarta esos cambios. ¿Cerrar de todos modos?",
+    "close_ok": "Cerrar y descartar",
+    "exit_title": "Cerrar la IDE Local",
+    "exit_body": "Hay cambios sin guardar que se perderán al cerrar la IDE:",
+    "exit_ok": "Cerrar y descartar",
+    "tabs_label": "Proyectos abiertos",
+    "dirty_hint": "Archivos con cambios sin guardar"
+  },
   "ide_folder": {
     "title": "Carpeta del proyecto en uso",
     "message": "La carpeta de este proyecto en este equipo fue creada por el login {email}. Para trabajar sin mezclar con su código, use su propia carpeta. Es solo suya, con historial y cambios propios.",

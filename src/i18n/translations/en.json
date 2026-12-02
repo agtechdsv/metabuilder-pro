@@ -6030,6 +6030,22 @@
     "confirm_ok": "Switch",
     "confirm_cancel": "Cancel"
   },
+  "ide_session": {
+    "too_big": "A lot of unsaved text is kept in the background projects. Save or discard what you no longer need so the IDE does not get heavy.",
+    "conflict_title": "Files changed on disk",
+    "conflict_body": "These files have your changes, but they changed on disk while the project was in the background (for example, by a sync):",
+    "conflict_hint": "Keep your changes? When you save, they replace what is on disk.",
+    "conflict_keep": "Keep mine",
+    "conflict_disk": "Use the disk version",
+    "close_title": "Close project",
+    "close_dirty": "{name} has {n} file(s) with unsaved changes. Closing the project discards those changes. Close anyway?",
+    "close_ok": "Close and discard",
+    "exit_title": "Close the Local IDE",
+    "exit_body": "There are unsaved changes that will be lost when closing the IDE:",
+    "exit_ok": "Close and discard",
+    "tabs_label": "Open projects",
+    "dirty_hint": "Files with unsaved changes"
+  },
   "ide_folder": {
     "title": "Project folder in use",
     "message": "This project folder on this computer was created by the login {email}. To work without mixing with their code, use your own folder. It is yours only, with its own history and changes.",

@@ -6030,6 +6030,22 @@
     "confirm_ok": "Trocar",
     "confirm_cancel": "Cancelar"
   },
+  "ide_session": {
+    "too_big": "Há muito texto não salvo guardado nos projetos em segundo plano. Salve ou descarte o que não precisa mais para a IDE não ficar pesada.",
+    "conflict_title": "Arquivos mudaram no disco",
+    "conflict_body": "Estes arquivos têm alterações suas, mas mudaram no disco enquanto o projeto estava em segundo plano (por exemplo, por uma sincronização):",
+    "conflict_hint": "Manter as suas alterações? Ao salvar, elas substituem o que está no disco.",
+    "conflict_keep": "Manter as minhas",
+    "conflict_disk": "Usar a versão do disco",
+    "close_title": "Fechar projeto",
+    "close_dirty": "{name} tem {n} arquivo(s) com alterações não salvas. Fechar o projeto descarta essas alterações. Fechar mesmo assim?",
+    "close_ok": "Fechar e descartar",
+    "exit_title": "Fechar a IDE Local",
+    "exit_body": "Há alterações não salvas que serão perdidas ao fechar a IDE:",
+    "exit_ok": "Fechar e descartar",
+    "tabs_label": "Projetos abertos",
+    "dirty_hint": "Arquivos com alterações não salvas"
+  },
   "ide_folder": {
     "title": "Pasta do projeto em uso",
     "message": "A pasta deste projeto neste computador foi criada pelo login {email}. Para trabalhar sem misturar com o código dele, use a sua própria pasta. Ela é só sua, com histórico e alterações próprios.",

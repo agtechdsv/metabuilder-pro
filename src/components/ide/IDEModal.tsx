@@ -22,6 +22,7 @@ import { IDEGitSettingsModal } from './IDEGitSettingsModal'
 import { IdeDeliveryModal } from './IdeDeliveryModal'
 import { folderHasApp, syncFolderPath } from '@/utils/deliveryIO'
 import { IdeTestModal } from './IdeTestModal'
+import { IDEProjectTabs } from './IDEProjectTabs'
 
 export interface IDEModalProps {
   isOpen: boolean
@@ -46,6 +47,12 @@ export interface IDEModalProps {
   onSwitchFolder: (name: string) => void | Promise<void>
   /** troca para outro projeto/workspace (combo do cabeçalho); quem recebe decide bloqueios e avisos */
   onSwitchTarget: (next: { type: 'project' | 'workspace'; id: string; name: string; slug: string }) => void | Promise<void>
+  /** faixa de abas: projetos abertos nesta janela (a faixa só aparece com dois ou mais) */
+  projectTabs: Array<{ key: string; target: { type: 'project' | 'workspace' }; name: string; folder: string; dirty: number; active: boolean }>
+  onSelectProjectTab: (key: string) => void
+  onCloseProjectTab: (key: string) => void
+  /** arquivos não salvos por projeto/workspace (id): a marca do combo */
+  dirtyByTarget: Record<string, number>
   /** pasta cujo Sync local já está pronto */
   syncReadyFolder: string
   fs: ReturnType<typeof useIDEFileSystem>
@@ -77,6 +84,10 @@ export function IDEModal({
   handleResetProjectToCleanState,
   onSwitchFolder,
   onSwitchTarget,
+  projectTabs,
+  onSelectProjectTab,
+  onCloseProjectTab,
+  dirtyByTarget,
   syncReadyFolder,
   fs,
   fileOps,
@@ -144,9 +155,15 @@ export function IDEModal({
           {/* key = projeto/workspace: ao trocar de alvo com a IDE já aberta, o cabeçalho recomeça do zero (nome, slug, pilha, gestão de acesso, login e
               janelas da Sincronização). Sem isso a Sincronização do Vendas ORA vinha com o que estava escolhido no Vendas PG. A pasta NÃO entra na chave:
               trocar de pasta do mesmo projeto precisa manter o cabeçalho (a Sincronização continua sozinha depois da troca). */}
+          <IDEProjectTabs
+            items={projectTabs.map(p => ({ key: p.key, name: p.name, type: p.target.type, folder: p.folder, dirty: p.dirty, active: p.active }))}
+            onSelect={onSelectProjectTab}
+            onClose={onCloseProjectTab}
+          />
           <IDEHeader
             key={`${target.type}:${target.id}`}
             target={target}
+            dirtyByTarget={dirtyByTarget}
             sandboxMode={git.sandboxMode}
             setShowDiscardConfirm={git.setShowDiscardConfirm}
             isDiscarding={git.isDiscarding}

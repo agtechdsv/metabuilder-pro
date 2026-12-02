@@ -17,7 +17,7 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(provider).toMatch(/hideCancel:\s*true/)
     expect(provider).toMatch(/serverState\.devProcess\.kill\(\)/)
     expect(provider).toMatch(/serverState\.springProcess\.kill\(\)/)
-    expect(provider).toMatch(/onSwitchTarget=\{requestSwitchTarget\}/)
+    expect(provider).toMatch(/requestSwitchTarget\(next\)/)
   })
 
   it('o cabeçalho mostra o combo e recomeça do zero a cada projeto (key), sem perder a troca de pasta', () => {
@@ -25,6 +25,15 @@ describe('ligação do combo de projetos da IDE Local', () => {
     const modal = read('src/components/ide/IDEModal.tsx')
     expect(modal).toMatch(/key=\{`\$\{target\.type\}:\$\{target\.id\}`\}/)
     expect(modal).toMatch(/onSwitchTarget=\{onSwitchTarget\}/)
+  })
+
+  it('a sessão do projeto é guardada ao sair e restaurada ao voltar; fechar a IDE avisa de todos os projetos', () => {
+    expect(provider).toContain('captureSession({')
+    expect(provider).toContain('sessionsRef.current.set(leaving, session)')
+    expect(provider).toContain('mergeSessionWithDisk(session, disk)')
+    expect(provider).toContain('closeIDE={() => { void requestCloseIDE() }}')
+    expect(provider).toContain('onCloseProjectTab')
+    expect(read('src/components/ide/IDEModal.tsx')).toMatch(/<IDEProjectTabs/)
   })
 
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {

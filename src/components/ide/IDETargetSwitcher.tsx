@@ -16,7 +16,7 @@ type Synced = { ids: Set<string>; slugs: Set<string> } | null
  * que já está na pasta; quem ainda não está (nuvem) abre a IDE vazia, pronta para o botão Sincronizar (o mesmo que o ícone "IDE Local" faz).
  * A decisão do que fazer com arquivos não salvos, servidor e merge pendente é de quem recebe `onSwitch` (IDESyncProvider).
  */
-export function IDETargetSwitcher({ target, onSwitch }: { target: SwitchTarget; onSwitch: (next: SwitchTarget) => void }) {
+export function IDETargetSwitcher({ target, onSwitch, dirtyById }: { target: SwitchTarget; onSwitch: (next: SwitchTarget) => void; dirtyById?: Record<string, number> }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -73,6 +73,14 @@ export function IDETargetSwitcher({ target, onSwitch }: { target: SwitchTarget; 
       : <Cloud className="w-3.5 h-3.5 text-neutral-500 shrink-0" aria-label={t('ide_switch.not_synced', 'Ainda não sincronizado: abre vazio, pronto para Sincronizar')} />
   }
 
+  // ● n: este projeto tem arquivos com alterações não salvas guardados na sessão
+  const dirtyMark = (id: string) => {
+    const n = dirtyById?.[id] || 0
+    return n > 0
+      ? <span className="shrink-0 flex items-center gap-1 text-amber-400 text-[10px] font-bold" title={t('ide_session.dirty_hint', 'Arquivos com alterações não salvas')}><span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-400" />{n}</span>
+      : null
+  }
+
   const typeLabel = target.type === 'workspace' ? t('workspace_components.ide_local.workspace_label', 'Workspace') : t('workspace_components.ide_local.project_label', 'Projeto')
 
   return (
@@ -112,6 +120,7 @@ export function IDETargetSwitcher({ target, onSwitch }: { target: SwitchTarget; 
                   <Building2 className="w-3.5 h-3.5 shrink-0" />
                   <span className="flex-1 truncate">{g.workspace.name}</span>
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">{t('workspace_components.ide_local.workspace_label', 'Workspace')}</span>
+                  {dirtyMark(g.workspace.id)}
                   {status(g.workspace.id, g.workspace.slug)}
                 </button>
                 {g.projects.map(p => (
@@ -123,6 +132,7 @@ export function IDETargetSwitcher({ target, onSwitch }: { target: SwitchTarget; 
                   >
                     <Layers className="w-3.5 h-3.5 shrink-0 text-neutral-500" />
                     <span className="flex-1 truncate">{p.name}</span>
+                    {dirtyMark(p.id)}
                     {status(p.id, p.slug)}
                   </button>
                 ))}

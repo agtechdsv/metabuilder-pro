@@ -40,7 +40,7 @@ describe('lista do combo da IDE Local', () => {
 })
 
 describe('o que fazer ao trocar de projeto na IDE Local', () => {
-  const base = { sameTarget: false, mergePending: false, busy: false, unsavedCount: 0, serverRunning: false }
+  const base = { sameTarget: false, mergePending: false, busy: false, serverRunning: false }
 
   it('o mesmo alvo não faz nada', () => {
     expect(planSwitch({ ...base, sameTarget: true, mergePending: true })).toEqual({ kind: 'noop' })
@@ -55,10 +55,9 @@ describe('o que fazer ao trocar de projeto na IDE Local', () => {
     expect(planSwitch({ ...base, busy: true, mergePending: true })).toEqual({ kind: 'block', reason: 'merge' })
   })
 
-  it('arquivos não salvos e servidor pedem confirmação, listando o que vai acontecer', () => {
-    expect(planSwitch({ ...base, unsavedCount: 2 })).toEqual({ kind: 'confirm', warnings: ['unsaved'] })
+  it('servidor rodando pede confirmação; arquivos não salvos não (ficam guardados na sessão do projeto)', () => {
     expect(planSwitch({ ...base, serverRunning: true })).toEqual({ kind: 'confirm', warnings: ['server'] })
-    expect(planSwitch({ ...base, unsavedCount: 1, serverRunning: true })).toEqual({ kind: 'confirm', warnings: ['unsaved', 'server'] })
+    expect(planSwitch({ ...base, unsavedCount: 3 } as any)).toEqual({ kind: 'switch' })
   })
 
   it('tudo limpo troca direto', () => {

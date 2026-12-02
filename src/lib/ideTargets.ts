@@ -42,7 +42,8 @@ export function isTargetSynced(target: { id: string; slug: string }, synced: { i
 }
 
 export type SwitchBlockReason = 'merge' | 'busy'
-export type SwitchWarning = 'unsaved' | 'server'
+/** Arquivos não salvos NÃO são aviso: ficam guardados na sessão do projeto (src/lib/ideSession.ts). Só o servidor (que será parado) pede confirmação. */
+export type SwitchWarning = 'server'
 
 export type SwitchPlan =
   | { kind: 'noop' }
@@ -56,7 +57,6 @@ export interface SwitchInput {
   mergePending: boolean
   /** sincronização, commit, push, pull ou descarte em andamento */
   busy: boolean
-  unsavedCount: number
   serverRunning: boolean
 }
 
@@ -64,15 +64,14 @@ export interface SwitchInput {
  * O que fazer ao escolher outro alvo no combo:
  *  - o mesmo alvo: nada;
  *  - merge pendente ou operação em andamento: BLOQUEIA, com mensagem (nada é perdido);
- *  - arquivos não salvos e/ou servidor rodando: pede confirmação listando o que vai acontecer;
- *  - senão: troca direto.
+ *  - servidor rodando: pede confirmação (ele será parado);
+ *  - senão: troca direto (o que estava aberto e não salvo fica guardado na sessão do projeto).
  */
 export function planSwitch(i: SwitchInput): SwitchPlan {
   if (i.sameTarget) return { kind: 'noop' }
   if (i.mergePending) return { kind: 'block', reason: 'merge' }
   if (i.busy) return { kind: 'block', reason: 'busy' }
   const warnings: SwitchWarning[] = []
-  if (i.unsavedCount > 0) warnings.push('unsaved')
   if (i.serverRunning) warnings.push('server')
   return warnings.length > 0 ? { kind: 'confirm', warnings } : { kind: 'switch' }
 }
