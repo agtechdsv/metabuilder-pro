@@ -21,6 +21,26 @@ export function keysToClose(kind: CloseKind, order: string[], clicked: string, i
   }
 }
 
+/**
+ * Reordena as abas: `from` vai para antes ou depois de `to`. Devolve a MESMA lista (mesma referência) quando nada muda (mesma aba, aba desconhecida ou
+ * já está nessa posição), para quem chama não precisar regravar nem renderizar de novo.
+ */
+export function reorderKeys(order: string[], from: string, to: string, side: 'before' | 'after'): string[] {
+  if (from === to || !order.includes(from) || !order.includes(to)) return order
+  const rest = order.filter(k => k !== from)
+  const at = rest.indexOf(to) + (side === 'after' ? 1 : 0)
+  const next = [...rest.slice(0, at), from, ...rest.slice(at)]
+  return next.every((k, i) => k === order[i]) ? order : next
+}
+
+/** Mover uma aba um passo (menu de contexto: Mover para a Esquerda/Direita). Nas pontas, não faz nada. */
+export function moveStep(order: string[], key: string, dir: -1 | 1): string[] {
+  const i = order.indexOf(key)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= order.length) return order
+  return reorderKeys(order, key, order[j], dir === -1 ? 'before' : 'after')
+}
+
 /** Para onde ir quando a aba ativa é fechada: a vizinha mais próxima que continua aberta (primeiro à direita, depois à esquerda). null = não sobra nenhuma. */
 export function nextAfterClose(order: string[], active: string, closing: string[]): string | null {
   const idx = order.indexOf(active)

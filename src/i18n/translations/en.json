@@ -6062,6 +6062,8 @@
     "busy_push": "Pushing in the background...",
     "busy_pull": "Pulling in the background...",
     "busy_close": "These projects have a sync, a push or a pull in progress. Closing now would interrupt the operation. Wait for it to finish:",
+    "menu_move_left": "Move Left",
+    "menu_move_right": "Move Right",
     "dirty_hint": "Files with unsaved changes"
   },
   "ide_folder": {

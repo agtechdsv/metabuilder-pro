@@ -100,6 +100,16 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(header).toMatch(/\}, \[isSyncModalOpen\]\) \/\/ eslint-disable-line react-hooks\/exhaustive-deps/)
   })
 
+  it('as abas de projeto podem ser reordenadas (arrastar ou Mover no menu) e a ordem vale para os itens do menu', () => {
+    const tabs = read('src/components/ide/IDEProjectTabs.tsx')
+    expect(tabs).toContain('draggable')
+    expect(tabs).toContain('onDragStart')
+    expect(tabs).toContain('onDrop')
+    expect(tabs).toContain('moveStep(order, menu.key')
+    expect(provider).toContain('reorderKeys(order, from, to, side)')
+    expect(read('src/components/ide/IDEModal.tsx')).toContain('onReorder={onReorderProjectTab}')
+  })
+
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
     expect(provider).toMatch(/setTitle\(`IDE Local - \$\{target\.name\} - MetaBuilder PRO`\)/)
     const cap = JSON.parse(read('src-tauri/capabilities/default.json'))

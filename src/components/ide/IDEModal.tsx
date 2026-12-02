@@ -53,6 +53,8 @@ export interface IDEModalProps {
   onCloseProjectTab: (key: string) => void
   /** menu de contexto da aba de projeto: fecha várias de uma vez */
   onCloseProjectTabs: (keys: string[]) => void
+  /** arrastar uma aba de projeto (ou Mover no menu) para outra posição */
+  onReorderProjectTab: (from: string, to: string, side: 'before' | 'after') => void
   /** arquivos não salvos por projeto/workspace (id): a marca do combo */
   dirtyByTarget: Record<string, number>
   /** pasta cujo Sync local já está pronto */
@@ -90,6 +92,7 @@ export function IDEModal({
   onSelectProjectTab,
   onCloseProjectTab,
   onCloseProjectTabs,
+  onReorderProjectTab,
   dirtyByTarget,
   syncReadyFolder,
   fs,
@@ -163,6 +166,7 @@ export function IDEModal({
             onSelect={onSelectProjectTab}
             onClose={onCloseProjectTab}
             onCloseMany={onCloseProjectTabs}
+            onReorder={onReorderProjectTab}
           />
           <IDEHeader
             key={`${target.type}:${target.id}`}

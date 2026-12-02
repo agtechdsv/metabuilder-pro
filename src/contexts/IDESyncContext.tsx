@@ -22,7 +22,7 @@ import { folderKeyOf } from '@/utils/folderKey'
 import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/projectIdentity'
 import { askChoice, askDialog } from '@/utils/askDialog'
 import { planSwitch } from '@/lib/ideTargets'
-import { nextAfterClose } from '@/lib/ideTabSets'
+import { nextAfterClose, reorderKeys } from '@/lib/ideTabSets'
 import { anyRunning, opsOf } from '@/lib/ideOps'
 import { BACKUP_DEBOUNCE_MS, backupToSession } from '@/lib/sessionBackup'
 import { clearSessionBackup, readSessionBackup, writeSessionBackup } from '@/utils/sessionBackupIO'
@@ -830,6 +830,11 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
             onSelectProjectTab={key => { const item = openTargets.find(x => sessionKey(x) === key); if (item) void requestSwitchTarget(item) }}
             onCloseProjectTab={key => { void closeProjectTab(key) }}
             onCloseProjectTabs={keys => { void closeProjectTabs(keys) }}
+            onReorderProjectTab={(from, to, side) => setOpenTargets(list => {
+              const order = list.map(x => sessionKey(x))
+              const next = reorderKeys(order, from, to, side)
+              return next === order ? list : next.map(k => list.find(x => sessionKey(x) === k)!)
+            })}
             dirtyByTarget={dirtyByTarget}
             syncReadyFolder={syncReadyFolder}
             fs={fsState}

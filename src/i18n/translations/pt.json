@@ -6062,6 +6062,8 @@
     "busy_push": "Enviando (push) em segundo plano...",
     "busy_pull": "Atualizando (pull) em segundo plano...",
     "busy_close": "Estes projetos têm uma sincronização, um push ou um pull em andamento. Fechar agora interromperia a operação. Espere terminar:",
+    "menu_move_left": "Mover para a Esquerda",
+    "menu_move_right": "Mover para a Direita",
     "dirty_hint": "Arquivos com alterações não salvas"
   },
   "ide_folder": {

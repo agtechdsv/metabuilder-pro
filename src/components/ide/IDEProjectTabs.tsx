@@ -3,7 +3,7 @@
 import React, { useState } from 'react'
 import { Building2, GitMerge, Layers, Loader2, X } from 'lucide-react'
 import { useI18n } from '@/i18n/I18nContext'
-import { keysToClose, type CloseKind } from '@/lib/ideTabSets'
+import { keysToClose, moveStep, type CloseKind } from '@/lib/ideTabSets'
 
 export interface ProjectTabItem {
   key: string
@@ -25,14 +25,19 @@ export interface ProjectTabItem {
  * abas e o texto não salvo, prontos para voltar. Só aparece com dois ou mais projetos abertos.
  * Como nas abas de arquivo: botão do meio fecha a aba e o botão direito abre o menu (Fechar, Todos, Salvos, à Direita, à Esquerda, Outros).
  */
-export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany }: {
+export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany, onReorder }: {
   items: ProjectTabItem[]
   onSelect: (key: string) => void
   onClose: (key: string) => void
   onCloseMany: (keys: string[]) => void
+  /** arrastou `from` para antes/depois de `to` (ou usou "Mover para a Esquerda/Direita" do menu) */
+  onReorder: (from: string, to: string, side: 'before' | 'after') => void
 }) {
   const { t } = useI18n()
   const [menu, setMenu] = useState<{ x: number; y: number; key: string } | null>(null)
+  // arrastar e soltar: a aba que está sendo arrastada e onde ela cairia (o traço azul mostra o lado)
+  const [dragKey, setDragKey] = useState<string | null>(null)
+  const [drop, setDrop] = useState<{ key: string; side: 'before' | 'after' } | null>(null)
   if (items.length < 2) return null
 
   const busyLabel = (b: 'sync' | 'push' | 'pull') =>
@@ -60,11 +65,28 @@ export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany }: {
               key={it.key}
               role="tab"
               aria-selected={it.active}
+              draggable
+              onDragStart={e => { setDragKey(it.key); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.key) }}
+              onDragEnd={() => { setDragKey(null); setDrop(null) }}
+              onDragOver={e => {
+                if (!dragKey || dragKey === it.key) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                const r = e.currentTarget.getBoundingClientRect()
+                const side = e.clientX < r.left + r.width / 2 ? 'before' : 'after'
+                if (drop?.key !== it.key || drop.side !== side) setDrop({ key: it.key, side })
+              }}
+              onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(d => (d?.key === it.key ? null : d)) }}
+              onDrop={e => {
+                e.preventDefault()
+                if (dragKey && drop && drop.key === it.key) onReorder(dragKey, it.key, drop.side)
+                setDragKey(null); setDrop(null)
+              }}
               // botão do meio fecha a aba (como nas abas de arquivo); no mouse down evita o "rolar com o botão do meio" do navegador
               onMouseDown={e => { if (e.button === 1) e.preventDefault() }}
               onAuxClick={e => { if (e.button === 1) { e.preventDefault(); onClose(it.key) } }}
               onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, key: it.key }) }}
-              className={`group flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-t-lg border border-b-0 text-xs max-w-[240px] shrink-0 ${it.active ? 'bg-[#1a1b1e] border-neutral-700 text-white' : 'bg-transparent border-transparent text-neutral-400 hover:text-white hover:bg-neutral-800/60'}`}
+              className={`group flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-t-lg border border-b-0 text-xs max-w-[240px] shrink-0 ${it.active ? 'bg-[#1a1b1e] border-neutral-700 text-white' : 'bg-transparent border-transparent text-neutral-400 hover:text-white hover:bg-neutral-800/60'} ${dragKey === it.key ? 'opacity-40' : ''} ${drop?.key === it.key ? (drop.side === 'before' ? 'shadow-[inset_3px_0_0_0_#6366f1]' : 'shadow-[inset_-3px_0_0_0_#6366f1]') : ''}`}
             >
               <button type="button" onClick={() => onSelect(it.key)} className="flex items-center gap-1.5 min-w-0" title={it.folder ? `${it.name} · ${it.folder}` : it.name}>
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -103,6 +125,25 @@ export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany }: {
       {menu && (
         <div className="fixed inset-0 z-[100000]" onClick={() => setMenu(null)} onContextMenu={e => { e.preventDefault(); setMenu(null) }} data-testid="ide-project-tab-menu">
           <div className="absolute bg-[#1e1e1e] border border-neutral-700 rounded-lg shadow-2xl py-1 min-w-[190px] overflow-hidden" style={{ top: menu.y, left: menu.x }} onClick={e => e.stopPropagation()}>
+            {(['left', 'right'] as const).map(dir => {
+              const canMove = moveStep(order, menu.key, dir === 'left' ? -1 : 1) !== order
+              return (
+                <button
+                  key={`move-${dir}`}
+                  type="button"
+                  disabled={!canMove}
+                  onClick={() => {
+                    const to = order[order.indexOf(menu.key) + (dir === 'left' ? -1 : 1)]
+                    setMenu(null)
+                    if (to) onReorder(menu.key, to, dir === 'left' ? 'before' : 'after')
+                  }}
+                  className="flex items-center w-full px-4 py-2 hover:bg-neutral-700/60 text-neutral-200 transition-colors text-sm text-left disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                >
+                  {dir === 'left' ? t('ide_session.menu_move_left', 'Mover para a Esquerda') : t('ide_session.menu_move_right', 'Mover para a Direita')}
+                </button>
+              )
+            })}
+            <div className="border-t border-neutral-700 my-1" />
             {entries.map(en => {
               const keys = keysToClose(en.kind, order, menu.key, isDirty)
               return (
