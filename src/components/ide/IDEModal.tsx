@@ -44,6 +44,8 @@ export interface IDEModalProps {
   handleResetProjectToCleanState: () => Promise<void>
   /** troca para outra pasta do mesmo projeto */
   onSwitchFolder: (name: string) => void | Promise<void>
+  /** troca para outro projeto/workspace (combo do cabeçalho); quem recebe decide bloqueios e avisos */
+  onSwitchTarget: (next: { type: 'project' | 'workspace'; id: string; name: string; slug: string }) => void | Promise<void>
   /** pasta cujo Sync local já está pronto */
   syncReadyFolder: string
   fs: ReturnType<typeof useIDEFileSystem>
@@ -74,6 +76,7 @@ export function IDEModal({
   handleMonacoBeforeMount,
   handleResetProjectToCleanState,
   onSwitchFolder,
+  onSwitchTarget,
   syncReadyFolder,
   fs,
   fileOps,
@@ -164,6 +167,7 @@ export function IDEModal({
             setShowGitSettings={git.setShowGitSettings}
             onDelivery={() => setShowDelivery(true)}
             onSwitchFolder={onSwitchFolder}
+            onSwitchTarget={onSwitchTarget}
             syncReadyFolder={syncReadyFolder}
             onResetProject={handleResetProjectToCleanState}
             deliveryReady={deliveryReady}

@@ -45,11 +45,13 @@ export function AskDialogHost() {
           </div>
         </div>
         <div className="flex items-center justify-end gap-3 px-5 py-5">
-          <button onClick={() => answer(false)} className="px-4 py-2 text-sm font-semibold text-neutral-500 hover:text-neutral-900 [html:not(.light)_&]:text-neutral-400 [html:not(.light)_&]:hover:text-white">
-            {options.cancelLabel || t('common.cancel', 'Cancelar')}
-          </button>
+          {!options.hideCancel && (
+            <button onClick={() => answer(false)} className="px-4 py-2 text-sm font-semibold text-neutral-500 hover:text-neutral-900 [html:not(.light)_&]:text-neutral-400 [html:not(.light)_&]:hover:text-white">
+              {options.cancelLabel || t('common.cancel', 'Cancelar')}
+            </button>
+          )}
           <button ref={okRef} onClick={() => answer(true)}
-            className={`px-5 py-2 rounded-lg text-sm font-bold text-white ${danger ? 'bg-red-600 hover:bg-red-500' : 'bg-indigo-600 hover:bg-indigo-500'}`}>
+            className={`px-5 py-2 rounded-lg text-sm font-bold text-white ${danger && !options.hideCancel ? 'bg-red-600 hover:bg-red-500' : 'bg-indigo-600 hover:bg-indigo-500'}`}>
             {options.okLabel || t('common.ok', 'OK')}
           </button>
         </div>

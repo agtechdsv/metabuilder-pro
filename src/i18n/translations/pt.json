@@ -6009,6 +6009,27 @@
     "name_hint_folder": "Você escolhe a pasta base e a entrega vai para a subpasta {name}, o mesmo nome da pasta do Sincronizar (criada se não existir).",
     "pick_base": "Selecionar pasta base"
   },
+  "ide_switch": {
+    "title": "Trocar de projeto ou workspace sem fechar a IDE Local",
+    "search": "Buscar projeto ou workspace...",
+    "loading": "Carregando...",
+    "failed": "Não foi possível carregar a lista. Tente de novo.",
+    "empty": "Nada encontrado.",
+    "synced": "Sincronizado neste computador",
+    "not_synced": "Ainda não sincronizado: abre vazio, pronto para Sincronizar",
+    "legend_synced": "sincronizado neste computador",
+    "legend_cloud": "ainda não sincronizado",
+    "block_title": "Não é possível trocar agora",
+    "block_merge": "Há um merge pendente em {name}. Confirme o merge ou descarte a sincronização antes de trocar de projeto.",
+    "block_busy": "Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.",
+    "block_ok": "Entendi",
+    "confirm_title": "Trocar de projeto",
+    "confirm_body": "Trocar para {next}?",
+    "warn_unsaved": "{n} arquivo(s) com alterações não salvas serão descartados.",
+    "warn_server": "O servidor de {name} será parado.",
+    "confirm_ok": "Trocar",
+    "confirm_cancel": "Cancelar"
+  },
   "ide_folder": {
     "title": "Pasta do projeto em uso",
     "message": "A pasta deste projeto neste computador foi criada pelo login {email}. Para trabalhar sem misturar com o código dele, use a sua própria pasta. Ela é só sua, com histórico e alterações próprios.",

@@ -7,6 +7,8 @@ export interface AskOptions {
   kind?: 'info' | 'warning' | 'error'
   okLabel?: string
   cancelLabel?: string
+  /** só um botão (aviso que bloqueia uma ação): sem "Cancelar" */
+  hideCancel?: boolean
 }
 
 export interface AskRequest {

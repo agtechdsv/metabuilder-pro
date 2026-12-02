@@ -180,6 +180,33 @@ export async function renameProjectFolder(from: string, to: string, projectId: s
   } catch { return false }
 }
 
+/**
+ * Quais projetos e workspaces já têm pasta COM CÓDIGO neste computador (uma leitura só da pasta base). Pasta que só tem os arquivos de trabalho da IDE
+ * (.git, .gitignore, .metabuilder) não conta: a IDE a cria ao abrir, antes de sincronizar. `ids` vem do marcador da pasta; `slugs` cobre a pasta antiga,
+ * sem marcador, que tem o nome do slug.
+ */
+export async function scanSyncedFolders(): Promise<{ ids: Set<string>; slugs: Set<string> }> {
+  const ids = new Set<string>()
+  const slugs = new Set<string>()
+  try {
+    const { readDir } = await import('@tauri-apps/plugin-fs')
+    const { join } = await import('@tauri-apps/api/path')
+    const base = await baseFolderPath()
+    for (const e of await readDir(base)) {
+      if (!e.isDirectory) continue
+      const dir = await join(base, e.name)
+      try {
+        const stack = stackOfEntries((await readDir(dir)).map(x => x.name))
+        if (stack === 'vazia') continue
+        const marker = await lerMarcador(dir)
+        if (marker) ids.add(marker.projectId)
+        else slugs.add(e.name.toLowerCase())
+      } catch { /* pasta ilegível: não conta */ }
+    }
+  } catch { /* fora do desktop ou sem pasta base: nada sincronizado */ }
+  return { ids, slugs }
+}
+
 /** De quem é a pasta com esse nome (livre se não existe). */
 export async function folderOwner(folderName: string, projectId: string, slug: string): Promise<Dono> {
   try {

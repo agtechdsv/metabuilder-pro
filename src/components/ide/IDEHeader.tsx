@@ -16,6 +16,7 @@ import { createClient } from '@/utils/supabase/client'
 import type { SyncExtra } from '@/contexts/ide/useIDEGit'
 import { IdeThemeLanguage } from './IdeThemeLanguage'
 import { IDEFolderSwitcher, NewFolderDialog, StackMismatchDialog } from './IDEFolderSwitcher'
+import { IDETargetSwitcher } from './IDETargetSwitcher'
 import { askDialog } from '@/utils/askDialog'
 import { useToast } from '@/components/ui/Toast'
 import { folderKeyOf } from '@/utils/folderKey'
@@ -55,6 +56,8 @@ export interface IDEHeaderProps {
   onDelivery: () => void
   /** troca para outra pasta do mesmo projeto (uma por pilha, uma cópia de teste...) */
   onSwitchFolder: (name: string) => void | Promise<void>
+  /** combo de projetos e workspaces do usuário: troca de alvo sem fechar a IDE */
+  onSwitchTarget?: (next: { type: 'project' | 'workspace'; id: string; name: string; slug: string }) => void | Promise<void>
   /** pasta cujo Sync local já está pronto: a sincronização que espera uma troca de pasta segue quando bate com a aberta */
   syncReadyFolder: string
   /** apaga os arquivos e o histórico Git local da pasta atual */
@@ -715,6 +718,7 @@ export function IDEHeader({
   setShowGitSettings,
   onDelivery,
   onSwitchFolder,
+  onSwitchTarget,
   syncReadyFolder,
   onResetProject,
   deliveryReady,
@@ -897,9 +901,13 @@ export function IDEHeader({
           <span className="text-sm font-bold text-white leading-tight">
             {t('workspace_components.ide_local.title', 'IDE Local')}
           </span>
-          <span className="text-xs text-neutral-500">
-            {target.type === 'workspace' ? t('workspace_components.ide_local.workspace_label', 'Workspace') : t('workspace_components.ide_local.project_label', 'Projeto')}: {target.name}
-          </span>
+          {onSwitchTarget ? (
+            <IDETargetSwitcher target={target} onSwitch={next => { void onSwitchTarget(next) }} />
+          ) : (
+            <span className="text-xs text-neutral-500">
+              {target.type === 'workspace' ? t('workspace_components.ide_local.workspace_label', 'Workspace') : t('workspace_components.ide_local.project_label', 'Projeto')}: {target.name}
+            </span>
+          )}
         </div>
       </div>
 

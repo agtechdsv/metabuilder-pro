@@ -20,6 +20,8 @@ import { BaseDirectory } from '@tauri-apps/api/path'
 import { IDEModal } from '@/components/ide/IDEModal'
 import { folderKeyOf } from '@/utils/folderKey'
 import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/projectIdentity'
+import { askDialog } from '@/utils/askDialog'
+import { planSwitch } from '@/lib/ideTargets'
 import { ensureFolder, setPickedFolder, writeProjectMarker } from '@/utils/projectFolders'
 
 export interface IDETarget {
@@ -467,6 +469,60 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  /**
+   * Combo do cabeçalho: troca de projeto/workspace sem fechar a IDE. Merge pendente ou operação em andamento BLOQUEIA (com aviso); arquivos não
+   * salvos e/ou servidor rodando pedem confirmação (o servidor do projeto de antes é parado); o resto troca direto.
+   */
+  const requestSwitchTarget = async (next: IDETarget) => {
+    if (!target) { await openIDEHere(next, { detached: isDetached }); return }
+    const dirty = tabsState.openFiles.filter(p => tabsState.isDirty(p))
+    const plan = planSwitch({
+      sameTarget: next.type === target.type && next.id === target.id,
+      mergePending: gitState.sandboxMode,
+      busy: gitState.isSyncing || gitState.isCommitting || gitState.isPushing || gitState.isPulling || gitState.isConfirming || gitState.isDiscarding,
+      unsavedCount: dirty.length,
+      serverRunning: !!(serverState.devProcess || serverState.springProcess),
+    })
+    if (plan.kind === 'noop') return
+    if (plan.kind === 'block') {
+      await askDialog(
+        plan.reason === 'merge'
+          ? t('ide_switch.block_merge', 'Há um merge pendente em {name}. Confirme o merge ou descarte a sincronização antes de trocar de projeto.').replace('{name}', target.name)
+          : t('ide_switch.block_busy', 'Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.').replace('{name}', target.name),
+        { title: t('ide_switch.block_title', 'Não é possível trocar agora'), kind: 'warning', okLabel: t('ide_switch.block_ok', 'Entendi'), hideCancel: true },
+      )
+      return
+    }
+    if (plan.kind === 'confirm') {
+      const lines: string[] = []
+      if (plan.warnings.includes('unsaved')) lines.push(`• ${t('ide_switch.warn_unsaved', '{n} arquivo(s) com alterações não salvas serão descartados.').replace('{n}', String(dirty.length))}`)
+      if (plan.warnings.includes('server')) lines.push(`• ${t('ide_switch.warn_server', 'O servidor de {name} será parado.').replace('{name}', target.name)}`)
+      const ok = await askDialog(
+        `${t('ide_switch.confirm_body', 'Trocar para {next}?').replace('{next}', next.name)}\n\n${lines.join('\n')}`,
+        { title: t('ide_switch.confirm_title', 'Trocar de projeto'), kind: 'warning', okLabel: t('ide_switch.confirm_ok', 'Trocar'), cancelLabel: t('ide_switch.confirm_cancel', 'Cancelar') },
+      )
+      if (!ok) return
+    }
+    // para o servidor do projeto de antes (o kill de cada um já pede ao desktop para encerrar o processo)
+    if (serverState.devProcess) {
+      try { await serverState.devProcess.kill() } catch { /* já parado */ }
+      serverState.setDevProcess(null)
+    }
+    if (serverState.springProcess) {
+      try { await serverState.springProcess.kill() } catch { /* já parado */ }
+      serverState.setSpringProcess(null)
+    }
+    await openIDEHere(next, { detached: isDetached })
+  }
+
+  // A barra de título da janela própria acompanha o projeto aberto (antes ficava com o nome do primeiro)
+  useEffect(() => {
+    if (!isDetached || !target) return
+    import('@tauri-apps/api/webviewWindow')
+      .then(({ getCurrentWebviewWindow }) => getCurrentWebviewWindow().setTitle(`IDE Local - ${target.name} - MetaBuilder PRO`))
+      .catch(() => {})
+  }, [isDetached, target?.id, target?.name])
+
   return (
     <IDESyncContext.Provider value={{ openIDE, openIDEHere }}>
       {children}
@@ -492,6 +548,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
             handleMonacoBeforeMount={handleMonacoBeforeMount}
             handleResetProjectToCleanState={handleResetProjectToCleanState}
             onSwitchFolder={switchFolder}
+            onSwitchTarget={requestSwitchTarget}
             syncReadyFolder={syncReadyFolder}
             fs={fsState}
             fileOps={fileOps}

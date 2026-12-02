@@ -6098,6 +6098,27 @@
     "name_hint_folder": "Usted elige la carpeta base y la entrega va a la subcarpeta {name}, el mismo nombre de la carpeta de Sincronizar (se crea si no existe).",
     "pick_base": "Seleccionar carpeta base"
   },
+  "ide_switch": {
+    "title": "Cambiar de proyecto o workspace sin cerrar la IDE Local",
+    "search": "Buscar proyecto o workspace...",
+    "loading": "Cargando...",
+    "failed": "No se pudo cargar la lista. Inténtelo de nuevo.",
+    "empty": "No se encontró nada.",
+    "synced": "Sincronizado en este equipo",
+    "not_synced": "Aún no sincronizado: se abre vacío, listo para Sincronizar",
+    "legend_synced": "sincronizado en este equipo",
+    "legend_cloud": "aún no sincronizado",
+    "block_title": "No se puede cambiar ahora",
+    "block_merge": "Hay un merge pendiente en {name}. Confirme el merge o descarte la sincronización antes de cambiar de proyecto.",
+    "block_busy": "Hay una operación en curso en {name} (sincronización, commit, push, pull o descarte). Espere a que termine para cambiar de proyecto.",
+    "block_ok": "Entendido",
+    "confirm_title": "Cambiar de proyecto",
+    "confirm_body": "¿Cambiar a {next}?",
+    "warn_unsaved": "{n} archivo(s) con cambios sin guardar se descartarán.",
+    "warn_server": "El servidor de {name} se detendrá.",
+    "confirm_ok": "Cambiar",
+    "confirm_cancel": "Cancelar"
+  },
   "ide_folder": {
     "title": "Carpeta del proyecto en uso",
     "message": "La carpeta de este proyecto en este equipo fue creada por el login {email}. Para trabajar sin mezclar con su código, use su propia carpeta. Es solo suya, con historial y cambios propios.",
