@@ -48,7 +48,7 @@ export interface IDEModalProps {
   /** troca para outro projeto/workspace (combo do cabeçalho); quem recebe decide bloqueios e avisos */
   onSwitchTarget: (next: { type: 'project' | 'workspace'; id: string; name: string; slug: string }) => void | Promise<void>
   /** faixa de abas: projetos abertos nesta janela (a faixa só aparece com dois ou mais) */
-  projectTabs: Array<{ key: string; target: { type: 'project' | 'workspace' }; name: string; folder: string; dirty: number; merge: boolean; active: boolean }>
+  projectTabs: Array<{ key: string; target: { type: 'project' | 'workspace' }; name: string; folder: string; dirty: number; merge: boolean; busy: 'sync' | 'push' | 'pull' | ''; active: boolean }>
   onSelectProjectTab: (key: string) => void
   onCloseProjectTab: (key: string) => void
   /** menu de contexto da aba de projeto: fecha várias de uma vez */
@@ -159,7 +159,7 @@ export function IDEModal({
               janelas da Sincronização). Sem isso a Sincronização do Vendas ORA vinha com o que estava escolhido no Vendas PG. A pasta NÃO entra na chave:
               trocar de pasta do mesmo projeto precisa manter o cabeçalho (a Sincronização continua sozinha depois da troca). */}
           <IDEProjectTabs
-            items={projectTabs.map(p => ({ key: p.key, name: p.name, type: p.target.type, folder: p.folder, dirty: p.dirty, merge: p.merge, active: p.active }))}
+            items={projectTabs.map(p => ({ key: p.key, name: p.name, type: p.target.type, folder: p.folder, dirty: p.dirty, merge: p.merge, busy: p.busy, active: p.active }))}
             onSelect={onSelectProjectTab}
             onClose={onCloseProjectTab}
             onCloseMany={onCloseProjectTabs}

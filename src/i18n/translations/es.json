@@ -6109,7 +6109,7 @@
     "legend_synced": "sincronizado en este equipo",
     "legend_cloud": "aún no sincronizado",
     "block_title": "No se puede cambiar ahora",
-    "block_busy": "Hay una operación en curso en {name} (sincronización, commit, push, pull o descarte). Espere a que termine para cambiar de proyecto.",
+    "block_busy": "Hay un commit, una confirmación de merge o un descarte en curso en {name}. Espere a que termine para cambiar de proyecto.",
     "block_ok": "Entendido",
     "confirm_title": "Cambiar de proyecto",
     "confirm_body": "¿Cambiar a {next}?",
@@ -6147,6 +6147,10 @@
     "menu_close_left": "Cerrar Todos a la Izquierda",
     "menu_close_others": "Cerrar Otros",
     "close_many_title": "Cerrar proyectos",
+    "busy_sync": "Sincronizando en segundo plano...",
+    "busy_push": "Enviando (push) en segundo plano...",
+    "busy_pull": "Actualizando (pull) en segundo plano...",
+    "busy_close": "Estos proyectos tienen una sincronización, un push o un pull en curso. Cerrar ahora interrumpiría la operación. Espere a que termine:",
     "dirty_hint": "Archivos con cambios sin guardar"
   },
   "ide_folder": {

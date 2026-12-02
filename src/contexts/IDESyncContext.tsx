@@ -23,6 +23,7 @@ import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/proje
 import { askChoice, askDialog } from '@/utils/askDialog'
 import { planSwitch } from '@/lib/ideTargets'
 import { nextAfterClose } from '@/lib/ideTabSets'
+import { anyRunning, opsOf } from '@/lib/ideOps'
 import { BACKUP_DEBOUNCE_MS, backupToSession } from '@/lib/sessionBackup'
 import { clearSessionBackup, readSessionBackup, writeSessionBackup } from '@/utils/sessionBackupIO'
 import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, planSessionSave, sessionChars, sessionKey, SESSION_SOFT_LIMIT_CHARS, type IdeSession } from '@/lib/ideSession'
@@ -95,7 +96,9 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     fileContents: tabsState.fileContents,
     setDiffActiveFile: tabsState.setDiffActiveFile,
     setDiffOriginalContent: tabsState.setDiffOriginalContent,
-    setDiffLocalContent: tabsState.setDiffLocalContent
+    setDiffLocalContent: tabsState.setDiffLocalContent,
+    // sincronização que terminou num projeto que não está na tela: o selo "merge pendente" da aba dele acompanha o resultado
+    onBackgroundResult: (key, result) => setBackgroundMerge(m => ({ ...m, [key]: result.mergePending })),
   })
 
   const fileOps = useIDEFileOperations({
@@ -328,7 +331,8 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
         const config = await configManager.getConfig()
         const sandboxBranch = config.branchSandbox || 'sync-sandbox'
 
-        gitState.setSandboxMode(currentBranch === sandboxBranch)
+        // com sincronização/push/pull deste projeto ainda em andamento a branch pode estar no meio do caminho (sandbox transitório): quem manda é o fim da operação
+        if (!gitState.isBusyKey(sessionKey(target))) gitState.setSandboxMode(currentBranch === sandboxBranch)
         await fsState.loadFileTree()
        } finally {
         setSyncReadyFolder(folder)
@@ -517,13 +521,14 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     const plan = planSwitch({
       // o combo não sabe a pasta (resolve ao abrir); a faixa de abas manda a pasta e distingue duas pastas do mesmo projeto
       sameTarget: next.type === target.type && next.id === target.id && (!next.folderKey || folderKeyOf(next) === folderKeyOf(target)),
-      busy: gitState.isSyncing || gitState.isCommitting || gitState.isPushing || gitState.isPulling || gitState.isConfirming || gitState.isDiscarding,
+      // sincronizar, push e pull NÃO bloqueiam (continuam em segundo plano); commit, confirmação de merge e descarte usam janelas e estado da tela
+      busy: gitState.isCommitting || gitState.isConfirming || gitState.isDiscarding,
       serverRunning: !!(serverState.devProcess || serverState.springProcess),
     })
     if (plan.kind === 'noop') return false
     if (plan.kind === 'block') {
       await askDialog(
-        t('ide_switch.block_busy', 'Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.').replace('{name}', target.name),
+        t('ide_switch.block_busy', 'Há um commit, uma confirmação de merge ou um descarte em andamento em {name}. Espere terminar para trocar de projeto.').replace('{name}', target.name),
         { title: t('ide_switch.block_title', 'Não é possível trocar agora'), kind: 'warning', okLabel: t('ide_switch.block_ok', 'Entendi'), hideCancel: true },
       )
       return false
@@ -689,6 +694,17 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   /** ✕ da aba de projeto: fecha o projeto da faixa (pergunta se há texto não salvo). Fechar o último fecha a IDE. */
   const closeProjectTab = (key: string) => closeProjectTabs([key])
 
+  /** Algum destes projetos tem sincronização, push ou pull em andamento? Avisa quais e devolve true (quem chama NÃO fecha nada). */
+  const blockIfRunning = async (items: IDETarget[]): Promise<boolean> => {
+    const busy = items.filter(x => anyRunning(gitState.running, [sessionKey(x)]))
+    if (busy.length === 0) return false
+    await askDialog(
+      `${t('ide_session.busy_close', 'Estes projetos têm uma sincronização, um push ou um pull em andamento. Fechar agora interromperia a operação. Espere terminar:')}\n\n${busy.map(x => `• ${x.name}`).join('\n')}`,
+      { title: t('ide_switch.block_title', 'Não é possível trocar agora'), kind: 'warning', okLabel: t('ide_switch.block_ok', 'Entendi'), hideCancel: true },
+    )
+    return true
+  }
+
   /**
    * Fecha várias abas de projeto de uma vez (menu de contexto: Fechar Todos, Salvos, à Direita, à Esquerda, Outros). Um aviso só para todas as que têm
    * texto não salvo (Salvar e fechar / Fechar e descartar / Cancelar). Se alguma não puder ser salva, NADA é fechado. Fechar a que está ativa leva à
@@ -697,6 +713,8 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   const closeProjectTabs = async (keys: string[]) => {
     const items = openTargets.filter(x => keys.includes(sessionKey(x)))
     if (items.length === 0) return
+    // fechar no meio de uma sincronização, push ou pull interromperia a operação: espera terminar
+    if (await blockIfRunning(items)) return
     const lines = items.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(l => l.n > 0)
     if (lines.length > 0) {
       const message = items.length === 1
@@ -751,6 +769,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
 
   /** Fechar a IDE: avisa se QUALQUER projeto aberto tem texto não salvo (não só o que está na tela). */
   const requestCloseIDE = async () => {
+    if (await blockIfRunning(openTargets)) return
     const lines = openTargets.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(x => x.n > 0)
     if (lines.length > 0) {
       const choice = await askSaveOrDiscard(
@@ -807,7 +826,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
             handleResetProjectToCleanState={handleResetProjectToCleanState}
             onSwitchFolder={switchFolder}
             onSwitchTarget={async next => { await requestSwitchTarget(next) }}
-            projectTabs={openTargets.map(x => ({ key: sessionKey(x), target: x, name: x.name, folder: folderKeyOf(x) !== x.slug ? folderKeyOf(x) : '', dirty: dirtyOf(sessionKey(x)), merge: mergeOf(sessionKey(x)), active: !!target && sessionKey(target) === sessionKey(x) }))}
+            projectTabs={openTargets.map(x => ({ key: sessionKey(x), target: x, name: x.name, folder: folderKeyOf(x) !== x.slug ? folderKeyOf(x) : '', dirty: dirtyOf(sessionKey(x)), merge: mergeOf(sessionKey(x)), busy: opsOf(gitState.running, sessionKey(x))[0] || '', active: !!target && sessionKey(target) === sessionKey(x) }))}
             onSelectProjectTab={key => { const item = openTargets.find(x => sessionKey(x) === key); if (item) void requestSwitchTarget(item) }}
             onCloseProjectTab={key => { void closeProjectTab(key) }}
             onCloseProjectTabs={keys => { void closeProjectTabs(keys) }}

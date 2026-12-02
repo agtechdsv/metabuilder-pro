@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Building2, GitMerge, Layers, X } from 'lucide-react'
+import { Building2, GitMerge, Layers, Loader2, X } from 'lucide-react'
 import { useI18n } from '@/i18n/I18nContext'
 import { keysToClose, type CloseKind } from '@/lib/ideTabSets'
 
@@ -15,6 +15,8 @@ export interface ProjectTabItem {
   dirty: number
   /** merge pendente (sincronização esperando confirmação): o lembrete que substitui o bloqueio de trocar de projeto */
   merge: boolean
+  /** operação que continua em andamento neste projeto (sincronização, push ou pull); '' = nenhuma */
+  busy: 'sync' | 'push' | 'pull' | ''
   active: boolean
 }
 
@@ -33,6 +35,10 @@ export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany }: {
   const [menu, setMenu] = useState<{ x: number; y: number; key: string } | null>(null)
   if (items.length < 2) return null
 
+  const busyLabel = (b: 'sync' | 'push' | 'pull') =>
+    b === 'sync' ? t('ide_session.busy_sync', 'Sincronizando em segundo plano...')
+      : b === 'push' ? t('ide_session.busy_push', 'Enviando (push) em segundo plano...')
+        : t('ide_session.busy_pull', 'Atualizando (pull) em segundo plano...')
   const order = items.map(i => i.key)
   const isDirty = (k: string) => (items.find(i => i.key === k)?.dirty || 0) > 0
   const entries: Array<{ kind: CloseKind; label: string; divider?: boolean }> = [
@@ -64,6 +70,11 @@ export function IDEProjectTabs({ items, onSelect, onClose, onCloseMany }: {
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate font-semibold">{it.name}</span>
                 {it.folder && <span className="truncate font-mono text-[10px] text-neutral-500">{it.folder}</span>}
+                {it.busy && (
+                  <span className="shrink-0 flex items-center" title={busyLabel(it.busy)} data-testid="project-tab-busy">
+                    <Loader2 className="w-3 h-3 animate-spin text-indigo-400" aria-label={busyLabel(it.busy)} />
+                  </span>
+                )}
                 {it.merge && (
                   <span className="shrink-0 flex items-center gap-1 rounded bg-emerald-500/15 px-1 text-emerald-400 text-[10px] font-bold" title={t('ide_session.merge_hint', 'Há uma sincronização esperando a confirmação do merge neste projeto. Ela continua guardada na pasta dele.')}>
                     <GitMerge className="w-3 h-3" />{t('ide_session.merge_badge', 'merge pendente')}

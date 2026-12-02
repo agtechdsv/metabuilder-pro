@@ -71,6 +71,25 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(read('src/components/ide/IDEModal.tsx')).toContain('onCloseMany={onCloseProjectTabs}')
   })
 
+  it('sincronizar, push e pull continuam em segundo plano: por projeto, só atualizam a tela se o projeto ainda é o ativo', () => {
+    const git = read('src/contexts/ide/useIDEGit.ts')
+    // flags por projeto (não mais um boolean global) e operações registradas pela chave do projeto
+    expect(git).not.toMatch(/const \[isSyncing, setIsSyncing\]/)
+    expect(git).toContain("beginOp(key, 'sync')")
+    expect(git).toContain("endOp(key, 'sync')")
+    expect(git).toContain("beginOp(key, 'push')")
+    expect(git).toContain("beginOp(key, 'pull')")
+    // o resultado da sincronização só vai à tela do projeto ativo; senão avisa pelo selo da aba
+    expect(git).toContain('if (onScreen(key))')
+    expect(git).toContain('onBackgroundResult?.(key')
+    // a troca não é mais bloqueada por sincronizar/push/pull
+    expect(provider).not.toMatch(/busy: gitState\.isSyncing/)
+    expect(provider).toContain('busy: gitState.isCommitting || gitState.isConfirming || gitState.isDiscarding')
+    // fechar o projeto ou a IDE no meio de uma operação continua bloqueado
+    expect(provider).toContain('blockIfRunning(')
+    expect(read('src/components/ide/IDEProjectTabs.tsx')).toContain('data-testid="project-tab-busy"')
+  })
+
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
     expect(provider).toMatch(/setTitle\(`IDE Local - \$\{target\.name\} - MetaBuilder PRO`\)/)
     const cap = JSON.parse(read('src-tauri/capabilities/default.json'))

@@ -6020,7 +6020,7 @@
     "legend_synced": "sincronizado neste computador",
     "legend_cloud": "ainda não sincronizado",
     "block_title": "Não é possível trocar agora",
-    "block_busy": "Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.",
+    "block_busy": "Há um commit, uma confirmação de merge ou um descarte em andamento em {name}. Espere terminar para trocar de projeto.",
     "block_ok": "Entendi",
     "confirm_title": "Trocar de projeto",
     "confirm_body": "Trocar para {next}?",
@@ -6058,6 +6058,10 @@
     "menu_close_left": "Fechar Todos à Esquerda",
     "menu_close_others": "Fechar Outros",
     "close_many_title": "Fechar projetos",
+    "busy_sync": "Sincronizando em segundo plano...",
+    "busy_push": "Enviando (push) em segundo plano...",
+    "busy_pull": "Atualizando (pull) em segundo plano...",
+    "busy_close": "Estes projetos têm uma sincronização, um push ou um pull em andamento. Fechar agora interromperia a operação. Espere terminar:",
     "dirty_hint": "Arquivos com alterações não salvas"
   },
   "ide_folder": {

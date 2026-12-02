@@ -1,5 +1,7 @@
 import { folderKeyOf, projectRelDir } from '@/utils/folderKey'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { sessionKey } from '@/lib/ideSession'
+import { addOp, isOpRunning, opsOf, outcomeLeavesMerge, removeOp, syncOutcome, withProject, operationOwnsScreen, type OpKind, type RunningOps } from '@/lib/ideOps'
 import { createClient } from '@/utils/supabase/client'
 import { LocalSyncManager } from '@/utils/localSyncManager'
 import { GitConfigManager } from '@/utils/gitConfigManager'
@@ -25,6 +27,8 @@ export interface UseIDEGitProps {
   setDiffActiveFile?: (path: string | null) => void
   setDiffOriginalContent?: (content: string) => void
   setDiffLocalContent?: (content: string) => void
+  /** uma operação em segundo plano terminou num projeto que NÃO está na tela: o provedor guarda o selo "merge pendente" da aba dele */
+  onBackgroundResult?: (key: string, result: { mergePending: boolean }) => void
 }
 
 export function useIDEGit({
@@ -35,13 +39,28 @@ export function useIDEGit({
   fileContents = {},
   setDiffActiveFile,
   setDiffOriginalContent,
-  setDiffLocalContent
+  setDiffLocalContent,
+  onBackgroundResult
 }: UseIDEGitProps) {
   const { toast } = useToast()
   const { t } = useI18n()
   const supabase = createClient()
 
-  const [isSyncing, setIsSyncing] = useState(false)
+  // Sincronizar, push e pull são do PROJETO onde começaram: continuam se o dev trocar de projeto (só a tela do projeto ativo é atualizada ao terminar)
+  const [running, setRunning] = useState<RunningOps>({})
+  const runningRef = useRef<RunningOps>({})
+  const activeKey = target ? sessionKey(target) : ''
+  const activeKeyRef = useRef(activeKey)
+  activeKeyRef.current = activeKey
+  const beginOp = (key: string, kind: OpKind) => { runningRef.current = addOp(runningRef.current, key, kind); setRunning(runningRef.current) }
+  const endOp = (key: string, kind: OpKind) => { runningRef.current = removeOp(runningRef.current, key, kind); setRunning(runningRef.current) }
+  /** o projeto desta operação ainda é o da tela? (consulta o valor de agora, não o do clique) */
+  const onScreen = (key: string) => operationOwnsScreen(key, activeKeyRef.current)
+  /** esta chave tem operação em andamento agora? (lê o valor mais recente, para efeitos que rodam fora de um render) */
+  const isBusyKey = (key: string) => opsOf(runningRef.current, key).length > 0
+  const isSyncing = isOpRunning(running, activeKey, 'sync')
+  const isPushing = isOpRunning(running, activeKey, 'push')
+  const isPulling = isOpRunning(running, activeKey, 'pull')
   const [isDiscarding, setIsDiscarding] = useState(false)
   const [isConfirming, setIsConfirming] = useState(false)
   const [sandboxMode, setSandboxMode] = useState(false)
@@ -56,8 +75,6 @@ export function useIDEGit({
   const [revertConfirmOid, setRevertConfirmOid] = useState<string | null>(null)
   const [isReverting, setIsReverting] = useState(false)
   const [showGitSettings, setShowGitSettings] = useState(false)
-  const [isPushing, setIsPushing] = useState(false)
-  const [isPulling, setIsPulling] = useState(false)
 
   // Advanced Commit Modal
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false)
@@ -78,7 +95,9 @@ export function useIDEGit({
   const handleSyncFromWeb = async (backendStack: string = 'nodejs', javaGroupId?: string, javaPort?: number, targetLanguage: string = 'pt', extra: SyncExtra = {}) => {
     const accessAdmin = extra.accessAdmin === true
     if (!syncManager || !target) return
-    setIsSyncing(true)
+    const key = sessionKey(target)
+    if (isOpRunning(runningRef.current, key, 'sync')) return
+    beginOp(key, 'sync')
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const token = session?.access_token || ''
@@ -123,33 +142,33 @@ export function useIDEGit({
 
       // Verifica se há alterações reais entre sandbox e local
       const diffFiles = await syncManager.getMergeDiffFiles()
-      if (diffFiles.length === 0) {
-        await syncManager.cleanUpSandbox()
-        setSandboxMode(false)
-        const { branches, currentBranch } = await syncManager.getBranches()
+      const outcome = syncOutcome(diffFiles.length, mergeResult.oid)
+      if (outcome === 'no_changes') await syncManager.cleanUpSandbox()
+
+      // A tela só é atualizada se o projeto desta sincronização ainda for o aberto; senão o resultado já está na pasta dele (a IDE relê ao voltar)
+      // e o dev é avisado pela mensagem (com o nome do projeto) e pelo selo da aba.
+      const { branches, currentBranch } = await syncManager.getBranches()
+      if (onScreen(key)) {
+        setSandboxMode(outcomeLeavesMerge(outcome))
         setBranches(branches)
         setSelectedBranch(currentBranch)
         await loadFileTree()
-        toast(t('workspace_components.ide_local.no_changes_to_merge', 'Nenhuma alteração para o merge.'), 'info')
-        return
-      }
-
-      setSandboxMode(true)
-      const { branches, currentBranch } = await syncManager.getBranches()
-      setBranches(branches)
-      setSelectedBranch(currentBranch)
-      await loadFileTree()
-
-      if (mergeResult.oid) {
-        toast(t('ide.git.merge_clean', 'Merge limpo! Nenhum conflito encontrado.'), 'success')
       } else {
-        toast(t('ide.git.merge_conflicts', 'Atenção: Conflitos encontrados. Resolva no editor antes de confirmar.'), 'info')
+        onBackgroundResult?.(key, { mergePending: outcomeLeavesMerge(outcome) })
+      }
+      const shown = onScreen(key)
+      if (outcome === 'no_changes') {
+        toast(withProject(t('workspace_components.ide_local.no_changes_to_merge', 'Nenhuma alteração para o merge.'), target.name, shown), 'info')
+      } else if (outcome === 'clean') {
+        toast(withProject(t('ide.git.merge_clean', 'Merge limpo! Nenhum conflito encontrado.'), target.name, shown), 'success')
+      } else {
+        toast(withProject(t('ide.git.merge_conflicts', 'Atenção: Conflitos encontrados. Resolva no editor antes de confirmar.'), target.name, shown), 'info')
       }
     } catch (err: any) {
       const msg = typeof err === 'string' ? err : err.message
-      toast(`${t('ide.git.sync_error', 'Erro ao sincronizar:')} ${msg}`, 'error')
+      toast(withProject(`${t('ide.git.sync_error', 'Erro ao sincronizar:')} ${msg}`, target.name, onScreen(key)), 'error')
     } finally {
-      setIsSyncing(false)
+      endOp(key, 'sync')
     }
   }
 
@@ -284,42 +303,49 @@ export function useIDEGit({
 
   const handlePushToRemote = async () => {
     if (!syncManager || !target) return
-    setIsPushing(true)
+    const key = sessionKey(target)
+    if (isOpRunning(runningRef.current, key, 'push')) return
+    beginOp(key, 'push')
+    const branch = selectedBranch
     try {
       const configManager = new GitConfigManager(folderKeyOf(target))
       const config = await configManager.getConfig()
       if (!config.remoteUrl || !config.accessToken) {
         toast('Configure a URL e o Token do GitHub nas Configurações Git primeiro.', 'error')
-        setShowGitSettings(true)
+        if (onScreen(key)) setShowGitSettings(true)
         return
       }
-      await syncManager.pushToRemote(config.remoteUrl, config.accessToken, selectedBranch)
-      toast(`Branch ${selectedBranch} enviada para o remoto com sucesso!`, 'success')
+      await syncManager.pushToRemote(config.remoteUrl, config.accessToken, branch)
+      toast(withProject(`Branch ${branch} enviada para o remoto com sucesso!`, target.name, onScreen(key)), 'success')
     } catch (err: any) {
-      toast(`Erro no Push: ${err.message}`, 'error')
+      toast(withProject(`Erro no Push: ${err.message}`, target.name, onScreen(key)), 'error')
     } finally {
-      setIsPushing(false)
+      endOp(key, 'push')
     }
   }
 
   const handlePullFromRemote = async () => {
     if (!syncManager || !target) return
-    setIsPulling(true)
+    const key = sessionKey(target)
+    if (isOpRunning(runningRef.current, key, 'pull')) return
+    beginOp(key, 'pull')
+    const branch = selectedBranch
     try {
       const configManager = new GitConfigManager(folderKeyOf(target))
       const config = await configManager.getConfig()
       if (!config.remoteUrl || !config.accessToken) {
         toast('Configure a URL e o Token do GitHub nas Configurações Git primeiro.', 'error')
-        setShowGitSettings(true)
+        if (onScreen(key)) setShowGitSettings(true)
         return
       }
-      await syncManager.pullFromRemote(config.remoteUrl, config.accessToken, selectedBranch)
-      await loadFileTree()
-      toast(`Branch ${selectedBranch} atualizada com sucesso!`, 'success')
+      await syncManager.pullFromRemote(config.remoteUrl, config.accessToken, branch)
+      // a árvore da tela só é relida se o projeto do pull ainda for o aberto (senão a IDE relê do disco ao voltar a ele)
+      if (onScreen(key)) await loadFileTree()
+      toast(withProject(`Branch ${branch} atualizada com sucesso!`, target.name, onScreen(key)), 'success')
     } catch (err: any) {
-      toast(`Erro no Pull: ${err.message}`, 'error')
+      toast(withProject(`Erro no Pull: ${err.message}`, target.name, onScreen(key)), 'error')
     } finally {
-      setIsPulling(false)
+      endOp(key, 'pull')
     }
   }
 
@@ -410,9 +436,10 @@ export function useIDEGit({
     showGitSettings,
     setShowGitSettings,
     isPushing,
-    setIsPushing,
     isPulling,
-    setIsPulling,
+    /** operações em andamento por projeto (chave = sessionKey): a faixa de abas mostra o indicador de cada um */
+    running,
+    isBusyKey,
     isCommitModalOpen,
     setIsCommitModalOpen,
     modalMode,
