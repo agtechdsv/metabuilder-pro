@@ -8,6 +8,61 @@ import { rlsAttrColumns } from '../../bi/access'
 import { modelPolicyAttrColumns } from '../layers/access'
 import { bpmPublicPaths } from '../layers/bpm'
 
+/**
+ * lib/auth-user.ts do app exportado: busca o usuário (com a senha) para o login. Fica FORA de app/actions de propósito: arquivos "use server"
+ * viram endpoints que o navegador pode chamar, e a senha/hash da tabela de login não pode sair por eles.
+ */
+function authUserLibSource(ast: AppAST, authModel: { dbTable: string; name: string; fields: Array<{ dbColumn: string }> }, emailCol: string): string {
+  const col = authModel.fields.find(f => String(f.dbColumn).toLowerCase() === emailCol.toLowerCase())?.dbColumn || emailCol
+  const table = authModel.dbTable || authModel.name
+  const head = '// ARQUIVO GERADO pelo MetaBuilder — só roda no servidor (rota de login). NÃO mover para app/actions: lá o navegador poderia chamar.\n'
+  switch (ast.dbStack) {
+    case 'supabase':
+      return head + `import { createClient } from '@/app/actions/db'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase.from('${table}').select('*').eq('${col}', email)
+  if (error) throw new Error(error.message)
+  return data || []
+}
+`
+    case 'oracle':
+      return head + `import { query } from '@/app/actions/db'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  return await query('SELECT * FROM "${table}" WHERE "${col}" = :val', { val: email })
+}
+`
+    case 'mysql':
+      return head + `import { query } from '@/app/actions/db'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  return await query('SELECT * FROM \\\`${table}\\\` WHERE \\\`${col}\\\` = ?', [email])
+}
+`
+    case 'sqlserver':
+      return head + `import { getPool } from '@/app/actions/db'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  const pool = await getPool()
+  const result = await pool.request().input('val', email).query('SELECT * FROM [${table}] WHERE [${col}] = @val')
+  return result.recordset
+}
+`
+    default: {
+      const ref = table.includes('.') ? table.split('.').map(x => '"' + x + '"').join('.') : '"' + table + '"'
+      return head + `import { query } from '@/app/actions/db'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  const res = await query('SELECT * FROM ${ref} WHERE "${col}" = $1', [email])
+  return res.rows
+}
+`
+    }
+  }
+}
+
 function toCamel(str: string): string {
   return str
     .replace(/[^a-zA-Z0-9]+(.)/g, (_m, c) => c.toUpperCase())
@@ -245,6 +300,7 @@ ${hasAccess ? `    : error === 'setup'
   const accCookie = hasAccess && ast.authConfig?.authType === 'database'
     ? `    response.cookies.set('mb_acc', JSON.stringify({ no: acc.no, ro: acc.ro }), {
       httpOnly: false,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
@@ -269,7 +325,8 @@ ${hasAccess ? `    : error === 'setup'
       ast.models.find(m => (m.name || '').toLowerCase().trim() === cleanTable)
     
     if (authModel) {
-      loginApiContent += `import { get${authModel.name}ByField } from '@/app/actions/${authModel.name.toLowerCase()}'\n`
+      loginApiContent += `import { findAuthUsers } from '@/lib/auth-user'\n`
+      files.set('lib/auth-user.ts', authUserLibSource(ast, authModel, emailCol))
       if (hashFormat === 'bcrypt') {
         loginApiContent += `import bcrypt from 'bcryptjs'\n`
       } else if (hashFormat === 'md5' || hashFormat === 'sha256') {
@@ -288,7 +345,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const rawRes: any = await get${authModel.name}ByField('${emailCol}', email)
+    const rawRes: any = await findAuthUsers(email)
     const rows = Array.isArray(rawRes) ? rawRes : (rawRes?.content ?? (rawRes ? [rawRes] : []))
     if (!rows || rows.length === 0 || !rows[0]) {
       return NextResponse.redirect(new URL('/login?error=invalid', request.url))
@@ -344,7 +401,7 @@ export async function POST(request: Request) {
         ? `try {
       isValid = await bcrypt.compare(password, dbHash)
     } catch {
-      isValid = (password === dbHash)
+      isValid = false // valor que não é um hash bcrypt válido: nunca compara a senha em texto puro
     }`
         : hashFormat === 'sha256'
         ? `const hash = crypto.createHash('sha256').update(password).digest('hex')\n    isValid = (hash.toLowerCase() === dbHash.toLowerCase())`
@@ -371,12 +428,14 @@ export async function POST(request: Request) {
 ${ATTRS_DB_BLOCK}    const response = NextResponse.redirect(new URL(redirect, request.url))
     response.cookies.set('mb_session', sessionToken, {
       httpOnly: true,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
     })
     response.cookies.set('mb_user', JSON.stringify({ email, name: userName }), {
       httpOnly: false,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
@@ -435,12 +494,14 @@ export async function POST(request: Request) {
     const response = NextResponse.redirect(new URL(redirect, request.url))
     response.cookies.set('mb_session', sessionToken, {
       httpOnly: true,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
     })
     response.cookies.set('mb_user', JSON.stringify({ email, name: userName }), {
       httpOnly: false,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
@@ -478,12 +539,14 @@ export async function POST(request: Request) {
 ${ATTRS_MANAGED_BLOCK}    const response = NextResponse.redirect(new URL(redirect, request.url))
     response.cookies.set('mb_session', sessionToken, {
       httpOnly: true,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
     })
     response.cookies.set('mb_user', JSON.stringify({ email }), {
       httpOnly: false,
+      secure: isHttps(request),
       sameSite: 'lax',
       maxAge: 60 * 60 * 24 * 7,
       path: '/',
@@ -513,12 +576,14 @@ export async function POST(request: Request) {
   const response = NextResponse.redirect(new URL(redirect, request.url))
   response.cookies.set('mb_session', sessionToken, {
     httpOnly: true,
+    secure: isHttps(request),
     sameSite: 'lax',
     maxAge: 60 * 60 * 24 * 7,
     path: '/',
   })
   response.cookies.set('mb_user', JSON.stringify({ email, name: email.split('@')[0] }), {
     httpOnly: false,
+    secure: isHttps(request),
     sameSite: 'lax',
     maxAge: 60 * 60 * 24 * 7,
     path: '/',
@@ -528,6 +593,13 @@ export async function POST(request: Request) {
 `
   }
 
+  loginApiContent += `
+/** Cookie Secure só em HTTPS (atrás de proxy/Caddy o protocolo vem em x-forwarded-proto); em http local o navegador descartaria o cookie. */
+function isHttps(request: Request): boolean {
+  const proto = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.replace(':', '')
+  return proto.split(',')[0].trim() === 'https'
+}
+`
   files.set('app/api/login/route.ts', loginApiContent)
 
   // app/api/logout/route.ts â€” limpa o cookie de sessão

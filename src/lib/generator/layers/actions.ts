@@ -46,15 +46,17 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
 
   // Gerar ações de CRUD para cada modelo
   for (const model of ast.models) {
+    // tabela de login: a coluna da senha nunca sai nas leituras (o login usa lib/auth-user.ts, que só roda no servidor)
+    const secretCols = credentialColumns(ast, model)
     let actionContent = ast.dbStack === 'supabase'
-      ? generateSupabaseActions(model, ast.models)
+      ? generateSupabaseActions(model, ast.models, secretCols)
       : ast.dbStack === 'oracle'
-        ? generateOracleActions(model, ast.models)
+        ? generateOracleActions(model, ast.models, secretCols)
         : ast.dbStack === 'mysql'
-          ? generateMysqlActions(model, ast.models)
+          ? generateMysqlActions(model, ast.models, secretCols)
           : ast.dbStack === 'sqlserver'
-            ? generateSqlServerActions(model, ast.models)
-            : generatePgActions(model, ast.models)
+            ? generateSqlServerActions(model, ast.models, secretCols)
+            : generatePgActions(model, ast.models, secretCols)
 
     // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos (antes da gestão de acesso: a conferência de acesso vai por fora)
     actionContent = applyBpmHooks(actionContent, model, ast.bpm)
@@ -482,6 +484,17 @@ const AUDIT_REF_COLUMN = /^(criado_por|atualizado_por|created_by|updated_by|usua
  * Tabelas que apontam para este modelo. `audit` = a coluna é de auditoria (criado_por/atualizado_por): ao excluir o usuário o registro que ele
  * criou deve ficar (com a referência anulada), nunca ser apagado junto. Antes, excluir um usuário apagava tudo o que ele criou ou alterou.
  */
+/** Colunas de credencial (senha/hash) do modelo, quando ele é a tabela de login do banco; vazio nos demais. */
+export function credentialColumns(ast: AppAST, model: ModelNode): string[] {
+  const ac = ast.authConfig
+  if (!ac || ac.authType !== 'database') return []
+  const last = (x: string | undefined) => (x || '').toLowerCase().trim().replace(/^.*\./, '')
+  const want = last(ac.tableName || 'usuarios')
+  if (last(model.dbTable) !== want && last(model.name) !== want) return []
+  const pc = (ac.passwordColumn || 'hash_senha').toLowerCase()
+  return model.fields.filter(f => String(f.dbColumn).toLowerCase() === pc).map(f => f.dbColumn)
+}
+
 export function getReferencingFields(model: ModelNode, allModels: ModelNode[] = []): Array<{ table: string; column: string; audit: boolean }> {
   const refs: Array<{ table: string; column: string; audit: boolean }> = []
   const modelTable = (model.dbTable || model.name).toLowerCase()
@@ -598,8 +611,21 @@ function buildSchemaRelations(allModels: ModelNode[]): SchemaRelationEdge[] {
 // ACTIONS GENERATORS
 // -----------------------------------------------------------------------------
 
-function generateParsePayloadCode(model: ModelNode, dbStack: string = 'postgres'): string {
-  const allowedColsCode = JSON.stringify(model.fields.map(f => f.dbColumn))
+/** Colunas de credencial (senha/hash) da tabela de login: nunca saem nas leituras das actions nem entram em filtros. */
+function secretSet(secretCols: string[]): Set<string> { return new Set(secretCols.map(c => c.toLowerCase())) }
+function readableFields(model: ModelNode, secretCols: string[]) {
+  const sec = secretSet(secretCols)
+  return model.fields.filter(f => !sec.has(String(f.dbColumn).toLowerCase()))
+}
+
+function generateParsePayloadCode(model: ModelNode, dbStack: string = 'postgres', secretCols: string[] = []): string {
+  const hasSecrets = secretCols.length > 0
+  // allowedColumns = o que pode ser LIDO/filtrado (sem a senha); writableColumns = o que pode ser gravado (todas)
+  const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
+  const writeSet = hasSecrets ? 'writableColumns' : 'allowedColumns'
+  const writableDecl = hasSecrets
+    ? `const writableColumns = new Set(${JSON.stringify(model.fields.map(f => f.dbColumn))})\nconst secretColumns = new Set(${JSON.stringify(secretCols)})\n`
+    : ''
   const colTypesCode = JSON.stringify(
     Object.fromEntries(model.fields.map(f => [f.dbColumn, (f.dataType || f.type || '').toLowerCase()]))
   )
@@ -607,8 +633,8 @@ function generateParsePayloadCode(model: ModelNode, dbStack: string = 'postgres'
 
   const columnResolution = isOracle
     ? `let k = rawKey
-    if (!allowedColumns.has(k)) {
-      const found = Array.from(allowedColumns).find(c => c.toLowerCase() === rawKey.toLowerCase())
+    if (!${writeSet}.has(k)) {
+      const found = Array.from(${writeSet}).find(c => c.toLowerCase() === rawKey.toLowerCase())
       if (found) {
         k = found
       } else {
@@ -616,7 +642,7 @@ function generateParsePayloadCode(model: ModelNode, dbStack: string = 'postgres'
       }
     }`
     : `const k = rawKey
-    if (!allowedColumns.has(k)) continue`
+    if (!${writeSet}.has(k)) continue`
 
   const dateBlock = isOracle
     ? `} else if (isDate && !isText) {
@@ -647,7 +673,7 @@ function generateParsePayloadCode(model: ModelNode, dbStack: string = 'postgres'
     : ''
 
   return `const allowedColumns = new Set(${allowedColsCode})
-const columnTypes: Record<string, string> = ${colTypesCode}
+${writableDecl}const columnTypes: Record<string, string> = ${colTypesCode}
 
 /** Nome de coluna vindo do navegador: só vale se for uma coluna desta tabela (nunca vai direto para o SQL). */
 function safeColumn(name: unknown): string {
@@ -672,7 +698,7 @@ function parsePayload(formData: FormData | Record<string, any>): Record<string, 
   for (const [rawKey, v] of Object.entries(rawData)) {
     if (rawKey.startsWith('$') || rawKey.startsWith('__rsc') || rawKey.startsWith('_next')) continue
     ${columnResolution}
-    if (v === '' || v === undefined) {
+${hasSecrets ? "    if (secretColumns.has(k) && (v === '' || v === null || v === undefined)) continue // senha em branco: mantém a atual\n" : ''}    if (v === '' || v === undefined) {
       clean[k] = null
     } else if (typeof v === 'string') {
       const trimmed = v.trim()
@@ -707,7 +733,7 @@ function parsePayload(formData: FormData | Record<string, any>): Record<string, 
 }`
 }
 
-function generateSupabaseActions(model: ModelNode, allModels: ModelNode[] = []) {
+function generateSupabaseActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
   const pk = model.fields.find((f: FieldNode) => f.isPrimary)?.dbColumn || 'id'
   const childRefs = getReferencingFields(model, allModels)
   const childCleanups = childRefs.map(ref => {
@@ -715,15 +741,17 @@ function generateSupabaseActions(model: ModelNode, allModels: ModelNode[] = []) 
     return `    await supabase.from('${ref.table}').delete().eq('${ref.column}', id).catch(() => {})`
   }).join('\n')
 
+  const selCols = secretCols.length > 0 ? readableFields(model, secretCols).map(f => f.dbColumn).join(',') : '*'
+
   return `'use server'
 import { createClient } from './db'
 import { revalidatePath } from 'next/cache'
 
-${generateParsePayloadCode(model)}
+${generateParsePayloadCode(model, 'postgres', secretCols)}
 
 export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
   const supabase = await createClient()
-  let q = supabase.from('${model.dbTable}').select('*').order('${pk}', { ascending: false })
+  let q = supabase.from('${model.dbTable}').select('${selCols}').order('${pk}', { ascending: false })
   if (opts?.dateField && opts.startDate) q = q.gte(opts.dateField, opts.startDate)
   if (opts?.dateField && opts.endDate) q = q.lte(opts.dateField, opts.endDate + 'T23:59:59')
   if (opts?.filters && typeof opts.filters === 'object') {
@@ -760,14 +788,14 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
 
 export async function get${model.name}ById(id: string) {
   const supabase = await createClient()
-  const { data, error } = await supabase.from('${model.dbTable}').select('*').eq('${pk}', id).single()
+  const { data, error } = await supabase.from('${model.dbTable}').select('${selCols}').eq('${pk}', id).single()
   if (error) throw new Error(error.message)
   return data
 }
 
 export async function get${model.name}ByField(field: string, value: any) {
   const supabase = await createClient()
-  const { data, error } = await supabase.from('${model.dbTable}').select('*').eq(field, value)
+  const { data, error } = await supabase.from('${model.dbTable}').select('${selCols}').eq(field, value)
   if (error) throw new Error(error.message)
   return data
 }
@@ -826,14 +854,14 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generatePgActions(model: ModelNode, allModels: ModelNode[] = []) {
+function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
   const pk = model.fields.find((f: FieldNode) => f.isPrimary)?.dbColumn || 'id'
   const tableRef = model.dbTable.includes('.')
     ? model.dbTable.split('.').map((p: string) => `"${p}"`).join('.')
     : `"${model.dbTable}"`
   const modelTableLower = (model.dbTable || model.name).toLowerCase()
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
-  const allowedColsCode = JSON.stringify(model.fields.map(f => f.dbColumn))
+  const selCols = secretCols.length > 0 ? readableFields(model, secretCols).map(f => `"${f.dbColumn}"`).join(', ') : '*'
 
   const childRefs = getReferencingFields(model, allModels)
   const childCleanups = childRefs.map(ref => {
@@ -851,7 +879,7 @@ import { query } from './db'
 import { revalidatePath } from 'next/cache'
 import { secureSelect, secureWrite, secureCustom } from './access'
 
-${generateParsePayloadCode(model)}
+${generateParsePayloadCode(model, 'postgres', secretCols)}
 
 const schemaRelations: Array<{ fromTable: string; fromCol: string; toTable: string; toCol: string }> = ${JSON.stringify(schemaRelations)}
 
@@ -940,17 +968,17 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
   const where = conditions.length > 0 ? \` WHERE \${conditions.join(' AND ')}\` : ''
   const lim = safeLimit(opts?.limit)
   const limitClause = lim ? \` LIMIT \${lim}\` : ''
-  const res = await query(await secureSelect(\`SELECT * FROM ${tableRef}\${where} ORDER BY \"${pk}\" DESC\${limitClause}\`), params)
+  const res = await query(await secureSelect(\`SELECT ${selCols} FROM ${tableRef}\${where} ORDER BY \"${pk}\" DESC\${limitClause}\`), params)
   return res.rows
 }
 
 export async function get${model.name}ById(id: string) {
-  const res = await query(await secureSelect('SELECT * FROM ${tableRef} WHERE "${pk}" = $1'), [id])
+  const res = await query(await secureSelect('SELECT ${selCols} FROM ${tableRef} WHERE "${pk}" = $1'), [id])
   return res.rows[0] || null
 }
 
 export async function get${model.name}ByField(field: string, value: any) {
-  const res = await query(await secureSelect(\`SELECT * FROM ${tableRef} WHERE \"\${safeColumn(field)}\" = $1 ORDER BY \"${pk}\" DESC\`), [value])
+  const res = await query(await secureSelect(\`SELECT ${selCols} FROM ${tableRef} WHERE \"\${safeColumn(field)}\" = $1 ORDER BY \"${pk}\" DESC\`), [value])
   return res.rows
 }
 
@@ -1017,10 +1045,10 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateOracleActions(model: ModelNode, allModels: ModelNode[] = []) {
+function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
-  const allColumns = model.fields.map(f => f.dbColumn).join(', ')
-  const allowedColsCode = JSON.stringify(model.fields.map(f => f.dbColumn))
+  const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
+  const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
   const childRefs = getReferencingFields(model, allModels)
   const childCleanups = childRefs.map(ref => {
@@ -1033,7 +1061,7 @@ import { query } from './db'
 import { revalidatePath } from 'next/cache'
 import { secureSelect, secureWrite, secureCustom } from './access'
 
-${generateParsePayloadCode(model, 'oracle')}
+${generateParsePayloadCode(model, 'oracle', secretCols)}
 
 export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
   const conditions: string[] = []
@@ -1144,10 +1172,10 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = []) {
+function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
-  const allColumns = model.fields.map(f => f.dbColumn).join(', ')
-  const allowedColsCode = JSON.stringify(model.fields.map(f => f.dbColumn))
+  const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
+  const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
   const childRefs = getReferencingFields(model, allModels)
   const childCleanups = childRefs.map(ref => {
     if (ref.audit) return `    await query('UPDATE \\\`${ref.table}\\\` SET \\\`${ref.column}\\\` = NULL WHERE \\\`${ref.column}\\\` = ?', [id]).catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
@@ -1158,7 +1186,7 @@ function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = []) {
 import { query } from './db'
 import { revalidatePath } from 'next/cache'
 
-${generateParsePayloadCode(model)}
+${generateParsePayloadCode(model, 'postgres', secretCols)}
 
 export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
   const conditions: string[] = []
@@ -1242,10 +1270,10 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = []) {
+function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
-  const allColumns = model.fields.map(f => f.dbColumn).join(', ')
-  const allowedColsCode = JSON.stringify(model.fields.map(f => f.dbColumn))
+  const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
+  const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
   const childRefs = getReferencingFields(model, allModels)
   const childCleanups = childRefs.map(ref => {
     if (ref.audit) return `    await pool.request().input('cascade_id', id).query('UPDATE [${ref.table}] SET [${ref.column}] = NULL WHERE [${ref.column}] = @cascade_id').catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
@@ -1256,7 +1284,7 @@ function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = [])
 import { getPool } from './db'
 import { revalidatePath } from 'next/cache'
 
-${generateParsePayloadCode(model)}
+${generateParsePayloadCode(model, 'postgres', secretCols)}
 
 export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
   const pool = await getPool()

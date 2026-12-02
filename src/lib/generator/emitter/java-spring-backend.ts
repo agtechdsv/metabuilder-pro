@@ -1,5 +1,5 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
-import { getReferencingFields } from '../layers/actions'
+import { credentialColumns, getReferencingFields } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { javaNeedsAccess, generateJavaAccess, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
 
@@ -569,6 +569,9 @@ function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
       `# ── OpenAPI / Swagger ──`,
       `springdoc.api-docs.path=/api-docs`,
       `springdoc.swagger-ui.path=/swagger-ui.html`,
+      `# Documentação desligada por padrão: ligue em desenvolvimento com SWAGGER_ENABLED=true (em produção ela mostraria toda a API a quem não está logado).`,
+      `springdoc.api-docs.enabled=\${SWAGGER_ENABLED:false}`,
+      `springdoc.swagger-ui.enabled=\${SWAGGER_ENABLED:false}`,
     ]),
   ]
 
@@ -871,6 +874,7 @@ function generateEntityClass(model: ModelNode, ast: AppAST, groupId: string): st
   const isComposite = hasCompositePk(model)
   const usedProps = new Set(entityFields.map(f => toCamelCase(f.dbColumn)))
 
+  const secrets = new Set(credentialColumns(ast, model).map(c => c.toLowerCase()))
   const fieldLines: string[] = []
   const isJson = (f: FieldNode) => ['json', 'jsonb'].includes(f.dataType.toLowerCase().trim())
 
@@ -887,7 +891,11 @@ function generateEntityClass(model: ModelNode, ast: AppAST, groupId: string): st
       javaTypes.add('JdbcTypeCode')
       javaTypes.add('SqlTypes')
     }
-    out.push(`    @Column(name = "${field.dbColumn}")`, `    @JsonProperty("${field.dbColumn}")`, `    private ${jt} ${camelName};`)
+    // coluna da senha da tabela de login: pode ser GRAVADA (cadastro/troca) mas nunca aparece na resposta da API
+    const jsonProp = secrets.has(field.dbColumn.toLowerCase())
+      ? `    @JsonProperty(value = "${field.dbColumn}", access = JsonProperty.Access.WRITE_ONLY)`
+      : `    @JsonProperty("${field.dbColumn}")`
+    out.push(`    @Column(name = "${field.dbColumn}")`, jsonProp, `    private ${jt} ${camelName};`)
     return out
   }
 
@@ -1145,7 +1153,41 @@ export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: s
   }
 }
 
+/** Página e ordenação seguras para o serviço: tamanho máximo e "sort" só por coluna conhecida (nunca a senha da tabela de login). */
+export function javaPageHelper(ast: AppAST, model: ModelNode): string {
+  // ordenação: só propriedades da entidade (nunca a senha); o nome pode vir como coluna do banco ou como propriedade Java
+  const svcSecrets = new Set(credentialColumns(ast, model).map(c => c.toLowerCase()))
+  const svcComposite = hasCompositePk(model)
+  const svcPk = new Set(getPkFields(model).map(f => f.dbColumn))
+  const sortMap = new Map<string, string>()
+  for (const f of model.fields) {
+    if (f.dbColumn.includes('.') || svcSecrets.has(f.dbColumn.toLowerCase())) continue
+    const prop = (svcComposite && svcPk.has(f.dbColumn) ? 'id.' : '') + toCamelCase(f.dbColumn)
+    sortMap.set(f.dbColumn, prop)
+    sortMap.set(prop, prop)
+  }
+  const sortEntries = Array.from(sortMap.entries()).map(([k, v]) => `Map.entry("${k}", "${v}")`).join(', ')
+  return `    /** Propriedades aceitas em "sort": só colunas da tabela (nunca um nome qualquer vindo do navegador, nem a senha). */
+    private static final Map<String, String> SORTABLE = Map.ofEntries(${sortEntries});
+    private static final int MAX_PAGE_SIZE = 200;
+
+    /** Página e tamanho dentro de limites seguros (o tamanho máximo evita pedir a tabela inteira de uma vez) e ordenação só por coluna conhecida. */
+    private static Pageable pageOf(int page, int size, String sort) {
+        Sort s = Sort.unsorted();
+        if (sort != null && !sort.isBlank()) {
+            String[] parts = sort.split(",");
+            String prop = SORTABLE.get(parts[0].trim());
+            if (prop != null) {
+                s = (parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())) ? Sort.by(prop).descending() : Sort.by(prop).ascending();
+            }
+        }
+        return PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE), s);
+    }
+`
+}
+
 function generateServiceClass(model: ModelNode, ast: AppAST, groupId: string, route?: RouteNode): string {
+  const pageHelper = javaPageHelper(ast, model)
   if (javaNeedsAccess(ast)) return generateGuardedServiceClass(model, ast, groupId, route)
   const pkType = getPkJavaType(model)
   const isComposite = hasCompositePk(model)
@@ -1176,27 +1218,24 @@ public class ${model.name}Service {
 
     private final ${model.name}Repository repository;
 ${cascade.fieldCode}
+${pageHelper}
     public Page<${model.name}> findAll(int page, int size, String sort) {
-        Sort s = (sort != null && !sort.isEmpty()) ? Sort.by(sort) : Sort.unsorted();
-        return repository.findAll(PageRequest.of(page, size, s));
+        return repository.findAll(pageOf(page, size, sort));
     }
 
     public Page<${model.name}> search(Map<String, String> params, int page, int size, String sort) {
-        Sort s = (sort != null && !sort.isEmpty()) ? Sort.by(sort) : Sort.unsorted();
-        Pageable pageable = PageRequest.of(page, size, s);
+        Pageable pageable = pageOf(page, size, sort);
         return repository.findAll(${model.name}Spec.fromParams(params), pageable);
     }
 
 ${(route && route.gridFields && route.gridFields.length > 0) ? `
     public Page<${model.name}ListView> findAllProjected(int page, int size, String sort) {
-        Sort s = (sort != null && !sort.isEmpty()) ? Sort.by(sort) : Sort.unsorted();
-        return repository.findAllProjectedBy(PageRequest.of(page, size, s));
+        return repository.findAllProjectedBy(pageOf(page, size, sort));
     }
 ` : ''}
 ${incomingFks.map(fk => `
     public Page<${model.name}> findBy${fk.fkCamel}(${fk.fkJavaType} id, int page, int size, String sort) {
-        Sort s = (sort != null && !sort.isEmpty()) ? Sort.by(sort) : Sort.unsorted();
-        return repository.findBy${fk.fkCamel}(id, PageRequest.of(page, size, s));
+        return repository.findBy${fk.fkCamel}(id, pageOf(page, size, sort));
     }
 `).join('')}
     public Optional<${model.name}> findById(${pkType} id) {
@@ -1569,6 +1608,8 @@ java -jar target/*.jar
 \`\`\`
 
 A API estará disponível em: **\`http://localhost:${port}\`**
+A documentação (Swagger) vem **desligada** por segurança: para vê-la em desenvolvimento suba o backend com \`SWAGGER_ENABLED=true\`.
+
 Documentação interativa Swagger UI: **\`http://localhost:${port}/swagger-ui.html\`**
 Especificação OpenAPI (JSON): **\`http://localhost:${port}/api-docs\`**
 
@@ -1646,7 +1687,9 @@ function generateSpecificationClass(model: ModelNode, ast: AppAST, groupId: stri
   // tabela inteira (a aba do departamento passava a listar, e o Salvar a reatribuir, funcionários de todos os departamentos).
   const configured = (route?.filterFields ?? []).filter(f => !f.dbColumn.includes('.'))
   const configuredCols = new Set(configured.map(f => f.dbColumn))
+  const specSecrets = new Set(credentialColumns(ast, model).map(c => c.toLowerCase()))
   const filterFields = [...configured, ...model.fields.filter(f => !f.dbColumn.includes('.') && !configuredCols.has(f.dbColumn))]
+    .filter(f => !specSecrets.has(f.dbColumn.toLowerCase()))
 
   for (const field of filterFields) {
     // o tipo do filtro segue o tipo do atributo da entidade (comparar Long com Integer falha na consulta)
@@ -1717,7 +1760,8 @@ ${predicates.join('\n')}
 // ─────────────────────────────────────────────────────────────────────────────
 
 function generateProjectionInterface(model: ModelNode, ast: AppAST, groupId: string, route: RouteNode): string {
-  const fields = route.gridFields || []
+  const projSecrets = new Set(credentialColumns(ast, model).map(c => c.toLowerCase()))
+  const fields = (route.gridFields || []).filter(f => !projSecrets.has(f.dbColumn.toLowerCase()))
   let hasPk = false
 
   const getters = fields.map(f => {

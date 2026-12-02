@@ -3,7 +3,7 @@ import { tableAccessConfigs } from '../layers/access'
 import { isTableClosed } from '../../rowPolicy/policy'
 import {
   getIncomingFks, getPkFields, getPkJavaType, hasCompositePk, getEffectivePkField,
-  javaParseExpr, toCamelCase, toJavaType, javaCascadeDelete,
+  javaParseExpr, toCamelCase, toJavaType, javaCascadeDelete, javaPageHelper,
 } from './java-spring-backend'
 
 /**
@@ -632,9 +632,9 @@ ${cascade.fieldCode}
         return PolicySpecs.scope(TABLE, access.resolve(TABLE));
     }
 
+${javaPageHelper(ast, model)}
     private Pageable pageable(int page, int size, String sort) {
-        Sort s = (sort != null && !sort.isEmpty()) ? Sort.by(sort) : Sort.unsorted();
-        return PageRequest.of(page, size, s);
+        return pageOf(page, size, sort);
     }
 
     public Page<${N}> findAll(int page, int size, String sort) {
