@@ -50,6 +50,16 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(provider).toContain('writeSessionBackup(folderKeyOf(target), session.dirty)')
   })
 
+  it('"Salvar e fechar": a IDE e a aba de projeto oferecem salvar antes de descartar, e só fecham se tudo foi salvo', () => {
+    expect(provider).toContain("label: t('ide_session.save_close', 'Salvar e fechar')")
+    expect(provider).toContain('askSaveOrDiscard(')
+    // projeto em segundo plano: grava pela sessão, sem pisar no que mudou no disco
+    expect(provider).toContain('planSessionSave(session, disk)')
+    // problema ao salvar: avisa e NÃO fecha (return logo depois do aviso)
+    expect(provider).toMatch(/showSaveProblems\(problems\); return/)
+    expect(read('src/components/ui/AskDialogHost.tsx')).toContain('data-testid="ask-choices"')
+  })
+
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
     expect(provider).toMatch(/setTitle\(`IDE Local - \$\{target\.name\} - MetaBuilder PRO`\)/)
     const cap = JSON.parse(read('src-tauri/capabilities/default.json'))

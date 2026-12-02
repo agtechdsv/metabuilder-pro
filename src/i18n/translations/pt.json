@@ -6036,10 +6036,10 @@
     "conflict_keep": "Manter as minhas",
     "conflict_disk": "Usar a versão do disco",
     "close_title": "Fechar projeto",
-    "close_dirty": "{name} tem {n} arquivo(s) com alterações não salvas. Fechar o projeto descarta essas alterações. Fechar mesmo assim?",
+    "close_dirty": "{name} tem {n} arquivo(s) com alterações não salvas. Salvar antes de fechar o projeto, ou descartar?",
     "close_ok": "Fechar e descartar",
     "exit_title": "Fechar a IDE Local",
-    "exit_body": "Há alterações não salvas que serão perdidas ao fechar a IDE:",
+    "exit_body": "Há alterações não salvas nestes projetos:",
     "exit_ok": "Fechar e descartar",
     "tabs_label": "Projetos abertos",
     "recover_title": "Recuperar alterações não salvas",
@@ -6048,6 +6048,9 @@
     "recover_discard": "Descartar",
     "merge_badge": "merge pendente",
     "merge_hint": "Há uma sincronização esperando a confirmação do merge neste projeto. Ela continua guardada na pasta dele.",
+    "save_close": "Salvar e fechar",
+    "save_failed": "Não foi possível salvar estes arquivos (erro ao gravar ou o arquivo mudou no disco e não foi sobrescrito). Nada foi fechado:",
+    "save_failed_title": "Alterações não salvas",
     "dirty_hint": "Arquivos com alterações não salvas"
   },
   "ide_folder": {

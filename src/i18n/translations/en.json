@@ -6036,10 +6036,10 @@
     "conflict_keep": "Keep mine",
     "conflict_disk": "Use the disk version",
     "close_title": "Close project",
-    "close_dirty": "{name} has {n} file(s) with unsaved changes. Closing the project discards those changes. Close anyway?",
+    "close_dirty": "{name} has {n} file(s) with unsaved changes. Save before closing the project, or discard?",
     "close_ok": "Close and discard",
     "exit_title": "Close the Local IDE",
-    "exit_body": "There are unsaved changes that will be lost when closing the IDE:",
+    "exit_body": "There are unsaved changes in these projects:",
     "exit_ok": "Close and discard",
     "tabs_label": "Open projects",
     "recover_title": "Recover unsaved changes",
@@ -6048,6 +6048,9 @@
     "recover_discard": "Discard",
     "merge_badge": "pending merge",
     "merge_hint": "A sync is waiting for the merge to be confirmed in this project. It stays saved in its folder.",
+    "save_close": "Save and close",
+    "save_failed": "These files could not be saved (write error, or the file changed on disk and was not overwritten). Nothing was closed:",
+    "save_failed_title": "Unsaved changes",
     "dirty_hint": "Files with unsaved changes"
   },
   "ide_folder": {

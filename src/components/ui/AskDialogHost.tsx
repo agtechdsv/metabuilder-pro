@@ -16,7 +16,13 @@ export function AskDialogHost() {
   const current = queue[0]
   const answer = (ok: boolean) => {
     if (!current) return
-    current.resolve(ok)
+    if (current.choices) current.resolveChoice?.(null) // Esc / clique fora numa pergunta com várias saídas: nenhuma escolhida
+    else current.resolve(ok)
+    setQueue(q => q.slice(1))
+  }
+  const choose = (id: string) => {
+    if (!current) return
+    current.resolveChoice?.(id)
     setQueue(q => q.slice(1))
   }
 
@@ -44,6 +50,23 @@ export function AskDialogHost() {
             <p className="mt-1 text-sm whitespace-pre-line break-words text-neutral-600 [html:not(.light)_&]:text-neutral-300">{message}</p>
           </div>
         </div>
+        {current.choices ? (
+          <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-5" data-testid="ask-choices">
+            {current.choices.map((c, i) => {
+              const tone = c.tone || 'neutral'
+              const cls = tone === 'primary'
+                ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                : tone === 'danger'
+                  ? 'bg-red-600 hover:bg-red-500 text-white'
+                  : 'text-neutral-500 hover:text-neutral-900 [html:not(.light)_&]:text-neutral-400 [html:not(.light)_&]:hover:text-white'
+              return (
+                <button key={c.id} ref={i === current.choices!.findIndex(x => x.tone === 'primary') ? okRef : undefined} onClick={() => choose(c.id)} className={`px-4 py-2 rounded-lg text-sm font-bold ${cls}`}>
+                  {c.label}
+                </button>
+              )
+            })}
+          </div>
+        ) : (
         <div className="flex items-center justify-end gap-3 px-5 py-5">
           {!options.hideCancel && (
             <button onClick={() => answer(false)} className="px-4 py-2 text-sm font-semibold text-neutral-500 hover:text-neutral-900 [html:not(.light)_&]:text-neutral-400 [html:not(.light)_&]:hover:text-white">
@@ -55,6 +78,7 @@ export function AskDialogHost() {
             {options.okLabel || t('common.ok', 'OK')}
           </button>
         </div>
+        )}
       </div>
     </div>
   )

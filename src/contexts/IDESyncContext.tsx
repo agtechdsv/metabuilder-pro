@@ -20,11 +20,11 @@ import { BaseDirectory } from '@tauri-apps/api/path'
 import { IDEModal } from '@/components/ide/IDEModal'
 import { folderKeyOf } from '@/utils/folderKey'
 import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/projectIdentity'
-import { askDialog } from '@/utils/askDialog'
+import { askChoice, askDialog } from '@/utils/askDialog'
 import { planSwitch } from '@/lib/ideTargets'
 import { BACKUP_DEBOUNCE_MS, backupToSession } from '@/lib/sessionBackup'
 import { clearSessionBackup, readSessionBackup, writeSessionBackup } from '@/utils/sessionBackupIO'
-import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, sessionChars, sessionKey, SESSION_SOFT_LIMIT_CHARS, type IdeSession } from '@/lib/ideSession'
+import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, planSessionSave, sessionChars, sessionKey, SESSION_SOFT_LIMIT_CHARS, type IdeSession } from '@/lib/ideSession'
 import { ensureFolder, setPickedFolder, writeProjectMarker } from '@/utils/projectFolders'
 
 export interface IDETarget {
@@ -633,17 +633,73 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [isOpen, target, backupReadyFolder, tabsState.openFiles, tabsState.fileContents, tabsState.originalFileContents]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Salvar e fechar / Fechar e descartar / Cancelar (null = cancelou). */
+  const askSaveOrDiscard = (message: string, title: string): Promise<'save' | 'discard' | null> =>
+    askChoice(message, {
+      title,
+      kind: 'warning',
+      choices: [
+        { id: 'cancel', label: t('ide_switch.confirm_cancel', 'Cancelar') },
+        { id: 'discard', label: t('ide_session.close_ok', 'Fechar e descartar'), tone: 'danger' },
+        { id: 'save', label: t('ide_session.save_close', 'Salvar e fechar'), tone: 'primary' },
+      ],
+    }).then(id => (id === 'save' || id === 'discard' ? id : null))
+
+  /** Avisa quais arquivos não puderam ser salvos (erro ao gravar, ou o arquivo mudou no disco e não foi sobrescrito). Nada é fechado. */
+  const showSaveProblems = (files: string[]) =>
+    askDialog(
+      `${t('ide_session.save_failed', 'Não foi possível salvar estes arquivos (erro ao gravar ou o arquivo mudou no disco e não foi sobrescrito). Nada foi fechado:')}\n\n${files.map(p => `• ${p.split(/[/\\]/).pop()}`).join('\n')}`,
+      { title: t('ide_session.save_failed_title', 'Alterações não salvas'), kind: 'warning', okLabel: t('ide_switch.block_ok', 'Entendi'), hideCancel: true },
+    )
+
+  /**
+   * Grava no disco o texto não salvo de um projeto aberto: o ativo, a partir das abas; os de segundo plano, da sessão guardada, SEM pisar no que mudou
+   * no disco desde então. Devolve os arquivos que NÃO deu para salvar (erro de gravação ou conflito).
+   */
+  const saveProjectFiles = async (key: string): Promise<string[]> => {
+    const writeAll = async (files: Record<string, string>): Promise<string[]> => {
+      const failed: string[] = []
+      for (const [path, content] of Object.entries(files)) {
+        try { await tauriFs.writeTextFile(path, content, { baseDir: BaseDirectory.Home }) } catch { failed.push(path) }
+      }
+      return failed
+    }
+    if (target && sessionKey(target) === key) {
+      const { dirty } = captureSession({
+        openFiles: tabsState.openFiles, activeFile: tabsState.activeFile, expanded: [],
+        fileContents: tabsState.fileContents, originalFileContents: tabsState.originalFileContents,
+      })
+      const files = Object.fromEntries(Object.entries(dirty).map(([p, f]) => [p, f.content]))
+      const failed = await writeAll(files)
+      const saved = Object.keys(files).filter(p => !failed.includes(p))
+      if (saved.length > 0) tabsState.setOriginalFileContents(prev => ({ ...prev, ...Object.fromEntries(saved.map(p => [p, files[p]])) }))
+      return failed
+    }
+    const session = sessionsRef.current.get(key)
+    if (!session || dirtyCount(session) === 0) return []
+    const disk: Record<string, string | null> = {}
+    for (const p of Object.keys(session.dirty)) {
+      try { disk[p] = await tauriFs.readTextFile(p, { baseDir: BaseDirectory.Home }) } catch { disk[p] = null }
+    }
+    const plan = planSessionSave(session, disk)
+    return [...(await writeAll(plan.toWrite)), ...plan.conflicts]
+  }
+
   /** ✕ da aba de projeto: fecha o projeto da faixa (pergunta se há texto não salvo). Fechar o último fecha a IDE. */
   const closeProjectTab = async (key: string) => {
     const item = openTargets.find(x => sessionKey(x) === key)
     if (!item) return
     const n = dirtyOf(key)
     if (n > 0) {
-      const ok = await askDialog(
-        t('ide_session.close_dirty', '{name} tem {n} arquivo(s) com alterações não salvas. Fechar o projeto descarta essas alterações. Fechar mesmo assim?').replace('{name}', item.name).replace('{n}', String(n)),
-        { title: t('ide_session.close_title', 'Fechar projeto'), kind: 'warning', okLabel: t('ide_session.close_ok', 'Fechar e descartar'), cancelLabel: t('ide_switch.confirm_cancel', 'Cancelar') },
+      const choice = await askSaveOrDiscard(
+        t('ide_session.close_dirty', '{name} tem {n} arquivo(s) com alterações não salvas. Salvar antes de fechar o projeto, ou descartar?').replace('{name}', item.name).replace('{n}', String(n)),
+        t('ide_session.close_title', 'Fechar projeto'),
       )
-      if (!ok) return
+      if (!choice) return
+      if (choice === 'save') {
+        const problems = await saveProjectFiles(key)
+        if (problems.length > 0) { await showSaveProblems(problems); return }
+      }
     }
     const isActive = !!target && sessionKey(target) === key
     if (isActive) {
@@ -685,11 +741,17 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   const requestCloseIDE = async () => {
     const lines = openTargets.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(x => x.n > 0)
     if (lines.length > 0) {
-      const ok = await askDialog(
-        `${t('ide_session.exit_body', 'Há alterações não salvas que serão perdidas ao fechar a IDE:')}\n\n${lines.map(l => `• ${l.name}: ${l.n}`).join('\n')}`,
-        { title: t('ide_session.exit_title', 'Fechar a IDE Local'), kind: 'warning', okLabel: t('ide_session.exit_ok', 'Fechar e descartar'), cancelLabel: t('ide_switch.confirm_cancel', 'Cancelar') },
+      const choice = await askSaveOrDiscard(
+        `${t('ide_session.exit_body', 'Há alterações não salvas nestes projetos:')}\n\n${lines.map(l => `• ${l.name}: ${l.n}`).join('\n')}`,
+        t('ide_session.exit_title', 'Fechar a IDE Local'),
       )
-      if (!ok) return
+      if (!choice) return
+      if (choice === 'save') {
+        // grava projeto por projeto; se algum arquivo não puder ser salvo, NADA é fechado (o dev resolve e tenta de novo)
+        const problems: string[] = []
+        for (const x of openTargets) problems.push(...(await saveProjectFiles(sessionKey(x))))
+        if (problems.length > 0) { await showSaveProblems(problems); return }
+      }
     }
     forgetSessions()
     closeIDE()

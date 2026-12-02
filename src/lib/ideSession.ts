@@ -92,6 +92,32 @@ export function mergeSessionWithDisk(session: IdeSession, disk: Record<string, s
   return { openFiles, activeFile, contents, originals, conflicts, missing }
 }
 
+export interface SessionSavePlan {
+  /** caminho -> texto a gravar no disco */
+  toWrite: Record<string, string>
+  /** o disco mudou depois da alteração do dev: NÃO grava (sobrescreveria o que veio de fora) */
+  conflicts: string[]
+  /** o disco já tem o texto do dev */
+  alreadySaved: string[]
+}
+
+/**
+ * "Salvar e fechar" de um projeto em segundo plano: o que pode ser gravado sem pisar em nada. `disk[caminho]` = texto atual, ou null se o arquivo sumiu
+ * (aí grava de novo). Arquivo cujo disco mudou desde o original guardado fica de fora, e quem chama NÃO fecha o projeto (o dev resolve antes).
+ */
+export function planSessionSave(session: Pick<IdeSession, 'dirty'>, disk: Record<string, string | null>): SessionSavePlan {
+  const toWrite: Record<string, string> = {}
+  const conflicts: string[] = []
+  const alreadySaved: string[] = []
+  for (const [path, mine] of Object.entries(session.dirty)) {
+    const onDisk = disk[path] ?? null
+    if (onDisk === null || onDisk === mine.original) toWrite[path] = mine.content
+    else if (onDisk === mine.content) alreadySaved.push(path)
+    else conflicts.push(path)
+  }
+  return { toWrite, conflicts, alreadySaved }
+}
+
 /** Resolve os conflitos: manter as alterações do dev (continuam "não salvas", comparadas com o disco de agora) ou ficar com a versão do disco. */
 export function applyConflictChoice(merged: MergedSession, session: IdeSession, keepMine: boolean): MergedSession {
   if (!keepMine || merged.conflicts.length === 0) return merged

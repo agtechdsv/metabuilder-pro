@@ -11,10 +11,21 @@ export interface AskOptions {
   hideCancel?: boolean
 }
 
+/** Uma opção da pergunta com mais de duas saídas (ex.: Salvar e fechar / Fechar e descartar / Cancelar). */
+export interface AskChoice {
+  id: string
+  label: string
+  /** primary = o caminho recomendado (azul); danger = destrutivo (vermelho); neutral = sair sem fazer nada (padrão) */
+  tone?: 'primary' | 'danger' | 'neutral'
+}
+
 export interface AskRequest {
   message: string
   options: AskOptions
   resolve: (ok: boolean) => void
+  /** pergunta com várias saídas: o modal mostra estes botões no lugar de OK/Cancelar e responde por `resolveChoice` (null = fechou/Esc) */
+  choices?: AskChoice[]
+  resolveChoice?: (id: string | null) => void
 }
 
 let host: ((req: AskRequest) => void) | null = null
@@ -23,6 +34,20 @@ let host: ((req: AskRequest) => void) | null = null
 export function registerAskHost(fn: (req: AskRequest) => void): () => void {
   host = fn
   return () => { if (host === fn) host = null }
+}
+
+/**
+ * Pergunta com mais de duas saídas. Devolve o `id` da escolhida, ou null se o dev fechou (Esc / clique fora / "Cancelar" sem id).
+ * Sem o modal montado (testes) cai no confirm(): OK = a opção "primary" (ou a primeira), Cancelar = null.
+ */
+export async function askChoice(message: string, options: Pick<AskOptions, 'title' | 'kind'> & { choices: AskChoice[] }): Promise<string | null> {
+  const { choices, ...rest } = options
+  if (host) {
+    const show = host
+    return new Promise<string | null>(resolveChoice => show({ message, options: rest, choices, resolveChoice, resolve: () => {} }))
+  }
+  const ok = typeof confirm === 'function' ? confirm(message) : false
+  return ok ? (choices.find(c => c.tone === 'primary') ?? choices[0])?.id ?? null : null
 }
 
 export async function askDialog(message: string, options: AskOptions = {}): Promise<boolean> {

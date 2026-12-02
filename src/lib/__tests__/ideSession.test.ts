@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, sessionChars, sessionKey } from '../ideSession'
+import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, planSessionSave, sessionChars, sessionKey } from '../ideSession'
 
 const base = {
   openFiles: ['p/a.ts', 'p/b.ts', 'p/c.ts'],
@@ -54,6 +54,27 @@ describe('sessão por projeto na IDE Local', () => {
     expect(m.conflicts).toEqual([])
     expect(m.contents['p/b.ts']).toBe('B-editado')
     expect(m.originals['p/b.ts']).toBe('B-editado')
+  })
+
+  it('"Salvar e fechar" em segundo plano: grava o que está seguro e deixa de fora o que mudou no disco', () => {
+    const s = captureSession({
+      ...base,
+      fileContents: { ...base.fileContents, 'p/a.ts': 'A-editado' },
+    })
+    // a: disco igual ao original (grava); b: o disco mudou (conflito); c não está alterado
+    const plan = planSessionSave(s, { 'p/a.ts': 'A1', 'p/b.ts': 'B-de-fora', 'p/c.ts': 'C1' })
+    expect(plan.toWrite).toEqual({ 'p/a.ts': 'A-editado' })
+    expect(plan.conflicts).toEqual(['p/b.ts'])
+    expect(plan.alreadySaved).toEqual([])
+  })
+
+  it('"Salvar e fechar": arquivo que sumiu é gravado de novo; disco que já tem o texto do dev não precisa gravar', () => {
+    const s = captureSession(base)
+    expect(planSessionSave(s, { 'p/b.ts': null }).toWrite).toEqual({ 'p/b.ts': 'B-editado' })
+    const ja = planSessionSave(s, { 'p/b.ts': 'B-editado' })
+    expect(ja.alreadySaved).toEqual(['p/b.ts'])
+    expect(ja.toWrite).toEqual({})
+    expect(ja.conflicts).toEqual([])
   })
 
   it('guarda o selo de merge pendente só quando há', () => {

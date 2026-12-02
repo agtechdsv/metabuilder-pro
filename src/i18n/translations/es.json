@@ -6125,10 +6125,10 @@
     "conflict_keep": "Mantener los míos",
     "conflict_disk": "Usar la versión del disco",
     "close_title": "Cerrar proyecto",
-    "close_dirty": "{name} tiene {n} archivo(s) con cambios sin guardar. Cerrar el proyecto descarta esos cambios. ¿Cerrar de todos modos?",
+    "close_dirty": "{name} tiene {n} archivo(s) con cambios sin guardar. ¿Guardar antes de cerrar el proyecto, o descartar?",
     "close_ok": "Cerrar y descartar",
     "exit_title": "Cerrar la IDE Local",
-    "exit_body": "Hay cambios sin guardar que se perderán al cerrar la IDE:",
+    "exit_body": "Hay cambios sin guardar en estos proyectos:",
     "exit_ok": "Cerrar y descartar",
     "tabs_label": "Proyectos abiertos",
     "recover_title": "Recuperar cambios sin guardar",
@@ -6137,6 +6137,9 @@
     "recover_discard": "Descartar",
     "merge_badge": "merge pendiente",
     "merge_hint": "Hay una sincronización esperando la confirmación del merge en este proyecto. Sigue guardada en su carpeta.",
+    "save_close": "Guardar y cerrar",
+    "save_failed": "No se pudieron guardar estos archivos (error al escribir, o el archivo cambió en el disco y no se sobrescribió). No se cerró nada:",
+    "save_failed_title": "Cambios sin guardar",
     "dirty_hint": "Archivos con cambios sin guardar"
   },
   "ide_folder": {
