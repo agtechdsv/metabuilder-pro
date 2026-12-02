@@ -7474,11 +7474,5 @@
     "title": "Servidor de teste em execução",
     "body": "O servidor de teste destes projetos será encerrado:",
     "ok": "Encerrar e fechar"
-  },
-  "ide_orphans": {
-    "title": "Servidores de teste esquecidos",
-    "body": "Há servidores de teste de uma sessão anterior ainda rodando nestas pastas:\n\n{folders}\n\nEncerrar agora?",
-    "kill": "Encerrar",
-    "keep": "Deixar rodando"
   }
 }

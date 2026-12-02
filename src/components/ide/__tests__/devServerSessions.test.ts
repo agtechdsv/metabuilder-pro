@@ -45,9 +45,9 @@ describe('servidor de teste por sessão: lado React', () => {
     expect(provider).toContain('serverRunning: !!serverState.springProcess')
   })
 
-  it('ao abrir a IDE oferece encerrar servidores esquecidos de uma execução anterior', () => {
-    expect(provider).toContain("invoke<Array<{ pid: number; folder: string }>>('dev_server_orphans')")
-    expect(provider).toContain("invoke('dev_server_kill_orphans'")
+  it('a IDE não pergunta nada sobre servidores esquecidos (o desktop encerra sozinho ao abrir)', () => {
+    expect(provider).not.toContain('dev_server_orphans')
+    expect(provider).not.toContain('ide_orphans')
   })
 
   it('o painel mostra a porta da sessão ativa e o Browser abre a porta dela', () => {
@@ -73,20 +73,22 @@ describe('servidor de teste por sessão: lado Rust (desktop)', () => {
 
   it('o app encerra todos os servidores de teste ao sair e registra os comandos novos', () => {
     expect(norm).toMatch(/ExitRequested[\s\S]{0,400}stop_session\(s\)/)
-    for (const c of ['dev_server_start', 'dev_server_stop', 'dev_server_stop_all', 'dev_server_list', 'dev_server_orphans', 'dev_server_kill_orphans']) {
+    for (const c of ['dev_server_start', 'dev_server_stop', 'dev_server_stop_all', 'dev_server_list']) {
       expect(norm).toContain(`            ${c},`)
     }
   })
 
-  it('a varredura de órfãos roda uma vez por abertura e só mata pids que ela mesma confirma', () => {
-    expect(norm).toContain('state.swept.swap(true')
-    expect(norm).toContain('if pids.contains(&o.pid)')
+  it('ao abrir o app encerra sozinho, com a árvore, os servidores de teste esquecidos (sem comando nem pergunta)', () => {
+    expect(norm).toContain('fn sweep_orphans_in_background()')
+    expect(norm).toContain('for pid in scan_orphans() {')
+    expect(norm).toMatch(/sweep_orphans_in_background\(\);\s+app\.manage\(DevServers/)
+    expect(norm).not.toContain('dev_server_orphans')
   })
 })
 
 describe('servidor de teste por sessão: permissões do Tauri (sem elas o comando é recusado: "not allowed by ACL")', () => {
   const caps = JSON.parse(read('src-tauri/capabilities/default.json'))
-  const cmds = ['dev_server_start', 'dev_server_stop', 'dev_server_stop_all', 'dev_server_list', 'dev_server_orphans', 'dev_server_kill_orphans']
+  const cmds = ['dev_server_start', 'dev_server_stop', 'dev_server_stop_all', 'dev_server_list']
 
   for (const cmd of cmds) {
     it(`${cmd}: tem arquivo de permissão e está liberado na capability`, () => {

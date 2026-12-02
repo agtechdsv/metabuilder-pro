@@ -7563,11 +7563,5 @@
     "title": "Servidor de prueba en ejecución",
     "body": "El servidor de prueba de estos proyectos se cerrará:",
     "ok": "Cerrar servidor y pestaña"
-  },
-  "ide_orphans": {
-    "title": "Servidores de prueba olvidados",
-    "body": "Hay servidores de prueba de una sesión anterior todavía en ejecución en estas carpetas:\n\n{folders}\n\n¿Cerrarlos ahora?",
-    "kill": "Cerrar",
-    "keep": "Dejar en ejecución"
   }
 }

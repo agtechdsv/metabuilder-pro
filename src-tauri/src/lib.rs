@@ -29,8 +29,6 @@ struct DevSession {
 
 struct DevServers {
     sessions: Mutex<std::collections::HashMap<String, DevSession>>,
-    /// a varredura de processos órfãos roda uma vez por abertura do app (sessões ainda vazias)
-    swept: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -50,12 +48,6 @@ struct DevExit {
 struct DevPort {
     key: String,
     port: u16,
-}
-
-#[derive(serde::Serialize)]
-struct DevOrphan {
-    pid: u32,
-    folder: String,
 }
 
 #[derive(serde::Serialize)]
@@ -220,12 +212,13 @@ fn dev_server_list(state: State<'_, DevServers>) -> Vec<DevInfo> {
 }
 
 /// Processos `next` de projetos do MetaBuilder (pasta AGTech\MetaBuilderPRO) que ficaram vivos de uma execução anterior (queda ou fechamento forçado).
+/// Sem o app que lia a saída deles, esses servidores travam (a página carrega para sempre) e ainda seguram a porta: não há o que aproveitar.
 #[cfg(target_os = "windows")]
-fn scan_orphans() -> Vec<DevOrphan> {
+fn scan_orphans() -> Vec<u32> {
     use std::process::Command;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\AGTech\\MetaBuilderPRO\\*' -and $_.CommandLine -like '*next*' } | ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }";
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\AGTech\\MetaBuilderPRO\\*' -and $_.CommandLine -like '*next*' } | ForEach-Object { $_.ProcessId }";
     let out = match Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(CREATE_NO_WINDOW)
@@ -234,47 +227,25 @@ fn scan_orphans() -> Vec<DevOrphan> {
         Ok(o) => o,
         Err(_) => return vec![],
     };
-    let marker = "MetaBuilderPRO\\";
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(|l| {
-            let (pid, cmd) = l.split_once('|')?;
-            let pid: u32 = pid.trim().parse().ok()?;
-            let at = cmd.find(marker)? + marker.len();
-            let folder: String = cmd[at..].chars().take_while(|c| *c != '\\' && *c != '"').collect();
-            if folder.is_empty() { None } else { Some(DevOrphan { pid, folder }) }
-        })
+        .filter_map(|l| l.trim().parse::<u32>().ok())
         .collect()
 }
 
 #[cfg(not(target_os = "windows"))]
-fn scan_orphans() -> Vec<DevOrphan> {
+fn scan_orphans() -> Vec<u32> {
     vec![]
 }
 
-/// Primeira chamada depois de abrir o app: lista os servidores de teste que sobraram. Nas seguintes devolve vazio (não confunde com servidores desta execução).
-#[command]
-fn dev_server_orphans(state: State<'_, DevServers>) -> Vec<DevOrphan> {
-    if state.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return vec![];
-    }
-    scan_orphans()
-}
-
-/// Encerra os órfãos (só os que a varredura de agora confirma; um pid qualquer vindo da tela é ignorado).
-#[command]
-fn dev_server_kill_orphans(pids: Vec<u32>) -> u32 {
-    let now = scan_orphans();
-    let mut n = 0;
-    for o in now {
-        if pids.contains(&o.pid) {
-            kill_tree(o.pid);
-            n += 1;
+/// Ao abrir o app (uma instância só): encerra, com a árvore, os servidores de teste que sobraram de uma execução anterior. Roda em segundo plano para não atrasar a abertura.
+fn sweep_orphans_in_background() {
+    std::thread::spawn(|| {
+        for pid in scan_orphans() {
+            kill_tree(pid);
         }
-    }
-    n
+    });
 }
-
 
 // ── Spring Boot state (separado do CliState — nunca compartilhar) ──
 struct SpringState {
@@ -1262,9 +1233,11 @@ pub fn run() {
                 dev_pid: Mutex::new(None),
             });
 
+            // servidores de teste esquecidos por uma queda ou fechamento forçado da execução anterior
+            sweep_orphans_in_background();
+
             app.manage(DevServers {
                 sessions: Mutex::new(std::collections::HashMap::new()),
-                swept: std::sync::atomic::AtomicBool::new(false),
             });
 
             app.manage(PtyState {
@@ -1454,8 +1427,6 @@ pub fn run() {
             dev_server_stop,
             dev_server_stop_all,
             dev_server_list,
-            dev_server_orphans,
-            dev_server_kill_orphans,
             statuscli,
             runsynccli,
             openbrowser,

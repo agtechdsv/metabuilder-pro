@@ -365,26 +365,6 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     }
   }, [serverState.devProcess, serverState.springProcess])
 
-  // Primeira abertura da IDE nesta execução do app: servidores de teste que ficaram vivos de uma execução anterior (queda ou fechamento forçado)
-  const orphansChecked = useRef(false)
-  useEffect(() => {
-    if (!isOpen || orphansChecked.current || !isTauri()) return
-    orphansChecked.current = true
-    void (async () => {
-      try {
-        const { invoke } = await import('@tauri-apps/api/core')
-        const orphans = await invoke<Array<{ pid: number; folder: string }>>('dev_server_orphans')
-        if (!orphans || orphans.length === 0) return
-        const folders = Array.from(new Set(orphans.map(o => o.folder)))
-        const ok = await askDialog(
-          t('ide_orphans.body', 'Há servidores de teste de uma sessão anterior ainda rodando nestas pastas:\n\n{folders}\n\nEncerrar agora?').replace('{folders}', folders.map(f => `• ${f}`).join('\n')),
-          { title: t('ide_orphans.title', 'Servidores de teste esquecidos'), kind: 'warning', okLabel: t('ide_orphans.kill', 'Encerrar'), cancelLabel: t('ide_orphans.keep', 'Deixar rodando') },
-        )
-        if (ok) await invoke('dev_server_kill_orphans', { pids: orphans.map(o => o.pid) })
-      } catch (e) { console.warn('Varredura de servidores de teste:', e) }
-    })()
-  }, [isOpen])
-
   const setIsMinimized = (value: boolean) => {
     if (isDetached && value) {
       // Janela própria: minimiza a janela do sistema (a barra flutuante só faz sentido dentro da página)

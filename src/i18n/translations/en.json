@@ -7474,11 +7474,5 @@
     "title": "Test server running",
     "body": "The test server of these projects will be stopped:",
     "ok": "Stop and close"
-  },
-  "ide_orphans": {
-    "title": "Forgotten test servers",
-    "body": "Test servers from a previous session are still running in these folders:\n\n{folders}\n\nStop them now?",
-    "kill": "Stop",
-    "keep": "Leave running"
   }
 }

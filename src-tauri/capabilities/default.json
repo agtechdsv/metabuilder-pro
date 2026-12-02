@@ -141,8 +141,6 @@
     "dev-server-stop",
     "dev-server-stop-all",
     "dev-server-list",
-    "dev-server-orphans",
-    "dev-server-kill-orphans",
     "statuscli",
     "runsynccli",
     "openbrowser",
