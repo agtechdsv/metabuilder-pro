@@ -77,7 +77,9 @@ export const evaluateFormula = (
       const varName = `var_${contextIdx++}`;
       expression += ` ${varName} `;
 
-      if (currentRow && currentTableName && fieldPath.startsWith(`${currentTableName}.`)) {
+      // Sem diferenciar maiúsculas: no Oracle a tabela vem como ITENS_PEDIDO e a fórmula guarda itens_pedido. Se não casar aqui, o campo cai no
+      // ramo da linha-mestre, que acha o alias da PRIMEIRA linha de itens (todas as linhas ficavam com o valor da primeira).
+      if (currentRow && currentTableName && fieldPath.toLowerCase().startsWith(`${currentTableName.toLowerCase()}.`)) {
         // We are evaluating a detail row's formula, and accessing a column from the SAME row
         const colName = fieldPath.split('.')[1];
         const val = getInsensitive(currentRow, colName);
@@ -90,7 +92,8 @@ export const evaluateFormula = (
       } else if (fieldPath.includes('.')) {
         // It's a relational detail field (e.g., itens_pedido.subtotal)
         const [tableName, colName] = fieldPath.split('.');
-        const childRows = detailsData[tableName] || [];
+        // sem diferenciar maiúsculas (Oracle: ITENS_PEDIDO); antes a soma dos itens dava 0 porque a lista de itens não era achada
+        const childRows = getInsensitive(detailsData, tableName) || [];
         // Map the array of values so grouping functions (like SOMA) can receive it
         context[varName] = childRows.map((row: any) => {
           const val = getInsensitive(row, colName);
