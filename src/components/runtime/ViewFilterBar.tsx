@@ -3,11 +3,13 @@ import { Search, RefreshCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { HelpPopover } from '@/components/runtime/HelpPopover'
 import { visibleHelp } from '@/lib/helpText'
+import { AutocompleteInput } from '@/components/runtime/AutocompleteInput'
 
 export function ViewFilterBar({
   filterFields, filterValues, setFilterValues, relationalOptions, parseFixedOptions,
   btnSearch, btnClear, canSearch, canClear, handleSearchClick, handleClear, fetchData,
-  t, getButtonStyles, getFontFamily, getFontSize, filterGridColumns, feedbackBase, searchPending
+  t, getButtonStyles, getFontFamily, getFontSize, filterGridColumns, feedbackBase, searchPending,
+  project, tunnelChannel, isTunnelReady
 }: any) {
   const labelSearch = btnSearch?.custom_label !== undefined && btnSearch.custom_label !== '' ? btnSearch.custom_label : t('runtime.search');
   const labelClear = btnClear?.custom_label !== undefined && btnClear.custom_label !== '' ? btnClear.custom_label : t('runtime.clear');
@@ -89,6 +91,31 @@ export function ViewFilterBar({
                           fieldType === 'select' ? "px-4" : "pl-9 pr-4"
                         )
                         const style = { fontFamily: getFontFamily(zoneConfig.content?.font), fontSize: getFontSize(zoneConfig.content?.size), color: zoneConfig.content?.color }
+
+                        // Autocomplete (Busca Dinâmica): a busca vai ao servidor e o filtro leva o valor ESCOLHIDO (nunca o texto digitado)
+                        if (['autocomplete', 'Autocomplete (Busca Dinâmica)', 'Autocomplete'].includes(fieldType) && comp.rel_table) {
+                          return (
+                            <AutocompleteInput
+                              value={filterValues[field.db_column_name] || ''}
+                              onChange={(v: any) => setFilterValues({ ...filterValues, [field.db_column_name]: v ?? '' })}
+                              options={options}
+                              table={comp.rel_table}
+                              labelCol={comp.rel_label}
+                              valueCol={comp.rel_value}
+                              minChars={comp.min_chars ?? 2}
+                              debounceMs={comp.debounce_ms ?? 300}
+                              limit={comp.limit}
+                              tourId={field.id}
+                              placeholder={comp.search_placeholder || t('runtime.filter_placeholder').replace('{field}', field.display_name)}
+                              style={style}
+                              className={commonClasses}
+                              projectId={feedbackBase?.projectId}
+                              project={project}
+                              tunnelChannel={tunnelChannel}
+                              isTunnelReady={isTunnelReady}
+                            />
+                          )
+                        }
 
                         if (fieldType === 'select') {
                           return (

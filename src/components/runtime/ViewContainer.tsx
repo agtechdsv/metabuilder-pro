@@ -537,6 +537,7 @@ export default function ViewContainer({
         t={t} getButtonStyles={getButtonStyles} getFontFamily={getFontFamily} getFontSize={getFontSize}
         filterGridColumns={filterGridColumns}
         feedbackBase={{ projectId, screen: viewId }}
+        project={project} tunnelChannel={tunnelChannel} isTunnelReady={isTunnelReady}
       />}
       {/* Data Display */}
       {isLoading ? (

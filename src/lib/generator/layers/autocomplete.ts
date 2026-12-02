@@ -22,18 +22,22 @@ export interface AutocompleteConfig {
   placeholder: string
 }
 
-const componentOf = (f: ResolvedField) => f.config?.form_config?.component || f.config?.component || {}
+export type AutocompleteZone = 'form' | 'filter'
+
+/** Componente do campo na zona: no filtro vale o da zona Filtro; no formulário, o do formulário */
+const componentOf = (f: ResolvedField, zone: AutocompleteZone = 'form') =>
+  (zone === 'filter' ? (f.config?.component || f.config?.filter_config?.component) : (f.config?.form_config?.component || f.config?.component)) || {}
 
 /** O campo é um autocomplete configurado no Studio? */
-export function isAutocompleteField(f: ResolvedField): boolean {
+export function isAutocompleteField(f: ResolvedField, zone: AutocompleteZone = 'form'): boolean {
   if (f.isPrimaryKey) return false
-  const t = String(componentOf(f).type || f.config?.type || '').toLowerCase()
+  const t = String(componentOf(f, zone).type || f.config?.type || '').toLowerCase()
   return AUTOCOMPLETE_TYPES.includes(t)
 }
 
 /** Configuração lida do campo (tabela, colunas, mínimo de caracteres, espera, limite e texto). */
-export function autocompleteConfig(f: ResolvedField): AutocompleteConfig {
-  const comp = componentOf(f)
+export function autocompleteConfig(f: ResolvedField, zone: AutocompleteZone = 'form'): AutocompleteConfig {
+  const comp = componentOf(f, zone)
   const rel: any = f.config?.relation || {}
   const table = String(comp.rel_table || rel.targetTable || f.config?.rel_table || (f.dbColumn.endsWith('_id') ? f.dbColumn.slice(0, -3) + 's' : '')).split('.').pop() || ''
   return {
@@ -48,8 +52,8 @@ export function autocompleteConfig(f: ResolvedField): AutocompleteConfig {
 }
 
 /** Propriedades do componente para este campo (texto JSX). */
-export function autocompleteProps(f: ResolvedField): string {
-  const c = autocompleteConfig(f)
+export function autocompleteProps(f: ResolvedField, zone: AutocompleteZone = 'form'): string {
+  const c = autocompleteConfig(f, zone)
   return `table=${JSON.stringify(c.table)} labelCol=${JSON.stringify(c.labelCol)} valueCol=${JSON.stringify(c.valueCol)} minChars={${c.minChars}} debounceMs={${c.debounceMs}} limit={${c.limit}} placeholder=${JSON.stringify(c.placeholder || `Digite o valor para ${f.label}...`)}`
 }
 

@@ -3,6 +3,7 @@ import { getGeneratorDictionary } from '../../i18n'
 import { exportMenuHtml, exportImportLine, routeExportFormats } from '../export'
 import { renderGridCellValue, toPascalCase, toCamel, helpIconJsx } from './helpers'
 import { visibleHelp } from '../../../helpText'
+import { isAutocompleteField, autocompleteProps } from '../autocomplete'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Listagem (pesquisa_cadastro — page.tsx)
@@ -107,6 +108,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
   // Filtros
   const filterFields = route.filterFields.length > 0 ? route.filterFields : route.gridFields.filter(f => !f.isPrimaryKey && !f.isVirtual && !f.isByoc).slice(0, 3)
   const relationalFilterComponents: string[] = []
+  let usesAutocompleteFilter = false
 
   // rótulo do filtro; com dica de ajuda (da zona Filtro), o ícone ? fica ao lado
   const filterLabel = (f: any) => {
@@ -132,6 +134,20 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
         { label: 'Fechado Ganho', value: 'Fechado Ganho' },
         { label: 'Perdido', value: 'Perdido' }
       ]
+    }
+
+    // filtro configurado no Studio como Autocomplete (Busca Dinâmica): a busca vai ao servidor e o filtro leva só o valor escolhido
+    if (isAutocompleteField(f, 'filter')) {
+      usesAutocompleteFilter = true
+      return `
+          <div className="flex flex-col gap-1.5 ${colSpanClass}">
+            ${filterLabel(f)}
+            <AutocompleteInput
+              name="${col}_filter"
+              defaultValue={params?.['${col}_filter'] || ''}
+              ${autocompleteProps(f, 'filter')}
+            />
+          </div>`
     }
 
     if (isRelational && targetTable) {
@@ -246,7 +262,8 @@ import { DynamicIcon } from '@/app/components/DynamicIcon'
 import { DeleteButton } from '@/components/ui/delete-button'
 import { CustomActionButton, CloseModalButton } from '@/components/ui/custom-action-button'
 import { LimitSelector } from '@/components/ui/limit-selector'
-
+${usesAutocompleteFilter ? `import { AutocompleteInput } from '@/components/AutocompleteInput'
+` : ''}
 export const metadata: Metadata = { title: '${route.title}' }
 
 // nome da coluna em camelCase (a ordenação tenta também esta forma)
