@@ -21,6 +21,7 @@ import { askDialog } from '@/utils/askDialog'
 import { useToast } from '@/components/ui/Toast'
 import { folderKeyOf } from '@/utils/folderKey'
 import { hasSyncedAppFolder } from '@/utils/deliveryIO'
+import { mergeJavaPrefs, pickInitialTab, pickJavaPrefs, readSyncPrefs, saveSyncPrefs, type FolderStack } from '@/lib/syncPrefs'
 import { detectFolderStack, listProjectFolders, renameProjectFolder, stackOfName, suggestFolderName, type Pilha } from '@/utils/projectFolders'
 import type { ExportDefaults } from '@/components/workspace/project-manager/types'
 
@@ -795,6 +796,27 @@ export function IDEHeader({
   const [loginMode, setLoginMode] = useState<LoginMode>('project')
   const detected = useDetectedSetup(target, isSyncModalOpen)
 
+  // Ao abrir a Sincronização: a aba vem da pilha da pasta aberta (vendas-pg-java abre em Java) e as opções vêm da última sincronização DESTA pasta.
+  // Roda só na abertura, para nunca passar por cima do que o dev está mexendo com a janela aberta.
+  useEffect(() => {
+    if (!isSyncModalOpen) return
+    let alive = true
+    ;(async () => {
+      const folder = folderKeyOf(target)
+      const prefs = readSyncPrefs(folder)
+      let stack: FolderStack = 'desconhecida'
+      try { stack = await detectFolderStack(folder) } catch { /* sem desktop: cai no sufixo do nome e na última usada */ }
+      if (!alive) return
+      setActiveTab(pickInitialTab(stack, stackOfName(folder), prefs?.tab))
+      if (prefs) {
+        setAccessAdmin(prefs.accessAdmin)
+        setLoginMode(prefs.loginMode)
+        setJavaConfig(c => mergeJavaPrefs(c, prefs.java))
+      }
+    })()
+    return () => { alive = false }
+  }, [isSyncModalOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Pasta de outra pilha: sincronizar aqui misturaria Node e Java. Oferece uma pasta nova (principal), limpar a atual ou cancelar.
   const [mismatch, setMismatch] = useState<{ current: Pilha; wanted: Pilha; suggestion: string } | null>(null)
   const [newFolderFor, setNewFolderFor] = useState<{ wanted: Pilha; suggestion: string; first?: boolean } | null>(null)
@@ -864,6 +886,8 @@ export function IDEHeader({
 
   const runSync = () => {
     setIsSyncModalOpen(false)
+    // lembra as opções desta sincronização para a próxima vez que a janela abrir nesta pasta
+    saveSyncPrefs(folderKeyOf(target), { tab: activeTab === 'java' ? 'java' : 'nodejs', accessAdmin, loginMode, java: pickJavaPrefs(javaConfig) })
     const withAccess = accessAdmin && loginMode === 'project' && (target.type === 'workspace' || detected?.auth?.type === 'database')
     const authStrategy = loginMode === 'none' || loginMode === 'ldap' ? loginMode : undefined
     if (activeTab === 'java') {

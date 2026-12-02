@@ -90,6 +90,16 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(read('src/components/ide/IDEProjectTabs.tsx')).toContain('data-testid="project-tab-busy"')
   })
 
+  it('a janela de Sincronização abre na pilha da pasta e lembra as opções da última sincronização desta pasta', () => {
+    const header = read('src/components/ide/IDEHeader.tsx')
+    expect(header).toContain('pickInitialTab(stack, stackOfName(folder), prefs?.tab)')
+    expect(header).toContain('readSyncPrefs(folder)')
+    expect(header).toContain('mergeJavaPrefs(c, prefs.java)')
+    expect(header).toContain('saveSyncPrefs(folderKeyOf(target)')
+    // só na ABERTURA da janela (nunca passa por cima do que o dev mexe com ela aberta)
+    expect(header).toMatch(/\}, \[isSyncModalOpen\]\) \/\/ eslint-disable-line react-hooks\/exhaustive-deps/)
+  })
+
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
     expect(provider).toMatch(/setTitle\(`IDE Local - \$\{target\.name\} - MetaBuilder PRO`\)/)
     const cap = JSON.parse(read('src-tauri/capabilities/default.json'))
