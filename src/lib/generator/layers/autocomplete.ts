@@ -142,7 +142,7 @@ import { searchOptions, getOptionByValue, type AutocompleteOption } from '@/app/
  */
 export function AutocompleteInput({
   name, value, defaultValue, table, labelCol, valueCol, minChars = 2, debounceMs = 300, limit = 20,
-  placeholder, disabled = false, options = [], onChange, className,
+  placeholder, disabled = false, options = [], onChange, className, submitOnChange = false,
 }: {
   name?: string
   value?: any
@@ -159,6 +159,8 @@ export function AutocompleteInput({
   options?: Array<{ value: any; label: string }>
   onChange?: (value: string, item: AutocompleteOption | null) => void
   className?: string
+  /** filtro que pesquisa ao alterar: ao escolher (ou limpar), envia o formulário em que o campo está */
+  submitOnChange?: boolean
 }) {
   const controlled = value !== undefined
   const [inner, setInner] = useState<string>(String(defaultValue ?? ''))
@@ -198,7 +200,8 @@ export function AutocompleteInput({
     setOpen(false)
     setText(item?.label ?? '')
     onChange?.(v, item)
-  }, [controlled, onChange])
+    if (submitOnChange) setTimeout(() => box.current?.closest('form')?.requestSubmit(), 50)
+  }, [controlled, onChange, submitOnChange])
 
   const search = (q: string) => {
     if (timer.current) clearTimeout(timer.current)

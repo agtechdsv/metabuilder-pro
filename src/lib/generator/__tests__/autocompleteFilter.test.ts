@@ -11,9 +11,9 @@ const field = (component: any): any => ({
 })
 
 describe('filtro da lista como Autocomplete no app exportado', () => {
-  const page = (component: any) => generateListPage({
+  const page = (component: any, trigger?: string, layout: any = {}) => generateListPage({
     id: 'r1', path: '/pedidos', title: 'Pedidos', modelName: 'Pedidos', dbTable: 'pedidos', type: 'list',
-    primaryKey: 'id', logicType: 'pesquisa_cadastro', viewSlug: 'pedidos', modelTable: 'pedidos', gridFields: [field(component)], filterFields: [field(component)], formFields: [], buttons: [],
+    primaryKey: 'id', logicType: 'pesquisa_cadastro', viewSlug: 'pedidos', modelTable: 'pedidos', rawLayoutConfig: layout, gridFields: [field(component)], filterFields: [Object.assign(field(component), { config: { component, content: trigger ? { search_trigger: trigger } : {} } })], formFields: [], buttons: [],
   } as any)
 
   it('reconhece o autocomplete do filtro pela zona', () => {
@@ -33,5 +33,19 @@ describe('filtro da lista como Autocomplete no app exportado', () => {
     const src = page({ type: 'select', options_type: 'relational', rel_table: 'clientes', rel_label: 'nome_empresa', rel_value: 'id' })
     expect(src).not.toContain('AutocompleteInput')
     expect(src).toContain('Filter_cliente_id_Select')
+  })
+  it('gatilho "pesquisar ao alterar": o autocomplete envia o formulário ao escolher e o combo vem dentro do AutoSubmit', () => {
+    const auto = page(ac, 'change')
+    expect(auto).toContain('submitOnChange')
+    const combo = page({ type: 'select', options_type: 'relational', rel_table: 'clientes', rel_label: 'nome_empresa', rel_value: 'id' }, 'change')
+    expect(combo).toContain("import { AutoSubmit } from '@/components/ui/auto-submit'")
+    expect(combo).toMatch(/<AutoSubmit><Suspense/)
+  })
+
+  it('gatilho "só ao pesquisar" (ou tela em modo manual): nada envia sozinho', () => {
+    expect(page(ac, 'manual')).not.toContain('submitOnChange')
+    const combo = { type: 'select', options_type: 'relational', rel_table: 'clientes', rel_label: 'nome_empresa', rel_value: 'id' }
+    expect(page(combo, 'manual')).not.toContain('AutoSubmit')
+    expect(page(combo, undefined, { filter_search_mode: 'manual' })).not.toContain('AutoSubmit')
   })
 })

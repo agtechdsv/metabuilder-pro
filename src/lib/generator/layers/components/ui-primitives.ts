@@ -302,6 +302,25 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
 }
 `)
 
+  // filtro que pesquisa ao alterar (Studio: gatilho do filtro): qualquer mudança de combo dentro dele envia o formulário de filtros
+  files.set('components/ui/auto-submit.tsx', `'use client'
+
+import type { ReactNode } from 'react'
+
+export function AutoSubmit({ children }: { children: ReactNode }) {
+  return (
+    <div
+      onChange={(e) => {
+        const form = (e.target as HTMLElement).closest('form')
+        if (form) form.requestSubmit()
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+`)
+
   files.set('components/ui/limit-selector.tsx', `'use client'
 
 import { useRouter, useSearchParams } from 'next/navigation'

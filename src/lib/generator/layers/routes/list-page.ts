@@ -4,6 +4,7 @@ import { exportMenuHtml, exportImportLine, routeExportFormats } from '../export'
 import { renderGridCellValue, toPascalCase, toCamel, helpIconJsx } from './helpers'
 import { visibleHelp } from '../../../helpText'
 import { isAutocompleteField, autocompleteProps } from '../autocomplete'
+import { fieldSearchTrigger, normalizeSearchMode } from '../../../filterSearchMode'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Listagem (pesquisa_cadastro — page.tsx)
@@ -109,6 +110,15 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
   const filterFields = route.filterFields.length > 0 ? route.filterFields : route.gridFields.filter(f => !f.isPrimaryKey && !f.isVirtual && !f.isByoc).slice(0, 3)
   const relationalFilterComponents: string[] = []
   let usesAutocompleteFilter = false
+  let usesAutoSubmit = false
+  // pesquisa ao alterar (gatilho do filtro, ou o modo da tela): vale para combos e autocomplete; campo de texto só pesquisa no Enter
+  const searchMode = normalizeSearchMode(route.rawLayoutConfig?.filter_search_mode)
+  const searchOnChange = (f: any) => fieldSearchTrigger({ config: f.config }, searchMode) === 'change'
+  const autoSubmit = (f: any, html: string) => {
+    if (!searchOnChange(f)) return html
+    usesAutoSubmit = true
+    return `<AutoSubmit>${html}</AutoSubmit>`
+  }
 
   // rótulo do filtro; com dica de ajuda (da zona Filtro), o ícone ? fica ao lado
   const filterLabel = (f: any) => {
@@ -145,7 +155,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
             <AutocompleteInput
               name="${col}_filter"
               defaultValue={params?.['${col}_filter'] || ''}
-              ${autocompleteProps(f, 'filter')}
+              ${autocompleteProps(f, 'filter')}${searchOnChange(f) ? ' submitOnChange' : ''}
             />
           </div>`
     }
@@ -180,7 +190,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
       return `
           <div className="flex flex-col gap-1.5 ${colSpanClass}">
             ${filterLabel(f)}
-            <Suspense
+            ${autoSubmit(f, `<Suspense
               fallback={
                 <select
                   name="${col}_filter"
@@ -192,7 +202,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
               }
             >
               <Filter_${col}_Select defaultValue={params?.['${col}_filter']} />
-            </Suspense>
+            </Suspense>`)}
           </div>`
     }
 
@@ -201,7 +211,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
       return `
           <div className="flex flex-col gap-1.5 ${colSpanClass}">
             ${filterLabel(f)}
-            <select
+            ${autoSubmit(f, `<select
               name="${col}_filter"
               defaultValue={params?.['${col}_filter'] || ''}
               className="w-full h-[42px] px-4 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl text-sm text-neutral-900 dark:text-neutral-300 outline-none focus:border-indigo-500 transition-all shadow-sm"
@@ -210,7 +220,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
               {(${optsCode} as Array<{value: string; label: string}>).map((opt, i) => (
                 <option key={i} value={opt.value}>{opt.label}</option>
               ))}
-            </select>
+            </select>`)}
           </div>`
     }
     return `
@@ -263,6 +273,7 @@ import { DeleteButton } from '@/components/ui/delete-button'
 import { CustomActionButton, CloseModalButton } from '@/components/ui/custom-action-button'
 import { LimitSelector } from '@/components/ui/limit-selector'
 ${usesAutocompleteFilter ? `import { AutocompleteInput } from '@/components/AutocompleteInput'
+` : ''}${usesAutoSubmit ? `import { AutoSubmit } from '@/components/ui/auto-submit'
 ` : ''}
 export const metadata: Metadata = { title: '${route.title}' }
 
