@@ -1,0 +1,15 @@
+{
+  "default": null,
+  "permission": [
+    {
+      "identifier": "dev-server-orphans",
+      "description": "allow dev_server_orphans: list leftover test servers from a previous run",
+      "commands": {
+        "allow": [
+          "dev_server_orphans"
+        ],
+        "deny": []
+      }
+    }
+  ]
+}

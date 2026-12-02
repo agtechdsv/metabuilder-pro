@@ -1,0 +1,15 @@
+{
+  "default": null,
+  "permission": [
+    {
+      "identifier": "dev-server-kill-orphans",
+      "description": "allow dev_server_kill_orphans: stop leftover test servers confirmed by the scan",
+      "commands": {
+        "allow": [
+          "dev_server_kill_orphans"
+        ],
+        "deny": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "default": null,
+  "permission": [
+    {
+      "identifier": "dev-server-start",
+      "description": "allow dev_server_start: start a per-session Next.js test server on a free port",
+      "commands": {
+        "allow": [
+          "dev_server_start"
+        ],
+        "deny": []
+      }
+    }
+  ]
+}

@@ -83,3 +83,18 @@ describe('servidor de teste por sessão: lado Rust (desktop)', () => {
     expect(norm).toContain('if pids.contains(&o.pid)')
   })
 })
+
+describe('servidor de teste por sessão: permissões do Tauri (sem elas o comando é recusado: "not allowed by ACL")', () => {
+  const caps = JSON.parse(read('src-tauri/capabilities/default.json'))
+  const cmds = ['dev_server_start', 'dev_server_stop', 'dev_server_stop_all', 'dev_server_list', 'dev_server_orphans', 'dev_server_kill_orphans']
+
+  for (const cmd of cmds) {
+    it(`${cmd}: tem arquivo de permissão e está liberado na capability`, () => {
+      const id = cmd.replace(/_/g, '-')
+      const perm = JSON.parse(read(`src-tauri/permissions/${id}.json`))
+      expect(perm.permission[0].identifier).toBe(id)
+      expect(perm.permission[0].commands.allow).toEqual([cmd])
+      expect(caps.permissions).toContain(id)
+    })
+  }
+})
