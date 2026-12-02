@@ -1,3 +1,4 @@
+import { createFilterEnhancer } from './filter-enhance'
 import { RouteNode } from '../../ast'
 import { renderFormField, getByocComponentName, toPascalCase, FORM_INPUT_FORMAT_HELPERS } from './helpers'
 
@@ -66,6 +67,7 @@ export function generateBlueprintPage(route: RouteNode): string {
     ? route.filterFields
     : []
 
+  const filterEnh = createFilterEnhancer(route)
   const filterInputs = filterFields.map(f => {
     const col = f.dbColumn.replace('.', '_')
     const gridSpan = f.config?.gridSpan || f.config?.component?.gridSpan || 3
@@ -75,6 +77,10 @@ export function generateBlueprintPage(route: RouteNode): string {
 
     let options = f.config?.options
     const defValExpr = `searchParams?.['${col}_filter'] || searchParams?.['${col}'] || searchParams?.['${f.dbColumn}'] || (('${col}').endsWith('_id') ? searchParams?.['${col}'.slice(0, -3)] : searchParams?.['${col}_id']) || ''`
+
+    // filtro configurado como Autocomplete (Busca Dinâmica): a busca vai ao servidor
+    const acFilter = filterEnh.autocomplete(f, col, colSpanClass, 'searchParams')
+    if (acFilter) return acFilter
 
     if (isRelational && targetTable) {
       const targetListVar = `${targetTable.toLowerCase()}LookupList`
@@ -133,13 +139,13 @@ export function generateBlueprintPage(route: RouteNode): string {
               />
             </div>
           </div>`
-  }).join('\n')
+  }).map((html, i) => filterEnh.wrap(filterFields[i], html)).join('\n')
 
   return `import { get${mn}List } from '@/app/actions/${mnLower}'
 ${lookupImports ? `${lookupImports}\n` : ''}import { BlueprintClient } from './BlueprintClient'
 import { DynamicIcon } from '@/app/components/DynamicIcon'
 import { CloseModalButton } from '@/components/ui/custom-action-button'
-import Link from 'next/link'
+${filterEnh.imports()}import Link from 'next/link'
 import { Plus, Search, RefreshCcw } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'

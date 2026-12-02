@@ -1,3 +1,4 @@
+import { createFilterEnhancer } from './filter-enhance'
 import { RouteNode } from '../../ast'
 import { toPascalCase, renderFormField, getByocComponentName, FORM_INPUT_FORMAT_HELPERS } from './helpers'
 import { exportMenuHtml, exportImportLine } from '../export'
@@ -69,6 +70,7 @@ export function generateKanbanPage(route: RouteNode): string {
 
   const relationalFilterComponents: string[] = []
 
+  const filterEnh = createFilterEnhancer(route)
   const filterInputs = filterFields.map(f => {
     const col = f.dbColumn.replace('.', '_')
     const gridSpan = f.config?.gridSpan || f.config?.component?.gridSpan || 3
@@ -87,6 +89,10 @@ export function generateKanbanPage(route: RouteNode): string {
         { label: 'Perdido', value: 'Perdido' }
       ]
     }
+
+    // filtro configurado como Autocomplete (Busca Dinâmica): a busca vai ao servidor
+    const acFilter = filterEnh.autocomplete(f, col, colSpanClass, 'params')
+    if (acFilter) return acFilter
 
     if (isRelational && targetTable) {
       const modelName = lookupModels.get(targetTable.toLowerCase())
@@ -165,7 +171,7 @@ export function generateKanbanPage(route: RouteNode): string {
               />
             </div>
           </div>`
-  }).join('\n')
+  }).map((html, i) => filterEnh.wrap(filterFields[i], html)).join('\n')
 
   const headerButtonsHtml = route.buttons.filter(b => b.placement === 'header').map(b => {
     if (b.actionType === 'create') {
@@ -191,7 +197,7 @@ export function generateKanbanPage(route: RouteNode): string {
 
   return `${exportImportLine(route)}import type { Metadata } from 'next'
 import { Suspense } from 'react'
-import Link from 'next/link'
+${filterEnh.imports()}import Link from 'next/link'
 import { get${mn}List } from '@/app/actions/${mnLower}'
 ${lookupImports ? `${lookupImports}\n` : ''}import { Loader2, Plus, Search, RefreshCcw, Zap, Download } from 'lucide-react'
 import { DynamicIcon } from '@/app/components/DynamicIcon'

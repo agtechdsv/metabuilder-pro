@@ -1,3 +1,4 @@
+import { createFilterEnhancer } from './filter-enhance'
 import { RouteNode } from '../../ast'
 import { renderFormField, getByocComponentName, toPascalCase, FORM_INPUT_FORMAT_HELPERS } from './helpers'
 import { exportMenuHtml, exportImportLine } from '../export'
@@ -104,6 +105,7 @@ export function generateGalleryPage(route: RouteNode): string {
     ? route.filterFields
     : (route.gridFields || []).filter(f => !f.isPrimaryKey && !f.isVirtual && !f.isByoc).slice(0, 3)
 
+  const filterEnh = createFilterEnhancer(route)
   const filterInputs = filterFields.map(f => {
     const col = f.dbColumn.replace('.', '_')
     const gridSpan = f.config?.gridSpan || f.config?.component?.gridSpan || 4
@@ -113,6 +115,10 @@ export function generateGalleryPage(route: RouteNode): string {
 
     let options = f.config?.options
     const defValExpr = `searchParams?.['${col}_filter'] || searchParams?.['${col}'] || searchParams?.['${f.dbColumn}'] || (('${col}').endsWith('_id') ? searchParams?.['${col}'.slice(0, -3)] : searchParams?.['${col}_id']) || ''`
+
+    // filtro configurado como Autocomplete (Busca Dinâmica): a busca vai ao servidor
+    const acFilter = filterEnh.autocomplete(f, col, colSpanClass, 'searchParams')
+    if (acFilter) return acFilter
 
     if (isRelational && targetTable) {
       const targetListVar = `${targetTable.toLowerCase()}LookupList`
@@ -171,7 +177,7 @@ export function generateGalleryPage(route: RouteNode): string {
               />
             </div>
           </div>`
-  }).join('\n')
+  }).map((html, i) => filterEnh.wrap(filterFields[i], html)).join('\n')
 
   const headerButtonsHtml = route.buttons.filter(b => b.placement === 'header').map(b => {
     if (b.actionType === 'create') {
@@ -198,7 +204,7 @@ export function generateGalleryPage(route: RouteNode): string {
   return `${exportImportLine(route)}import { get${mn}List } from '@/app/actions/${mnLower}'
 ${lookupImports ? `${lookupImports}\n` : ''}import { GalleryClient } from './GalleryClient'
 import { DynamicIcon } from '@/app/components/DynamicIcon'
-import Link from 'next/link'
+${filterEnh.imports()}import Link from 'next/link'
 import { Plus, Search, RefreshCcw, Download, Zap } from 'lucide-react'
 import { CloseModalButton } from '@/components/ui/custom-action-button'
 

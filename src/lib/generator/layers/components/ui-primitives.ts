@@ -307,9 +307,10 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
 
 import type { ReactNode } from 'react'
 
-export function AutoSubmit({ children }: { children: ReactNode }) {
+export function AutoSubmit({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
+      className={className}
       onChange={(e) => {
         const form = (e.target as HTMLElement).closest('form')
         if (form) form.requestSubmit()

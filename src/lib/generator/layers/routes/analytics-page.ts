@@ -1,3 +1,4 @@
+import { createFilterEnhancer } from './filter-enhance'
 import { RouteNode, AppAST, AnalyticsWidget } from '../../ast'
 import { renderGridCellValue, toPascalCase } from './helpers'
 import { biEngineEnabled } from '../bi-engine'
@@ -213,6 +214,7 @@ export function generateAnalyticsPage(route: RouteNode, ast: AppAST): string {
   // Filtros da view
   const relationalFilterComponents: string[] = []
   const filterFields = route.filterFields.length > 0 ? route.filterFields : route.gridFields.filter(f => !f.isPrimaryKey && !f.isVirtual && !f.isByoc).slice(0, 3)
+  const filterEnh = createFilterEnhancer(route)
   const filterInputs = filterFields.map(f => {
     const col = f.dbColumn.replace('.', '_')
     const gridSpan = f.config?.gridSpan || f.config?.component?.gridSpan || 3
@@ -232,6 +234,10 @@ export function generateAnalyticsPage(route: RouteNode, ast: AppAST): string {
         { label: 'Perdido', value: 'Perdido' }
       ]
     }
+
+    // filtro configurado como Autocomplete (Busca Dinâmica): a busca vai ao servidor
+    const acFilter = filterEnh.autocomplete(f, col, colSpanClass, 'params')
+    if (acFilter) return acFilter
 
     if (isRelational && targetTable) {
       const rm = relatedModels.find(m => m.table === targetTable)
@@ -312,7 +318,7 @@ export function generateAnalyticsPage(route: RouteNode, ast: AppAST): string {
                     />
                   </div>
                 </div>`
-  }).join('\n')
+  }).map((html, i) => filterEnh.wrap(filterFields[i], html)).join('\n')
 
   // Header custom actions & buttons
   const headerButtonsHtml = route.buttons.filter(b => b.placement === 'header').map(b => {
@@ -419,7 +425,7 @@ ${filterFields.map(f => {
 
   return `import type { Metadata } from 'next'
 import { Suspense } from 'react'
-import Link from 'next/link'
+${filterEnh.imports()}import Link from 'next/link'
 import { get${mn}List, delete${mn} } from '@/app/actions/${mnLower}'
 ${useBiEngine ? "import { getBiWidgetsData } from '@/app/actions/bi'\n" : ''}${relatedImports ? `${relatedImports}\n` : ''}import { Plus, Pencil, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Search, Filter, RotateCcw, Loader2 } from 'lucide-react'
 import { DynamicIcon } from '@/app/components/DynamicIcon'
