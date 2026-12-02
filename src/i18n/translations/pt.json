@@ -6051,6 +6051,13 @@
     "save_close": "Salvar e fechar",
     "save_failed": "Não foi possível salvar estes arquivos (erro ao gravar ou o arquivo mudou no disco e não foi sobrescrito). Nada foi fechado:",
     "save_failed_title": "Alterações não salvas",
+    "menu_close": "Fechar",
+    "menu_close_all": "Fechar Todos",
+    "menu_close_saved": "Fechar Salvos",
+    "menu_close_right": "Fechar Todos à Direita",
+    "menu_close_left": "Fechar Todos à Esquerda",
+    "menu_close_others": "Fechar Outros",
+    "close_many_title": "Fechar projetos",
     "dirty_hint": "Arquivos com alterações não salvas"
   },
   "ide_folder": {

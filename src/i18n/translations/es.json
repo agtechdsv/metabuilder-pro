@@ -6140,6 +6140,13 @@
     "save_close": "Guardar y cerrar",
     "save_failed": "No se pudieron guardar estos archivos (error al escribir, o el archivo cambió en el disco y no se sobrescribió). No se cerró nada:",
     "save_failed_title": "Cambios sin guardar",
+    "menu_close": "Cerrar",
+    "menu_close_all": "Cerrar Todos",
+    "menu_close_saved": "Cerrar Guardados",
+    "menu_close_right": "Cerrar Todos a la Derecha",
+    "menu_close_left": "Cerrar Todos a la Izquierda",
+    "menu_close_others": "Cerrar Otros",
+    "close_many_title": "Cerrar proyectos",
     "dirty_hint": "Archivos con cambios sin guardar"
   },
   "ide_folder": {

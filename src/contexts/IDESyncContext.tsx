@@ -22,6 +22,7 @@ import { folderKeyOf } from '@/utils/folderKey'
 import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/projectIdentity'
 import { askChoice, askDialog } from '@/utils/askDialog'
 import { planSwitch } from '@/lib/ideTargets'
+import { nextAfterClose } from '@/lib/ideTabSets'
 import { BACKUP_DEBOUNCE_MS, backupToSession } from '@/lib/sessionBackup'
 import { clearSessionBackup, readSessionBackup, writeSessionBackup } from '@/utils/sessionBackupIO'
 import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, planSessionSave, sessionChars, sessionKey, SESSION_SOFT_LIMIT_CHARS, type IdeSession } from '@/lib/ideSession'
@@ -686,39 +687,50 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   }
 
   /** ✕ da aba de projeto: fecha o projeto da faixa (pergunta se há texto não salvo). Fechar o último fecha a IDE. */
-  const closeProjectTab = async (key: string) => {
-    const item = openTargets.find(x => sessionKey(x) === key)
-    if (!item) return
-    const n = dirtyOf(key)
-    if (n > 0) {
-      const choice = await askSaveOrDiscard(
-        t('ide_session.close_dirty', '{name} tem {n} arquivo(s) com alterações não salvas. Salvar antes de fechar o projeto, ou descartar?').replace('{name}', item.name).replace('{n}', String(n)),
-        t('ide_session.close_title', 'Fechar projeto'),
-      )
+  const closeProjectTab = (key: string) => closeProjectTabs([key])
+
+  /**
+   * Fecha várias abas de projeto de uma vez (menu de contexto: Fechar Todos, Salvos, à Direita, à Esquerda, Outros). Um aviso só para todas as que têm
+   * texto não salvo (Salvar e fechar / Fechar e descartar / Cancelar). Se alguma não puder ser salva, NADA é fechado. Fechar a que está ativa leva à
+   * vizinha mais próxima que continua aberta; se não sobra nenhuma, fecha a IDE.
+   */
+  const closeProjectTabs = async (keys: string[]) => {
+    const items = openTargets.filter(x => keys.includes(sessionKey(x)))
+    if (items.length === 0) return
+    const lines = items.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(l => l.n > 0)
+    if (lines.length > 0) {
+      const message = items.length === 1
+        ? t('ide_session.close_dirty', '{name} tem {n} arquivo(s) com alterações não salvas. Salvar antes de fechar o projeto, ou descartar?').replace('{name}', lines[0].name).replace('{n}', String(lines[0].n))
+        : `${t('ide_session.exit_body', 'Há alterações não salvas nestes projetos:')}\n\n${lines.map(l => `• ${l.name}: ${l.n}`).join('\n')}`
+      const choice = await askSaveOrDiscard(message, items.length === 1 ? t('ide_session.close_title', 'Fechar projeto') : t('ide_session.close_many_title', 'Fechar projetos'))
       if (!choice) return
       if (choice === 'save') {
-        const problems = await saveProjectFiles(key)
+        const problems: string[] = []
+        for (const x of items) problems.push(...(await saveProjectFiles(sessionKey(x))))
         if (problems.length > 0) { await showSaveProblems(problems); return }
       }
     }
-    const isActive = !!target && sessionKey(target) === key
-    if (isActive) {
-      const others = openTargets.filter(x => sessionKey(x) !== key)
-      if (others.length === 0) { forgetSessions(); closeIDE(); return }
-      // vai para a aba vizinha; se a troca for bloqueada (operação em andamento) o projeto continua aberto
-      const idx = openTargets.findIndex(x => sessionKey(x) === key)
-      const neighbor = others[Math.min(idx, others.length - 1)]
+    const closing = items.map(x => sessionKey(x))
+    const order = openTargets.map(x => sessionKey(x))
+    if (order.every(k => closing.includes(k))) { forgetSessions(); closeIDE(); return }
+    if (target && closing.includes(sessionKey(target))) {
+      // vai para a vizinha que continua aberta; se a troca for bloqueada (operação em andamento) nada é fechado
+      const nextKey = nextAfterClose(order, sessionKey(target), closing)
+      const neighbor = openTargets.find(x => sessionKey(x) === nextKey)
+      if (!neighbor) return
       const switched = await requestSwitchTarget(neighbor)
       if (!switched) return
-      // a troca guardou a sessão de quem saiu; ao fechar o projeto ela é descartada
+      // a troca guardou a sessão de quem saiu; ao fechar o projeto ela é descartada abaixo
     }
-    sessionsRef.current.delete(key)
-    setBackgroundDirty(d => { const { [key]: _gone, ...rest } = d; return rest })
-    setBackgroundMerge(m => { const { [key]: _gone, ...rest } = m; return rest })
-    setOpenTargets(list => list.filter(x => sessionKey(x) !== key))
-    // o dev fechou o projeto e descartou o que não estava salvo: a cópia de segurança também vai embora
-    recoveredFolders.current.delete(folderKeyOf(item))
-    void clearSessionBackup(folderKeyOf(item))
+    for (const key of closing) sessionsRef.current.delete(key)
+    setBackgroundDirty(d => Object.fromEntries(Object.entries(d).filter(([k]) => !closing.includes(k))))
+    setBackgroundMerge(m => Object.fromEntries(Object.entries(m).filter(([k]) => !closing.includes(k))))
+    setOpenTargets(list => list.filter(x => !closing.includes(sessionKey(x))))
+    // o dev fechou o projeto e descartou (ou salvou) o que estava aberto: a cópia de segurança também vai embora
+    for (const item of items) {
+      recoveredFolders.current.delete(folderKeyOf(item))
+      void clearSessionBackup(folderKeyOf(item))
+    }
   }
 
   const forgetSessions = () => {
@@ -798,6 +810,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
             projectTabs={openTargets.map(x => ({ key: sessionKey(x), target: x, name: x.name, folder: folderKeyOf(x) !== x.slug ? folderKeyOf(x) : '', dirty: dirtyOf(sessionKey(x)), merge: mergeOf(sessionKey(x)), active: !!target && sessionKey(target) === sessionKey(x) }))}
             onSelectProjectTab={key => { const item = openTargets.find(x => sessionKey(x) === key); if (item) void requestSwitchTarget(item) }}
             onCloseProjectTab={key => { void closeProjectTab(key) }}
+            onCloseProjectTabs={keys => { void closeProjectTabs(keys) }}
             dirtyByTarget={dirtyByTarget}
             syncReadyFolder={syncReadyFolder}
             fs={fsState}

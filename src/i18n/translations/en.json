@@ -6051,6 +6051,13 @@
     "save_close": "Save and close",
     "save_failed": "These files could not be saved (write error, or the file changed on disk and was not overwritten). Nothing was closed:",
     "save_failed_title": "Unsaved changes",
+    "menu_close": "Close",
+    "menu_close_all": "Close All",
+    "menu_close_saved": "Close Saved",
+    "menu_close_right": "Close All to the Right",
+    "menu_close_left": "Close All to the Left",
+    "menu_close_others": "Close Others",
+    "close_many_title": "Close projects",
     "dirty_hint": "Files with unsaved changes"
   },
   "ide_folder": {

@@ -60,6 +60,17 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(read('src/components/ui/AskDialogHost.tsx')).toContain('data-testid="ask-choices"')
   })
 
+  it('abas de projeto: botão do meio fecha, botão direito abre o menu e fechar várias pede um aviso só', () => {
+    const tabs = read('src/components/ide/IDEProjectTabs.tsx')
+    expect(tabs).toContain('onAuxClick')
+    expect(tabs).toContain('e.button === 1')
+    expect(tabs).toContain('onContextMenu')
+    expect(tabs).toContain('keysToClose(en.kind, order, menu.key, isDirty)')
+    expect(provider).toContain('closeProjectTabs(keys)')
+    expect(provider).toContain('nextAfterClose(order, sessionKey(target), closing)')
+    expect(read('src/components/ide/IDEModal.tsx')).toContain('onCloseMany={onCloseProjectTabs}')
+  })
+
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
     expect(provider).toMatch(/setTitle\(`IDE Local - \$\{target\.name\} - MetaBuilder PRO`\)/)
     const cap = JSON.parse(read('src-tauri/capabilities/default.json'))
