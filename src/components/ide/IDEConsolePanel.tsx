@@ -17,6 +17,8 @@ export interface IDEConsolePanelProps {
   handleInstall: () => Promise<void>
   isInstalling: boolean
   devProcess: any
+  /** porta do servidor de teste da sessão ativa (a primeira livre a partir da 3000) */
+  devPort?: number
   isSyncing: boolean
   handleStart: () => Promise<void>
   handleStop: () => Promise<void>
@@ -79,6 +81,7 @@ export function IDEConsolePanel({
   handleInstall,
   isInstalling,
   devProcess,
+  devPort,
   isSyncing,
   handleStart,
   handleStop,
@@ -285,6 +288,7 @@ export function IDEConsolePanel({
                         </span>
                       </button>
                     )}
+                    {devPort !== undefined && <span className="text-[10px] text-green-500/70 font-semibold">:{devPort}</span>}
 
                     {/* Open Browser */}
                     <button

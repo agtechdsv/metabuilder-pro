@@ -59,8 +59,19 @@ export function isDatabaseLog(text: string): boolean {
   return false
 }
 
-export function useIDEConsole() {
-  const [consoleLogs, setConsoleLogs] = useState<ConsoleLog[]>([])
+const NO_LOGS: ConsoleLog[] = []
+/** linhas guardadas por sessão (cada servidor de teste tem o seu console; passar de tantas descarta as mais antigas) */
+const MAX_LOGS_PER_SESSION = 5000
+
+/**
+ * Console da IDE: um por sessão (aba de projeto + pasta). `activeKey` é a sessão da tela; quem escreve pode dizer a sessão dona do texto
+ * (o log de um servidor que roda em outra aba não aparece nesta).
+ */
+export function useIDEConsole(activeKey: string = '') {
+  const [logsByKey, setLogsByKey] = useState<Record<string, ConsoleLog[]>>({})
+  const activeKeyRef = useRef(activeKey)
+  activeKeyRef.current = activeKey
+  const consoleLogs = logsByKey[activeKey] ?? NO_LOGS
   const [showConsole, setShowConsole] = useState(true)
   const [isDetailedConsole, setIsDetailedConsoleState] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -80,18 +91,34 @@ export function useIDEConsole() {
     })
   }
 
-  const addConsoleLog = (text: string, type: 'info' | 'error' | 'warn' | 'stdout' = 'stdout') => {
+  const addConsoleLog = (text: string, type: 'info' | 'error' | 'warn' | 'stdout' = 'stdout', key?: string) => {
     const clean = stripAnsiCodes(text)
     const isDb = isDatabaseLog(clean)
-    setConsoleLogs(prev => [...prev, {
-      ts: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      text: clean,
-      type,
-      isDb
-    }])
+    const k = key ?? activeKeyRef.current
+    setLogsByKey(prev => {
+      const list = [...(prev[k] ?? NO_LOGS), {
+        ts: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        text: clean,
+        type,
+        isDb
+      }]
+      return { ...prev, [k]: list.length > MAX_LOGS_PER_SESSION ? list.slice(-MAX_LOGS_PER_SESSION) : list }
+    })
   }
 
-  const clearConsole = () => setConsoleLogs([])
+  /** Limpa o console da sessão ativa (botão da lixeira). */
+  const clearConsole = () => {
+    const k = activeKeyRef.current
+    setLogsByKey(prev => (k in prev ? { ...prev, [k]: NO_LOGS } : prev))
+  }
+  /** Descarta o console de uma sessão que acabou (aba fechada). */
+  const dropConsole = (key: string) => setLogsByKey(prev => {
+    if (!(key in prev)) return prev
+    const { [key]: _gone, ...rest } = prev
+    return rest
+  })
+  /** Descarta todos (IDE fechada). */
+  const clearAllConsoles = () => setLogsByKey(prev => (Object.keys(prev).length === 0 ? prev : {}))
 
   // Auto-scroll console to bottom on new logs
   useEffect(() => {
@@ -105,6 +132,8 @@ export function useIDEConsole() {
     consoleEndRef,
     addConsoleLog,
     clearConsole,
+    dropConsole,
+    clearAllConsoles,
     isDetailedConsole,
     setIsDetailedConsole
   }

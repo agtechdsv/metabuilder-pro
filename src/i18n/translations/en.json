@@ -4058,7 +4058,13 @@
       "portable_node_msg2": "Would you like MetaBuilder to automatically download and configure a portable version of Node? (Approx. 30MB)",
       "portable_java_msg1": "Java 21 is required to run the backend.",
       "portable_java_msg2": "Would you like MetaBuilder to automatically download and configure a portable version of Java? (Approx. 190MB)",
-      "download_install": "Download and Install"
+      "download_install": "Download and Install",
+      "build_other_running": "A Build is already running in another tab. Wait for it to finish.",
+      "server_port": "Server on port {port}",
+      "port_busy": "Port {port} is in use. A Java project frontend needs port 3000 (the backend only allows that origin): stop whatever is using it and try again.",
+      "no_free_port": "No free port between 3000 and 3099.",
+      "server_start_error": "Error starting server:",
+      "opening_browser_port": "↗ Opening localhost:{port} in the browser..."
     },
     "git": {
       "sync_discarded": "Sync Discarded",
@@ -5401,7 +5407,8 @@
       "error_starting_spring_boot": "Error starting Spring Boot:",
       "open_explorer": "Open in Explorer",
       "save": "Save (Ctrl+S)",
-      "save_all": "Save All"
+      "save_all": "Save All",
+      "app_ready_port": "Application ready at localhost:{port}"
     },
     "eject_modal": {
       "title": "Sync Configuration",
@@ -7462,5 +7469,16 @@
     "dot_none": "No pending approvals",
     "dot_one": "1 approval waiting for you",
     "dot_many": "{n} approvals waiting for you"
+  },
+  "ide_servers": {
+    "title": "Test server running",
+    "body": "The test server of these projects will be stopped:",
+    "ok": "Stop and close"
+  },
+  "ide_orphans": {
+    "title": "Forgotten test servers",
+    "body": "Test servers from a previous session are still running in these folders:\n\n{folders}\n\nStop them now?",
+    "kill": "Stop",
+    "keep": "Leave running"
   }
 }

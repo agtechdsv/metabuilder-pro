@@ -83,7 +83,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   const [backupReadyFolder, setBackupReadyFolder] = useState('')
 
   // Injected specialized hooks
-  const consoleState = useIDEConsole()
+  const consoleState = useIDEConsole(target ? sessionKey(target) : '')
   const fsState = useIDEFileSystem({ targetSlug: folderKeyOf(target) || undefined })
   const monacoRef = useRef<any>(null)
   const tabsState = useIDETabs({ targetSlug: folderKeyOf(target) || undefined, monacoRef })
@@ -341,35 +341,49 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     }
   }, [isOpen, target])
 
-  // Cleanup npm dev server process when IDE modal is fully closed
+  // IDE fechada: encerra os servidores de teste que esta janela iniciou (cada servidor é de uma aba; nunca mexe nos de outra janela)
   useEffect(() => {
-    if (!isOpen && serverState.devProcess) {
-      serverState.devProcess.kill()
-      serverState.setDevProcess(null)
-    }
-  }, [isOpen, serverState.devProcess])
+    if (!isOpen) void serverState.stopAllServers()
+  }, [isOpen])
 
-  // Limpa o console quando a IDE fecha ou na descarga/fechamento da janela
+  // Limpa os consoles quando a IDE fecha ou na descarga/fechamento da janela
   useEffect(() => {
     if (!isOpen) {
-      consoleState.clearConsole()
+      consoleState.clearAllConsoles()
     }
   }, [isOpen])
 
   useEffect(() => {
     const handleBeforeUnload = () => {
-      consoleState.clearConsole()
-      if (serverState.devProcess) {
-        serverState.devProcess.kill()
-        serverState.setDevProcess(null)
-      }
+      consoleState.clearAllConsoles()
+      void serverState.stopAllServers()
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
 
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload)
     }
-  }, [serverState.devProcess])
+  }, [serverState.devProcess, serverState.springProcess])
+
+  // Primeira abertura da IDE nesta execução do app: servidores de teste que ficaram vivos de uma execução anterior (queda ou fechamento forçado)
+  const orphansChecked = useRef(false)
+  useEffect(() => {
+    if (!isOpen || orphansChecked.current || !isTauri()) return
+    orphansChecked.current = true
+    void (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core')
+        const orphans = await invoke<Array<{ pid: number; folder: string }>>('dev_server_orphans')
+        if (!orphans || orphans.length === 0) return
+        const folders = Array.from(new Set(orphans.map(o => o.folder)))
+        const ok = await askDialog(
+          t('ide_orphans.body', 'Há servidores de teste de uma sessão anterior ainda rodando nestas pastas:\n\n{folders}\n\nEncerrar agora?').replace('{folders}', folders.map(f => `• ${f}`).join('\n')),
+          { title: t('ide_orphans.title', 'Servidores de teste esquecidos'), kind: 'warning', okLabel: t('ide_orphans.kill', 'Encerrar'), cancelLabel: t('ide_orphans.keep', 'Deixar rodando') },
+        )
+        if (ok) await invoke('dev_server_kill_orphans', { pids: orphans.map(o => o.pid) })
+      } catch (e) { console.warn('Varredura de servidores de teste:', e) }
+    })()
+  }, [isOpen])
 
   const setIsMinimized = (value: boolean) => {
     if (isDetached && value) {
@@ -429,7 +443,6 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
       tabsState.resetTabs()
       gitState.resetGit()
     }
-    consoleState.clearConsole()
     setIsDetached(!!opts?.detached)
     setTarget(newTarget)
     setIsOpen(true)
@@ -463,7 +476,8 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     fsState.resetFileSystem()
     tabsState.resetTabs()
     gitState.resetGit()
-    consoleState.clearConsole()
+    void serverState.stopAllServers()
+    consoleState.clearAllConsoles()
     if (detached) {
       import('@tauri-apps/api/webviewWindow')
         .then(({ getCurrentWebviewWindow }) => getCurrentWebviewWindow().close())
@@ -474,12 +488,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   const handleResetProjectToCleanState = async () => {
     if (!syncManager || !target) return
     try {
-      if (serverState.devProcess) {
-        try {
-          await serverState.devProcess.kill()
-        } catch (e) {}
-        serverState.setDevProcess(null)
-      }
+      await serverState.stopServerOf(sessionKey(target), true)
       if (serverState.springProcess) {
         try {
           await serverState.springProcess.kill()
@@ -487,7 +496,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
         serverState.setSpringProcess(null)
       }
 
-      // Parada direta via invoke para garantir que nenhuma porta (3000/8080) fique presa
+      // Parada direta via invoke para garantir que o Spring (8080) não fique preso
       try {
         const { invoke } = await import('@tauri-apps/api/core')
         await invoke('stopcli')
@@ -523,7 +532,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
       sameTarget: next.type === target.type && next.id === target.id && (!next.folderKey || folderKeyOf(next) === folderKeyOf(target)),
       // sincronizar, push e pull NÃO bloqueiam (continuam em segundo plano); commit, confirmação de merge e descarte usam janelas e estado da tela
       busy: gitState.isCommitting || gitState.isConfirming || gitState.isDiscarding,
-      serverRunning: !!(serverState.devProcess || serverState.springProcess),
+      serverRunning: !!serverState.springProcess,
     })
     if (plan.kind === 'noop') return false
     if (plan.kind === 'block') {
@@ -542,11 +551,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
       )
       if (!ok) return false
     }
-    // para o servidor do projeto de antes (o kill de cada um já pede ao desktop para encerrar o processo)
-    if (serverState.devProcess) {
-      try { await serverState.devProcess.kill() } catch { /* já parado */ }
-      serverState.setDevProcess(null)
-    }
+    // o Next.js de cada aba continua rodando em segundo plano (porta própria); só o Spring Boot, que é um só, para
     if (serverState.springProcess) {
       try { await serverState.springProcess.kill() } catch { /* já parado */ }
       serverState.setSpringProcess(null)
@@ -691,6 +696,16 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     return [...(await writeAll(plan.toWrite)), ...plan.conflicts]
   }
 
+  /** Há servidor de teste rodando nestes projetos? Avisa que ele será encerrado e pergunta; false = o dev desistiu. */
+  const confirmStopServers = async (items: IDETarget[]): Promise<boolean> => {
+    const running = items.filter(x => serverState.runningServerKeys.includes(sessionKey(x)))
+    if (running.length === 0) return true
+    return askDialog(
+      `${t('ide_servers.body', 'O servidor de teste destes projetos será encerrado:')}\n\n${running.map(x => `• ${x.name}`).join('\n')}`,
+      { title: t('ide_servers.title', 'Servidor de teste em execução'), kind: 'warning', okLabel: t('ide_servers.ok', 'Encerrar e fechar'), cancelLabel: t('ide_switch.confirm_cancel', 'Cancelar') },
+    )
+  }
+
   /** ✕ da aba de projeto: fecha o projeto da faixa (pergunta se há texto não salvo). Fechar o último fecha a IDE. */
   const closeProjectTab = (key: string) => closeProjectTabs([key])
 
@@ -715,6 +730,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     if (items.length === 0) return
     // fechar no meio de uma sincronização, push ou pull interromperia a operação: espera terminar
     if (await blockIfRunning(items)) return
+    if (!(await confirmStopServers(items))) return
     const lines = items.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(l => l.n > 0)
     if (lines.length > 0) {
       const message = items.length === 1
@@ -740,6 +756,8 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
       if (!switched) return
       // a troca guardou a sessão de quem saiu; ao fechar o projeto ela é descartada abaixo
     }
+    // o servidor de teste de cada aba fechada é encerrado junto, e o console dela descartado
+    for (const key of closing) { await serverState.stopServerOf(key, true); consoleState.dropConsole(key) }
     for (const key of closing) sessionsRef.current.delete(key)
     setBackgroundDirty(d => Object.fromEntries(Object.entries(d).filter(([k]) => !closing.includes(k))))
     setBackgroundMerge(m => Object.fromEntries(Object.entries(m).filter(([k]) => !closing.includes(k))))
@@ -770,6 +788,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   /** Fechar a IDE: avisa se QUALQUER projeto aberto tem texto não salvo (não só o que está na tela). */
   const requestCloseIDE = async () => {
     if (await blockIfRunning(openTargets)) return
+    if (!(await confirmStopServers(openTargets))) return
     const lines = openTargets.map(x => ({ name: x.name, n: dirtyOf(sessionKey(x)) })).filter(x => x.n > 0)
     if (lines.length > 0) {
       const choice = await askSaveOrDiscard(

@@ -17,7 +17,8 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(provider).not.toMatch(/reason === 'merge'/)
     expect(provider).toMatch(/mergePending:\s*gitState\.sandboxMode/)
     expect(provider).toMatch(/hideCancel:\s*true/)
-    expect(provider).toMatch(/serverState\.devProcess\.kill\(\)/)
+    // o Next.js de cada aba segue rodando ao trocar (porta própria); só o Spring Boot, que é um só, para
+    expect(provider).not.toMatch(/serverState\.devProcess\.kill\(\)/)
     expect(provider).toMatch(/serverState\.springProcess\.kill\(\)/)
     expect(provider).toMatch(/requestSwitchTarget\(next\)/)
   })

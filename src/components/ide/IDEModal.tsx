@@ -263,6 +263,7 @@ export function IDEModal({
               handleInstall={server.handleInstall}
               isInstalling={server.isInstalling}
               devProcess={server.devProcess}
+              devPort={server.devPort}
               isSyncing={git.isSyncing}
               handleStart={server.handleStart}
               handleStop={server.handleStop}

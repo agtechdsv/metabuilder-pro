@@ -18,6 +18,264 @@ struct CliState {
     dev_pid: Mutex<Option<u32>>,
 }
 
+// ── Servidores de teste (Next.js) da IDE Local: um por aba de projeto + pasta ──
+// A chave é a mesma da sessão da aba (tipo:id:pasta). A porta é escolhida aqui (a primeira livre a partir da 3000) e fica ligada à sessão:
+// Stop e Browser leem a porta da sessão, e fechar a aba (ou a IDE) encerra a árvore de processos dela. Nada aqui mata "pela porta".
+struct DevSession {
+    pid: u32,
+    port: u16,
+    child: Option<CommandChild>,
+}
+
+struct DevServers {
+    sessions: Mutex<std::collections::HashMap<String, DevSession>>,
+    /// a varredura de processos órfãos roda uma vez por abertura do app (sessões ainda vazias)
+    swept: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct DevLog {
+    key: String,
+    text: String,
+    error: bool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct DevExit {
+    key: String,
+    code: Option<i32>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct DevPort {
+    key: String,
+    port: u16,
+}
+
+#[derive(serde::Serialize)]
+struct DevOrphan {
+    pid: u32,
+    folder: String,
+}
+
+#[derive(serde::Serialize)]
+struct DevInfo {
+    key: String,
+    port: u16,
+}
+
+/// A porta está livre para o servidor? (nenhum outro processo escuta nela, em IPv4 ou IPv6)
+fn port_is_free(port: u16) -> bool {
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
+    let taken = |r: std::io::Result<TcpListener>| {
+        matches!(r, Err(ref e) if e.kind() == ErrorKind::AddrInUse || e.kind() == ErrorKind::PermissionDenied)
+    };
+    !(taken(TcpListener::bind(("127.0.0.1", port))) || taken(TcpListener::bind(("0.0.0.0", port))) || taken(TcpListener::bind(("::", port))))
+}
+
+/// Encerra o processo e todos os filhos dele (o npm abre node dentro de node).
+fn kill_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).output();
+    }
+}
+
+fn stop_session(session: DevSession) {
+    kill_tree(session.pid);
+    if let Some(child) = session.child {
+        let _ = child.kill();
+    }
+}
+
+/// Porta lida de uma linha do Next ("- Local:  http://localhost:3001"), para corrigir a porta guardada se o `package.json` do projeto fixar outra.
+fn port_from_log(line: &str) -> Option<u16> {
+    if !line.contains("Local:") {
+        return None;
+    }
+    let rest = &line[line.find("localhost:")? + "localhost:".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+#[command]
+fn dev_server_start(
+    app: tauri::AppHandle,
+    state: State<'_, DevServers>,
+    key: String,
+    project_path: String,
+    fixed_port: Option<u16>,
+) -> Result<u16, String> {
+    let mut sessions = state.sessions.lock().unwrap();
+    if let Some(s) = sessions.get(&key) {
+        return Ok(s.port);
+    }
+    let used: Vec<u16> = sessions.values().map(|s| s.port).collect();
+    let port = match fixed_port {
+        Some(p) => {
+            if used.contains(&p) || !port_is_free(p) {
+                return Err(format!("PORT_BUSY:{}", p));
+            }
+            p
+        }
+        None => (3000u16..3100)
+            .find(|p| !used.contains(p) && port_is_free(*p))
+            .ok_or_else(|| "NO_FREE_PORT".to_string())?,
+    };
+
+    let script = format!(
+        "set \"DATABASE_URL=\" && set \"NEXT_PUBLIC_SUPABASE_URL=\" && set \"SUPABASE_SERVICE_ROLE_KEY=\" && set \"PORT={}\" && npm run dev",
+        port
+    );
+    let mut command = app.shell().command("cmd").args(vec!["/c".to_string(), script]).current_dir(&project_path);
+    if let Ok(home) = app.path().home_dir() {
+        let node_path = home.join(".metabuilder").join("node20");
+        if node_path.exists() {
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            command = command.env("PATH", format!("{};{}", node_path.to_string_lossy(), current_path));
+        }
+    }
+    let (mut rx, child) = command.spawn().map_err(|e| e.to_string())?;
+    let pid = child.pid();
+    sessions.insert(key.clone(), DevSession { pid, port, child: Some(child) });
+    drop(sessions);
+
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            match event {
+                tauri_plugin_shell::process::CommandEvent::Stdout(line) => {
+                    let text = String::from_utf8_lossy(&line).to_string();
+                    if let Some(real) = port_from_log(&text) {
+                        let st = app_handle.state::<DevServers>();
+                        let mut map = st.sessions.lock().unwrap();
+                        if let Some(s) = map.get_mut(&key) {
+                            if s.pid == pid && s.port != real {
+                                s.port = real;
+                                let _ = app_handle.emit("dev-server-port", DevPort { key: key.clone(), port: real });
+                            }
+                        }
+                    }
+                    let _ = app_handle.emit("dev-server-log", DevLog { key: key.clone(), text, error: false });
+                }
+                tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
+                    let text = String::from_utf8_lossy(&line).to_string();
+                    let _ = app_handle.emit("dev-server-log", DevLog { key: key.clone(), text, error: true });
+                }
+                tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
+                    {
+                        // só limpa se a sessão ainda for esta (um Start novo na mesma chave não é apagado)
+                        let st = app_handle.state::<DevServers>();
+                        let mut map = st.sessions.lock().unwrap();
+                        if map.get(&key).map(|s| s.pid == pid).unwrap_or(false) {
+                            map.remove(&key);
+                        }
+                    }
+                    let _ = app_handle.emit("dev-server-exit", DevExit { key: key.clone(), code: payload.code });
+                }
+                _ => {}
+            }
+        }
+    });
+
+    Ok(port)
+}
+
+#[command]
+fn dev_server_stop(state: State<'_, DevServers>, key: String) -> Result<bool, String> {
+    let session = state.sessions.lock().unwrap().remove(&key);
+    match session {
+        Some(s) => {
+            stop_session(s);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+#[command]
+fn dev_server_stop_all(state: State<'_, DevServers>) -> Result<u32, String> {
+    let all: Vec<DevSession> = state.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+    let n = all.len() as u32;
+    for s in all {
+        stop_session(s);
+    }
+    Ok(n)
+}
+
+#[command]
+fn dev_server_list(state: State<'_, DevServers>) -> Vec<DevInfo> {
+    state.sessions.lock().unwrap().iter().map(|(k, s)| DevInfo { key: k.clone(), port: s.port }).collect()
+}
+
+/// Processos `next` de projetos do MetaBuilder (pasta AGTech\MetaBuilderPRO) que ficaram vivos de uma execução anterior (queda ou fechamento forçado).
+#[cfg(target_os = "windows")]
+fn scan_orphans() -> Vec<DevOrphan> {
+    use std::process::Command;
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\AGTech\\MetaBuilderPRO\\*' -and $_.CommandLine -like '*next*' } | ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }";
+    let out = match Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return vec![],
+    };
+    let marker = "MetaBuilderPRO\\";
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (pid, cmd) = l.split_once('|')?;
+            let pid: u32 = pid.trim().parse().ok()?;
+            let at = cmd.find(marker)? + marker.len();
+            let folder: String = cmd[at..].chars().take_while(|c| *c != '\\' && *c != '"').collect();
+            if folder.is_empty() { None } else { Some(DevOrphan { pid, folder }) }
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn scan_orphans() -> Vec<DevOrphan> {
+    vec![]
+}
+
+/// Primeira chamada depois de abrir o app: lista os servidores de teste que sobraram. Nas seguintes devolve vazio (não confunde com servidores desta execução).
+#[command]
+fn dev_server_orphans(state: State<'_, DevServers>) -> Vec<DevOrphan> {
+    if state.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return vec![];
+    }
+    scan_orphans()
+}
+
+/// Encerra os órfãos (só os que a varredura de agora confirma; um pid qualquer vindo da tela é ignorado).
+#[command]
+fn dev_server_kill_orphans(pids: Vec<u32>) -> u32 {
+    let now = scan_orphans();
+    let mut n = 0;
+    for o in now {
+        if pids.contains(&o.pid) {
+            kill_tree(o.pid);
+            n += 1;
+        }
+    }
+    n
+}
+
+
 // ── Spring Boot state (separado do CliState — nunca compartilhar) ──
 struct SpringState {
     child: Mutex<Option<CommandChild>>,
@@ -194,16 +452,7 @@ fn kill_dev_process_tree(state: &CliState) {
         let _ = child.kill();
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::process::Command;
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let _ = Command::new("cmd")
-            .args(["/c", "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr :3000 ^| findstr LISTENING') do taskkill /F /PID %a"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
+    // (antes também matava quem escutasse na porta 3000: derrubava até o CLI do dev. Os servidores de teste são encerrados por sessão: dev_server_stop*)
 }
 
 #[command]
@@ -1013,6 +1262,11 @@ pub fn run() {
                 dev_pid: Mutex::new(None),
             });
 
+            app.manage(DevServers {
+                sessions: Mutex::new(std::collections::HashMap::new()),
+                swept: std::sync::atomic::AtomicBool::new(false),
+            });
+
             app.manage(PtyState {
                 pty_master: Mutex::new(None),
                 pty_writer: Mutex::new(None),
@@ -1196,6 +1450,12 @@ pub fn run() {
             start_nextjs_dev,
             start_npm_install,
             start_nextjs_server,
+            dev_server_start,
+            dev_server_stop,
+            dev_server_stop_all,
+            dev_server_list,
+            dev_server_orphans,
+            dev_server_kill_orphans,
             statuscli,
             runsynccli,
             openbrowser,
@@ -1222,12 +1482,18 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { .. } => {
                 let state = app_handle.state::<CliState>();
                 kill_dev_process_tree(&state);
+                let devs = app_handle.state::<DevServers>();
+                let all: Vec<DevSession> = devs.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+                for s in all { stop_session(s); }
             }
             tauri::RunEvent::WindowEvent { label, event: window_event, .. } => {
                 if label == "main" {
                     if let tauri::WindowEvent::Destroyed = window_event {
                         let state = app_handle.state::<CliState>();
                         kill_dev_process_tree(&state);
+                        let devs = app_handle.state::<DevServers>();
+                        let all: Vec<DevSession> = devs.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+                        for s in all { stop_session(s); }
                         std::process::exit(0);
                     }
                 }
@@ -1235,4 +1501,25 @@ pub fn run() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod dev_server_tests {
+    use super::*;
+
+    #[test]
+    fn porta_ocupada_nao_e_livre_e_a_solta_volta_a_ser() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(!port_is_free(port));
+        drop(l);
+        assert!(port_is_free(port));
+    }
+
+    #[test]
+    fn porta_lida_da_linha_do_next() {
+        assert_eq!(port_from_log("   - Local:        http://localhost:3001"), Some(3001));
+        assert_eq!(port_from_log("   - Network:      http://172.19.160.1:3000"), None);
+        assert_eq!(port_from_log("Ready in 443ms"), None);
+    }
 }

@@ -4146,7 +4146,13 @@
       "portable_node_msg2": "¿Desea que MetaBuilder descargue y configure automáticamente una versión portátil de Node? (Aprox. 30MB)",
       "portable_java_msg1": "Se requiere Java 21 para ejecutar el backend.",
       "portable_java_msg2": "¿Desea que MetaBuilder descargue y configure automáticamente una versión portátil de Java? (Aprox. 190MB)",
-      "download_install": "Descargar e Instalar"
+      "download_install": "Descargar e Instalar",
+      "build_other_running": "Ya hay un Build en curso en otra pestaña. Espere a que termine.",
+      "server_port": "Servidor en el puerto {port}",
+      "port_busy": "El puerto {port} está ocupado. El frontend de un proyecto Java necesita el puerto 3000 (el backend solo permite ese origen): cierre lo que lo usa e inténtelo de nuevo.",
+      "no_free_port": "Ningún puerto libre entre 3000 y 3099.",
+      "server_start_error": "Error al iniciar el servidor:",
+      "opening_browser_port": "↗ Abriendo localhost:{port} en el navegador..."
     },
     "git": {
       "sync_discarded": "Sincronización Descartada",
@@ -5490,7 +5496,8 @@
       "error_starting_spring_boot": "Error al iniciar Spring Boot:",
       "open_explorer": "Abrir en el Explorador",
       "save": "Guardar (Ctrl+S)",
-      "save_all": "Guardar Todo"
+      "save_all": "Guardar Todo",
+      "app_ready_port": "Aplicación lista en localhost:{port}"
     },
     "eject_modal": {
       "title": "Configuración de Sincronización",
@@ -7551,5 +7558,16 @@
     "dot_none": "Ninguna aprobación pendiente",
     "dot_one": "1 aprobación esperándolo",
     "dot_many": "{n} aprobaciones esperándolo"
+  },
+  "ide_servers": {
+    "title": "Servidor de prueba en ejecución",
+    "body": "El servidor de prueba de estos proyectos se cerrará:",
+    "ok": "Cerrar servidor y pestaña"
+  },
+  "ide_orphans": {
+    "title": "Servidores de prueba olvidados",
+    "body": "Hay servidores de prueba de una sesión anterior todavía en ejecución en estas carpetas:\n\n{folders}\n\n¿Cerrarlos ahora?",
+    "kill": "Cerrar",
+    "keep": "Dejar en ejecución"
   }
 }

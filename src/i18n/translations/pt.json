@@ -4058,7 +4058,13 @@
       "portable_node_msg2": "Deseja que o MetaBuilder baixe e configure uma versão portátil do Node automaticamente? (Aprox. 30MB)",
       "portable_java_msg1": "O Java 21 é necessário para rodar o backend.",
       "portable_java_msg2": "Deseja que o MetaBuilder baixe e configure uma versão portátil do Java automaticamente? (Aprox. 190MB)",
-      "download_install": "Baixar e Instalar"
+      "download_install": "Baixar e Instalar",
+      "build_other_running": "Já há um Build em andamento em outra aba. Espere terminar.",
+      "server_port": "Servidor na porta {port}",
+      "port_busy": "A porta {port} está ocupada. O frontend de um projeto Java precisa da porta 3000 (o backend só libera essa origem): encerre quem a usa e tente de novo.",
+      "no_free_port": "Nenhuma porta livre entre 3000 e 3099.",
+      "server_start_error": "Erro ao iniciar servidor:",
+      "opening_browser_port": "↗ Abrindo localhost:{port} no browser..."
     },
     "git": {
       "sync_discarded": "Sincronização Descartada",
@@ -5401,7 +5407,8 @@
       "error_starting_spring_boot": "Erro ao iniciar Spring Boot:",
       "open_explorer": "Abrir no Explorer",
       "save": "Salvar (Ctrl+S)",
-      "save_all": "Salvar Todos"
+      "save_all": "Salvar Todos",
+      "app_ready_port": "Aplicação pronta em localhost:{port}"
     },
     "eject_modal": {
       "title": "Configuração de Sincronização",
@@ -7462,5 +7469,16 @@
     "dot_none": "Nenhuma aprovação pendente",
     "dot_one": "1 aprovação aguardando você",
     "dot_many": "{n} aprovações aguardando você"
+  },
+  "ide_servers": {
+    "title": "Servidor de teste em execução",
+    "body": "O servidor de teste destes projetos será encerrado:",
+    "ok": "Encerrar e fechar"
+  },
+  "ide_orphans": {
+    "title": "Servidores de teste esquecidos",
+    "body": "Há servidores de teste de uma sessão anterior ainda rodando nestas pastas:\n\n{folders}\n\nEncerrar agora?",
+    "kill": "Encerrar",
+    "keep": "Deixar rodando"
   }
 }
