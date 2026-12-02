@@ -164,7 +164,9 @@ export function useIDEServer({
         const unlistenLog = await listen<string>('nextjs-dev-log', (event) => {
           const text = event.payload
           const lower = text.toLowerCase()
-          const type = lower.includes('error') ? 'error' : lower.includes('warn') ? 'warn' : 'stdout'
+          // o npm escreve avisos (npm warn deprecated...) no stderr, que chega com o prefixo "ERROR:": aviso não é erro
+          const isNpmNotice = /npm (warn|notice)/.test(lower)
+          const type = isNpmNotice ? 'warn' : lower.includes('error') ? 'error' : lower.includes('warn') ? 'warn' : 'stdout'
           addConsoleLog(text, type, key)
         })
 
