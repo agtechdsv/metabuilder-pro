@@ -6109,12 +6109,10 @@
     "legend_synced": "sincronizado en este equipo",
     "legend_cloud": "aún no sincronizado",
     "block_title": "No se puede cambiar ahora",
-    "block_merge": "Hay un merge pendiente en {name}. Confirme el merge o descarte la sincronización antes de cambiar de proyecto.",
     "block_busy": "Hay una operación en curso en {name} (sincronización, commit, push, pull o descarte). Espere a que termine para cambiar de proyecto.",
     "block_ok": "Entendido",
     "confirm_title": "Cambiar de proyecto",
     "confirm_body": "¿Cambiar a {next}?",
-    "warn_unsaved": "{n} archivo(s) con cambios sin guardar se descartarán.",
     "warn_server": "El servidor de {name} se detendrá.",
     "confirm_ok": "Cambiar",
     "confirm_cancel": "Cancelar"
@@ -6133,6 +6131,12 @@
     "exit_body": "Hay cambios sin guardar que se perderán al cerrar la IDE:",
     "exit_ok": "Cerrar y descartar",
     "tabs_label": "Proyectos abiertos",
+    "recover_title": "Recuperar cambios sin guardar",
+    "recover_body": "Hay cambios sin guardar de la última sesión de {name} ({n} archivo(s), guardados el {when}). ¿Recuperar?",
+    "recover_ok": "Recuperar",
+    "recover_discard": "Descartar",
+    "merge_badge": "merge pendiente",
+    "merge_hint": "Hay una sincronización esperando la confirmación del merge en este proyecto. Sigue guardada en su carpeta.",
     "dirty_hint": "Archivos con cambios sin guardar"
   },
   "ide_folder": {

@@ -40,19 +40,18 @@ describe('lista do combo da IDE Local', () => {
 })
 
 describe('o que fazer ao trocar de projeto na IDE Local', () => {
-  const base = { sameTarget: false, mergePending: false, busy: false, serverRunning: false }
+  const base = { sameTarget: false, busy: false, serverRunning: false }
 
   it('o mesmo alvo não faz nada', () => {
-    expect(planSwitch({ ...base, sameTarget: true, mergePending: true })).toEqual({ kind: 'noop' })
+    expect(planSwitch({ ...base, sameTarget: true, busy: true })).toEqual({ kind: 'noop' })
   })
 
-  it('merge pendente BLOQUEIA (mesmo com o resto limpo)', () => {
-    expect(planSwitch({ ...base, mergePending: true })).toEqual({ kind: 'block', reason: 'merge' })
+  it('merge pendente NÃO bloqueia (ele fica na pasta do projeto e volta quando o dev retornar)', () => {
+    expect(planSwitch({ ...base, mergePending: true } as any)).toEqual({ kind: 'switch' })
   })
 
-  it('operação em andamento BLOQUEIA; merge pendente vem primeiro', () => {
+  it('operação em andamento BLOQUEIA', () => {
     expect(planSwitch({ ...base, busy: true })).toEqual({ kind: 'block', reason: 'busy' })
-    expect(planSwitch({ ...base, busy: true, mergePending: true })).toEqual({ kind: 'block', reason: 'merge' })
   })
 
   it('servidor rodando pede confirmação; arquivos não salvos não (ficam guardados na sessão do projeto)', () => {

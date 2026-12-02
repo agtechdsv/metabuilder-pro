@@ -22,6 +22,8 @@ import { folderKeyOf } from '@/utils/folderKey'
 import { claimFolder, currentDevIdentity, resolveFolderKey } from '@/utils/projectIdentity'
 import { askDialog } from '@/utils/askDialog'
 import { planSwitch } from '@/lib/ideTargets'
+import { BACKUP_DEBOUNCE_MS, backupToSession } from '@/lib/sessionBackup'
+import { clearSessionBackup, readSessionBackup, writeSessionBackup } from '@/utils/sessionBackupIO'
 import { applyConflictChoice, captureSession, dirtyCount, mergeSessionWithDisk, sessionChars, sessionKey, SESSION_SOFT_LIMIT_CHARS, type IdeSession } from '@/lib/ideSession'
 import { ensureFolder, setPickedFolder, writeProjectMarker } from '@/utils/projectFolders'
 
@@ -69,8 +71,14 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
   const sessionsRef = useRef<Map<string, IdeSession>>(new Map())
   /** quantos arquivos alterados e não salvos cada projeto em segundo plano guarda (para a faixa mostrar o ponto) */
   const [backgroundDirty, setBackgroundDirty] = useState<Record<string, number>>({})
+  /** projetos em segundo plano que tinham merge pendente ao sair (selo na aba; o merge em si fica na branch da pasta) */
+  const [backgroundMerge, setBackgroundMerge] = useState<Record<string, boolean>>({})
   /** sessão a restaurar quando o projeto novo terminar de carregar */
   const pendingRestore = useRef<string | null>(null)
+  /** pastas cuja cópia de segurança (.git/mb-session.json) já foi oferecida nesta abertura da IDE */
+  const recoveredFolders = useRef<Set<string>>(new Set())
+  /** pasta cuja recuperação terminou: só a partir daí a cópia de segurança é gravada (antes, a tela vazia apagaria a cópia que ainda vai ser oferecida) */
+  const [backupReadyFolder, setBackupReadyFolder] = useState('')
 
   // Injected specialized hooks
   const consoleState = useIDEConsole()
@@ -398,9 +406,13 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
         expanded: Array.from(fsState.expandedFolders),
         fileContents: tabsState.fileContents,
         originalFileContents: tabsState.originalFileContents,
+        mergePending: gitState.sandboxMode,
       })
       sessionsRef.current.set(leaving, session)
       setBackgroundDirty(d => ({ ...d, [leaving]: dirtyCount(session) }))
+      setBackgroundMerge(m => ({ ...m, [leaving]: !!session.mergePending }))
+      // a pausa de digitação foi cortada pela troca: grava a cópia de segurança do que está saindo agora
+      void writeSessionBackup(folderKeyOf(target), session.dirty)
       const total = Array.from(sessionsRef.current.values()).reduce((n, s) => n + sessionChars(s), 0)
       if (total > SESSION_SOFT_LIMIT_CHARS) toast(t('ide_session.too_big', 'Há muito texto não salvo guardado nos projetos em segundo plano. Salve ou descarte o que não precisa mais para a IDE não ficar pesada.'), 'warning')
     }
@@ -504,16 +516,13 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     const plan = planSwitch({
       // o combo não sabe a pasta (resolve ao abrir); a faixa de abas manda a pasta e distingue duas pastas do mesmo projeto
       sameTarget: next.type === target.type && next.id === target.id && (!next.folderKey || folderKeyOf(next) === folderKeyOf(target)),
-      mergePending: gitState.sandboxMode,
       busy: gitState.isSyncing || gitState.isCommitting || gitState.isPushing || gitState.isPulling || gitState.isConfirming || gitState.isDiscarding,
       serverRunning: !!(serverState.devProcess || serverState.springProcess),
     })
     if (plan.kind === 'noop') return false
     if (plan.kind === 'block') {
       await askDialog(
-        plan.reason === 'merge'
-          ? t('ide_switch.block_merge', 'Há um merge pendente em {name}. Confirme o merge ou descarte a sincronização antes de trocar de projeto.').replace('{name}', target.name)
-          : t('ide_switch.block_busy', 'Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.').replace('{name}', target.name),
+        t('ide_switch.block_busy', 'Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.').replace('{name}', target.name),
         { title: t('ide_switch.block_title', 'Não é possível trocar agora'), kind: 'warning', okLabel: t('ide_switch.block_ok', 'Entendi'), hideCancel: true },
       )
       return false
@@ -546,10 +555,8 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     return backgroundDirty[key] || 0
   }
 
-  /** Restaura a sessão guardada do projeto que acabou de carregar: abas, pastas e texto não salvo; o que mudou no disco nesse meio tempo é perguntado. */
-  const restoreSession = async (key: string) => {
-    const session = sessionsRef.current.get(key)
-    if (!session) return
+  /** Aplica uma sessão (a guardada em segundo plano ou a cópia de segurança do disco): abas, pastas e texto não salvo; o que mudou no disco nesse meio tempo é perguntado. */
+  const applySession = async (session: IdeSession) => {
     const disk: Record<string, string | null> = {}
     for (const p of session.openFiles) {
       try { disk[p] = await tauriFs.readTextFile(p, { baseDir: BaseDirectory.Home }) } catch { disk[p] = null }
@@ -563,8 +570,6 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
       )
       merged = applyConflictChoice(merged, session, keepMine)
     }
-    sessionsRef.current.delete(key)
-    setBackgroundDirty(d => { const { [key]: _gone, ...rest } = d; return rest })
     tabsState.setFileContents(merged.contents)
     tabsState.setOriginalFileContents(merged.originals)
     tabsState.setOpenFiles(merged.openFiles)
@@ -572,13 +577,61 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     fsState.setExpandedFolders(new Set(session.expanded))
   }
 
-  // Quando o projeto de volta termina de carregar (árvore pronta), restaura a sessão dele
+  /** Restaura a sessão guardada do projeto que acabou de carregar. */
+  const restoreSession = async (key: string) => {
+    const session = sessionsRef.current.get(key)
+    if (!session) return
+    await applySession(session)
+    sessionsRef.current.delete(key)
+    setBackgroundDirty(d => { const { [key]: _gone, ...rest } = d; return rest })
+    setBackgroundMerge(m => { const { [key]: _gone, ...rest } = m; return rest })
+  }
+
+  /** Cópia de segurança de uma sessão anterior que não terminou bem (X do Windows, queda): oferece recuperar o texto não salvo. */
+  const recoverBackup = async (tgt: IDETarget) => {
+    const folder = folderKeyOf(tgt)
+    const backup = await readSessionBackup(folder)
+    if (!backup) return
+    const n = Object.keys(backup.files).length
+    const when = backup.savedAt ? new Date(backup.savedAt).toLocaleString() : ''
+    const ok = await askDialog(
+      t('ide_session.recover_body', 'Há alterações não salvas da última sessão de {name} ({n} arquivo(s), gravadas em {when}). Recuperar?').replace('{name}', tgt.name).replace('{n}', String(n)).replace('{when}', when),
+      { title: t('ide_session.recover_title', 'Recuperar alterações não salvas'), kind: 'info', okLabel: t('ide_session.recover_ok', 'Recuperar'), cancelLabel: t('ide_session.recover_discard', 'Descartar') },
+    )
+    if (!ok) { await clearSessionBackup(folder); return }
+    await applySession(backupToSession(backup))
+  }
+
+  // Quando o projeto termina de carregar (árvore pronta): restaura a sessão guardada, ou oferece a cópia de segurança de uma sessão que não terminou bem.
+  // Só depois disso a cópia de segurança passa a ser gravada (antes, a tela ainda vazia apagaria a cópia que está para ser oferecida).
   useEffect(() => {
-    const key = pendingRestore.current
-    if (!key || !target || sessionKey(target) !== key || syncReadyFolder !== folderKeyOf(target)) return
-    pendingRestore.current = null
-    void restoreSession(key)
+    if (!target || syncReadyFolder !== folderKeyOf(target)) return
+    const folder = folderKeyOf(target)
+    const key = sessionKey(target)
+    if (pendingRestore.current === key) {
+      pendingRestore.current = null
+      recoveredFolders.current.add(folder)
+      void restoreSession(key).finally(() => setBackupReadyFolder(folder))
+      return
+    }
+    if (recoveredFolders.current.has(folder)) return
+    recoveredFolders.current.add(folder)
+    void recoverBackup(target).finally(() => setBackupReadyFolder(folder))
   }, [syncReadyFolder, target]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cópia de segurança do texto não salvo: grava uns segundos depois que a digitação para (e apaga a cópia quando não há mais alteração)
+  useEffect(() => {
+    if (!isOpen || !target || backupReadyFolder !== folderKeyOf(target)) return
+    const folder = folderKeyOf(target)
+    const timer = setTimeout(() => {
+      const { dirty } = captureSession({
+        openFiles: tabsState.openFiles, activeFile: tabsState.activeFile, expanded: [],
+        fileContents: tabsState.fileContents, originalFileContents: tabsState.originalFileContents,
+      })
+      void writeSessionBackup(folder, dirty)
+    }, BACKUP_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [isOpen, target, backupReadyFolder, tabsState.openFiles, tabsState.fileContents, tabsState.originalFileContents]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** ✕ da aba de projeto: fecha o projeto da faixa (pergunta se há texto não salvo). Fechar o último fecha a IDE. */
   const closeProjectTab = async (key: string) => {
@@ -596,7 +649,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     if (isActive) {
       const others = openTargets.filter(x => sessionKey(x) !== key)
       if (others.length === 0) { forgetSessions(); closeIDE(); return }
-      // vai para a aba vizinha; se a troca for bloqueada (merge pendente, operação em andamento) o projeto continua aberto
+      // vai para a aba vizinha; se a troca for bloqueada (operação em andamento) o projeto continua aberto
       const idx = openTargets.findIndex(x => sessionKey(x) === key)
       const neighbor = others[Math.min(idx, others.length - 1)]
       const switched = await requestSwitchTarget(neighbor)
@@ -605,15 +658,28 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     }
     sessionsRef.current.delete(key)
     setBackgroundDirty(d => { const { [key]: _gone, ...rest } = d; return rest })
+    setBackgroundMerge(m => { const { [key]: _gone, ...rest } = m; return rest })
     setOpenTargets(list => list.filter(x => sessionKey(x) !== key))
+    // o dev fechou o projeto e descartou o que não estava salvo: a cópia de segurança também vai embora
+    recoveredFolders.current.delete(folderKeyOf(item))
+    void clearSessionBackup(folderKeyOf(item))
   }
 
   const forgetSessions = () => {
+    const folders = openTargets.map(x => folderKeyOf(x))
     sessionsRef.current.clear()
     pendingRestore.current = null
+    recoveredFolders.current.clear()
     setBackgroundDirty({})
+    setBackgroundMerge({})
+    setBackupReadyFolder('')
     setOpenTargets([])
+    // fechou a IDE de propósito (e descartou o que não estava salvo): sem cópia de segurança para oferecer na próxima abertura
+    folders.forEach(f => { void clearSessionBackup(f) })
   }
+
+  /** merge pendente do projeto: o ativo vem do Git da tela; os de segundo plano, do selo guardado ao sair */
+  const mergeOf = (key: string): boolean => (target && sessionKey(target) === key ? gitState.sandboxMode : !!backgroundMerge[key])
 
   /** Fechar a IDE: avisa se QUALQUER projeto aberto tem texto não salvo (não só o que está na tela). */
   const requestCloseIDE = async () => {
@@ -667,7 +733,7 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
             handleResetProjectToCleanState={handleResetProjectToCleanState}
             onSwitchFolder={switchFolder}
             onSwitchTarget={async next => { await requestSwitchTarget(next) }}
-            projectTabs={openTargets.map(x => ({ key: sessionKey(x), target: x, name: x.name, folder: folderKeyOf(x) !== x.slug ? folderKeyOf(x) : '', dirty: dirtyOf(sessionKey(x)), active: !!target && sessionKey(target) === sessionKey(x) }))}
+            projectTabs={openTargets.map(x => ({ key: sessionKey(x), target: x, name: x.name, folder: folderKeyOf(x) !== x.slug ? folderKeyOf(x) : '', dirty: dirtyOf(sessionKey(x)), merge: mergeOf(sessionKey(x)), active: !!target && sessionKey(target) === sessionKey(x) }))}
             onSelectProjectTab={key => { const item = openTargets.find(x => sessionKey(x) === key); if (item) void requestSwitchTarget(item) }}
             onCloseProjectTab={key => { void closeProjectTab(key) }}
             dirtyByTarget={dirtyByTarget}

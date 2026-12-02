@@ -12,6 +12,8 @@ export interface IdeSession {
   expanded: string[]
   /** só os arquivos alterados e não salvos */
   dirty: Record<string, DirtyFile>
+  /** o projeto tinha um merge pendente ao sair (a aba em segundo plano mostra o selo; o merge em si fica na branch da pasta) */
+  mergePending?: boolean
 }
 
 /** Limite de texto guardado em memória nas sessões em segundo plano (caracteres, ~ bytes): acima disso a IDE avisa. */
@@ -26,6 +28,7 @@ export interface CaptureInput {
   expanded: string[]
   fileContents: Record<string, string>
   originalFileContents: Record<string, string>
+  mergePending?: boolean
 }
 
 /** Guarda a sessão: das abas abertas, só o texto das que estão alteradas. */
@@ -36,7 +39,7 @@ export function captureSession(i: CaptureInput): IdeSession {
     const original = i.originalFileContents[path]
     if (content !== undefined && content !== original) dirty[path] = { content, original: original ?? '' }
   }
-  return { openFiles: [...i.openFiles], activeFile: i.activeFile, expanded: [...i.expanded], dirty }
+  return { openFiles: [...i.openFiles], activeFile: i.activeFile, expanded: [...i.expanded], dirty, ...(i.mergePending ? { mergePending: true } : {}) }
 }
 
 export const dirtyCount = (s: Pick<IdeSession, 'dirty'> | null | undefined): number => (s ? Object.keys(s.dirty).length : 0)
@@ -78,6 +81,8 @@ export function mergeSessionWithDisk(session: IdeSession, disk: Record<string, s
     }
     openFiles.push(path)
     if (onDisk === null) { contents[path] = mine.content; originals[path] = '' ; continue }
+    // o disco já tem exatamente o texto do dev (ele salvou e a cópia ficou para trás): não há mais alteração nem conflito
+    if (onDisk === mine.content) { contents[path] = onDisk; originals[path] = onDisk; continue }
     if (onDisk === mine.original) { contents[path] = mine.content; originals[path] = onDisk; continue }
     // o disco mudou: por padrão mostra o disco; applyConflictChoice(true) devolve o texto do dev
     conflicts.push(path)

@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { Building2, Layers, X } from 'lucide-react'
+import { Building2, GitMerge, Layers, X } from 'lucide-react'
 import { useI18n } from '@/i18n/I18nContext'
 
 export interface ProjectTabItem {
@@ -12,6 +12,8 @@ export interface ProjectTabItem {
   folder: string
   /** arquivos alterados e não salvos neste projeto */
   dirty: number
+  /** merge pendente (sincronização esperando confirmação): o lembrete que substitui o bloqueio de trocar de projeto */
+  merge: boolean
   active: boolean
 }
 
@@ -37,6 +39,11 @@ export function IDEProjectTabs({ items, onSelect, onClose }: { items: ProjectTab
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate font-semibold">{it.name}</span>
               {it.folder && <span className="truncate font-mono text-[10px] text-neutral-500">{it.folder}</span>}
+              {it.merge && (
+                <span className="shrink-0 flex items-center gap-1 rounded bg-emerald-500/15 px-1 text-emerald-400 text-[10px] font-bold" title={t('ide_session.merge_hint', 'Há uma sincronização esperando a confirmação do merge neste projeto. Ela continua guardada na pasta dele.')}>
+                  <GitMerge className="w-3 h-3" />{t('ide_session.merge_badge', 'merge pendente')}
+                </span>
+              )}
               {it.dirty > 0 && (
                 <span className="shrink-0 flex items-center gap-1 text-amber-400 text-[10px] font-bold" title={t('ide_session.dirty_hint', 'Arquivos com alterações não salvas')}>
                   <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-400" />{it.dirty}

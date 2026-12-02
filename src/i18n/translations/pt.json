@@ -6020,12 +6020,10 @@
     "legend_synced": "sincronizado neste computador",
     "legend_cloud": "ainda não sincronizado",
     "block_title": "Não é possível trocar agora",
-    "block_merge": "Há um merge pendente em {name}. Confirme o merge ou descarte a sincronização antes de trocar de projeto.",
     "block_busy": "Há uma operação em andamento em {name} (sincronização, commit, push, pull ou descarte). Espere terminar para trocar de projeto.",
     "block_ok": "Entendi",
     "confirm_title": "Trocar de projeto",
     "confirm_body": "Trocar para {next}?",
-    "warn_unsaved": "{n} arquivo(s) com alterações não salvas serão descartados.",
     "warn_server": "O servidor de {name} será parado.",
     "confirm_ok": "Trocar",
     "confirm_cancel": "Cancelar"
@@ -6044,6 +6042,12 @@
     "exit_body": "Há alterações não salvas que serão perdidas ao fechar a IDE:",
     "exit_ok": "Fechar e descartar",
     "tabs_label": "Projetos abertos",
+    "recover_title": "Recuperar alterações não salvas",
+    "recover_body": "Há alterações não salvas da última sessão de {name} ({n} arquivo(s), gravadas em {when}). Recuperar?",
+    "recover_ok": "Recuperar",
+    "recover_discard": "Descartar",
+    "merge_badge": "merge pendente",
+    "merge_hint": "Há uma sincronização esperando a confirmação do merge neste projeto. Ela continua guardada na pasta dele.",
     "dirty_hint": "Arquivos com alterações não salvas"
   },
   "ide_folder": {

@@ -41,7 +41,7 @@ export function isTargetSynced(target: { id: string; slug: string }, synced: { i
   return synced.ids.has(target.id) || synced.slugs.has(target.slug.toLowerCase())
 }
 
-export type SwitchBlockReason = 'merge' | 'busy'
+export type SwitchBlockReason = 'busy'
 /** Arquivos não salvos NÃO são aviso: ficam guardados na sessão do projeto (src/lib/ideSession.ts). Só o servidor (que será parado) pede confirmação. */
 export type SwitchWarning = 'server'
 
@@ -53,23 +53,21 @@ export type SwitchPlan =
 
 export interface SwitchInput {
   sameTarget: boolean
-  /** merge pendente (modo sandbox): trocar deixaria o merge esquecido */
-  mergePending: boolean
-  /** sincronização, commit, push, pull ou descarte em andamento */
+  /** sincronização, commit, push, pull, confirmação de merge ou descarte em andamento */
   busy: boolean
   serverRunning: boolean
 }
 
 /**
- * O que fazer ao escolher outro alvo no combo:
+ * O que fazer ao escolher outro alvo no combo ou na faixa de abas:
  *  - o mesmo alvo: nada;
- *  - merge pendente ou operação em andamento: BLOQUEIA, com mensagem (nada é perdido);
+ *  - operação em andamento: BLOQUEIA, com mensagem (interromper no meio pode deixar o repositório numa situação ruim);
  *  - servidor rodando: pede confirmação (ele será parado);
- *  - senão: troca direto (o que estava aberto e não salvo fica guardado na sessão do projeto).
+ *  - senão: troca direto. Merge pendente NÃO bloqueia: ele fica na branch sync-sandbox da pasta do projeto e volta quando o dev retornar (a aba
+ *    do projeto em segundo plano mostra o selo "merge pendente"); o que estava aberto e não salvo fica guardado na sessão do projeto.
  */
 export function planSwitch(i: SwitchInput): SwitchPlan {
   if (i.sameTarget) return { kind: 'noop' }
-  if (i.mergePending) return { kind: 'block', reason: 'merge' }
   if (i.busy) return { kind: 'block', reason: 'busy' }
   const warnings: SwitchWarning[] = []
   if (i.serverRunning) warnings.push('server')

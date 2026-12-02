@@ -6020,12 +6020,10 @@
     "legend_synced": "synced on this computer",
     "legend_cloud": "not synced yet",
     "block_title": "Cannot switch now",
-    "block_merge": "There is a pending merge in {name}. Confirm the merge or discard the sync before switching projects.",
     "block_busy": "An operation is in progress in {name} (sync, commit, push, pull or discard). Wait for it to finish before switching projects.",
     "block_ok": "Got it",
     "confirm_title": "Switch project",
     "confirm_body": "Switch to {next}?",
-    "warn_unsaved": "{n} file(s) with unsaved changes will be discarded.",
     "warn_server": "The {name} server will be stopped.",
     "confirm_ok": "Switch",
     "confirm_cancel": "Cancel"
@@ -6044,6 +6042,12 @@
     "exit_body": "There are unsaved changes that will be lost when closing the IDE:",
     "exit_ok": "Close and discard",
     "tabs_label": "Open projects",
+    "recover_title": "Recover unsaved changes",
+    "recover_body": "There are unsaved changes from the last session of {name} ({n} file(s), saved on {when}). Recover?",
+    "recover_ok": "Recover",
+    "recover_discard": "Discard",
+    "merge_badge": "pending merge",
+    "merge_hint": "A sync is waiting for the merge to be confirmed in this project. It stays saved in its folder.",
     "dirty_hint": "Files with unsaved changes"
   },
   "ide_folder": {

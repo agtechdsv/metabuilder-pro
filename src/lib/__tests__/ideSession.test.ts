@@ -48,6 +48,19 @@ describe('sessão por projeto na IDE Local', () => {
     expect(applyConflictChoice(m, s, false)).toBe(m)
   })
 
+  it('o disco já tem o texto do dev (salvou e a cópia ficou para trás): sem alteração e sem conflito', () => {
+    const s = captureSession(base)
+    const m = mergeSessionWithDisk(s, { 'p/a.ts': 'A1', 'p/b.ts': 'B-editado', 'p/c.ts': 'C1' })
+    expect(m.conflicts).toEqual([])
+    expect(m.contents['p/b.ts']).toBe('B-editado')
+    expect(m.originals['p/b.ts']).toBe('B-editado')
+  })
+
+  it('guarda o selo de merge pendente só quando há', () => {
+    expect(captureSession({ ...base, mergePending: true }).mergePending).toBe(true)
+    expect('mergePending' in captureSession(base)).toBe(false)
+  })
+
   it('arquivo que sumiu sai das abas, a não ser que tenha alteração do dev (o texto dele não se perde)', () => {
     const s = captureSession(base)
     const m = mergeSessionWithDisk(s, { 'p/a.ts': null, 'p/b.ts': null, 'p/c.ts': 'C1' })

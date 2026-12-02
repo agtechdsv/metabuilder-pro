@@ -13,6 +13,8 @@ describe('ligação do combo de projetos da IDE Local', () => {
 
   it('o provider decide a troca pelas regras (bloqueio, confirmação) e para o servidor antes de trocar', () => {
     expect(provider).toMatch(/planSwitch\(/)
+    // merge pendente NÃO bloqueia mais: só vira selo na aba (mergePending guardado na sessão)
+    expect(provider).not.toMatch(/reason === 'merge'/)
     expect(provider).toMatch(/mergePending:\s*gitState\.sandboxMode/)
     expect(provider).toMatch(/hideCancel:\s*true/)
     expect(provider).toMatch(/serverState\.devProcess\.kill\(\)/)
@@ -34,6 +36,18 @@ describe('ligação do combo de projetos da IDE Local', () => {
     expect(provider).toContain('closeIDE={() => { void requestCloseIDE() }}')
     expect(provider).toContain('onCloseProjectTab')
     expect(read('src/components/ide/IDEModal.tsx')).toMatch(/<IDEProjectTabs/)
+  })
+
+  it('a cópia de segurança só é gravada depois da recuperação e é apagada quando o dev descarta de propósito', () => {
+    // grava com pausa na digitação, e só quando a pasta já passou pela oferta de recuperação
+    expect(provider).toMatch(/backupReadyFolder !== folderKeyOf\(target\)/)
+    expect(provider).toContain('BACKUP_DEBOUNCE_MS')
+    expect(provider).toContain('recoverBackup(target)')
+    // fechar a IDE ou o projeto de propósito apaga a cópia; o X do Windows não passa por aqui (a cópia fica para a próxima abertura)
+    expect(provider).toContain('clearSessionBackup(f)')
+    expect(provider).toContain('clearSessionBackup(folderKeyOf(item))')
+    // ao trocar de projeto a cópia do que sai é gravada na hora
+    expect(provider).toContain('writeSessionBackup(folderKeyOf(target), session.dirty)')
   })
 
   it('a janela própria troca o título e o Tauri deixa (permissão set-title)', () => {
