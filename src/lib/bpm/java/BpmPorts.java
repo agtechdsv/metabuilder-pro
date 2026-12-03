@@ -39,6 +39,10 @@ public final class BpmPorts {
     /** E-mail: o corpo já vem com <br/>; o adaptador aplica o modelo ("modern", "alert", ...). */
     public interface Mail {
         void send(String to, String subject, String body, String template) throws Exception;
+        /** Com anexos: cada um é { format, filename, dataset } (o adaptador gera o arquivo). Sem suporte a anexos, envia sem eles. */
+        default void send(String to, String subject, String body, String template, java.util.List<java.util.Map<String, Object>> attachments) throws Exception { send(to, subject, body, template); }
+        /** O adaptador sabe gerar o anexo neste formato (csv, json, ofx, xlsx, pdf)? Senão o motor anexa o CSV e avisa na execução. */
+        default boolean canAttach(String format) { return true; }
         String fallbackTo();
     }
 

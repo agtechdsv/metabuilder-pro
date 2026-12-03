@@ -130,7 +130,7 @@ public class BpmConformanceRunner {
         }
 
         JsonNode ex = c.get("expect");
-        if (ex.has("queries") && !same(ex.get("queries"), M.valueToTree(queries))) return "queries esperadas " + ex.get("queries") + " mas vieram " + queries;
+        if (ex.has("queries") && !same(ex.get("queries"), M.valueToTree(queries))) return "queries esperadas " + ex.get("queries") + " mas vieram " + queries + " (execuções: " + runs + ")";
         if (ex.has("mails") && !same(ex.get("mails"), M.valueToTree(mails))) return "e-mails esperados " + ex.get("mails") + " mas vieram " + mails;
         if (ex.has("http") && !same(ex.get("http"), M.valueToTree(https))) return "http esperado " + ex.get("http") + " mas veio " + https;
         if (ex.has("sync")) {

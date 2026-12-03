@@ -108,6 +108,8 @@ public class BpmEngine {
         Map<String, String> approval;
         /** Valores das regras "Campo calculado" desta execução (calculados no banco antes de avaliar a condição). */
         final Map<JsonNode, Object> calc = new java.util.IdentityHashMap<>();
+        /** Resultados das ações "Consultar dados" desta execução, pelo nome: { name, columns, rows, total }. */
+        Map<String, Map<String, Object>> datasets = new LinkedHashMap<>();
     }
 
     protected final BpmPorts ports;
@@ -528,6 +530,14 @@ public class BpmEngine {
 
     /** Valor de uma variável do sistema ({{sistema.*}}, {{usuario.*}}); UNDEF se não é uma delas. */
     private Object specialVariable(String table, String field, boolean human) {
+        // resultado de uma ação "Consultar dados" desta execução: {{nome.tabela}} (HTML) e {{nome.total}} (quantidade de linhas)
+        RunCtx dctx = runCtx.get();
+        Map<String, Object> dataset = dctx != null ? dctx.datasets.get(table) : null;
+        if (dataset != null) {
+            if ("total".equals(field)) return String.valueOf(dataset.get("total"));
+            if ("tabela".equals(field)) return buildHtmlTable(dataset, QUERY_BODY_ROWS);
+            return UNDEF;
+        }
         if ("aprovacao".equals(table)) {
             RunCtx ctx = runCtx.get();
             boolean known = "decisao".equals(field) || "comentario".equals(field) || "por".equals(field);
@@ -577,7 +587,7 @@ public class BpmEngine {
             String[] parts = m.group(1).split("\\.", -1);
             if (parts.length == 2) {
                 String t = parts[0];
-                if (!sameName(t, triggerTable) && !sameName(t, actionTable) && !t.equals("webhook") && !t.equals("sistema") && !t.equals("usuario") && !t.equals("aprovacao")) {
+                if (!sameName(t, triggerTable) && !sameName(t, actionTable) && !t.equals("webhook") && !t.equals("sistema") && !t.equals("usuario") && !t.equals("aprovacao") && !(runCtx.get() != null && runCtx.get().datasets.containsKey(t))) {
                     extraTables.add(t);
                 }
             }
@@ -684,6 +694,13 @@ public class BpmEngine {
             Object rawExpected = fromJson(rule.get("value"));
             Map<String, Object> source = truthy(rule.get("useOld")) ? (oldRowCtx.get() == null ? new LinkedHashMap<>() : oldRowCtx.get()) : (triggerData == null ? new LinkedHashMap<>() : triggerData);
             Object actual = rowField(source, field);
+            // "<nome>.total" = quantidade de linhas do resultado de uma ação Consultar dados desta execução
+            Matcher dsm = Pattern.compile("^([a-z][a-z0-9_]*)\\.total$").matcher(String.valueOf(field));
+            if (dsm.matches()) {
+                RunCtx dc = runCtx.get();
+                Map<String, Object> ds = dc != null ? dc.datasets.get(dsm.group(1)) : null;
+                if (ds != null) actual = ds.get("total");
+            }
             // regra "Campo calculado": o valor foi calculado no banco por prepareCalcRules; sem ele (registro ainda não existe) vale "ausente"
             if ("calc".equals(str(rule, "source"))) {
                 RunCtx cc = runCtx.get();
@@ -721,6 +738,430 @@ public class BpmEngine {
         }
         info("[BPM-CONDITION] Grupo resultou em: " + isGroupTrue);
         return isGroupTrue;
+    }
+
+    // ───────────────────────── Consultar dados ─────────────────────────
+
+    /** Anexos do e-mail: o arquivo do resultado de uma consulta feita antes, no mesmo fluxo. Formato que o adaptador não gera (xlsx, pdf no app Java): anexa o CSV e avisa. */
+    private List<Map<String, Object>> buildEmailAttachments(JsonNode data) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String raw = str(data, "emailAttachDataset");
+        if (raw == null || raw.isEmpty()) return out;
+        String name = datasetNameOf(raw);
+        RunCtx rc = runCtx.get();
+        Map<String, Object> dataset = rc != null ? rc.datasets.get(name) : null;
+        if (dataset == null) {
+            error("[BPM] Anexo: o resultado \"" + name + "\" não existe neste fluxo (coloque a ação Consultar dados antes do e-mail).");
+            noteIssue("Anexo: resultado \"" + name + "\" não encontrado.");
+            return out;
+        }
+        String wanted = str(data, "emailAttachFormat");
+        String format = "csv".equals(wanted) || "pdf".equals(wanted) || "json".equals(wanted) || "ofx".equals(wanted) ? wanted : "xlsx";
+        if (!ports.mail.canAttach(format)) {
+            noteIssue("Anexo em " + format + " ainda não é gerado no app Java: foi anexado em CSV (o Excel abre).");
+            format = "csv";
+        }
+        LocalDateTime now = LocalDateTime.now();
+        out.add(kvMap("format", format, "filename", name + "-" + now.getYear() + "-" + pad(now.getMonthValue()) + "-" + pad(now.getDayOfMonth()) + "." + format, "dataset", dataset));
+        return out;
+    }
+
+    private static final int QUERY_DEFAULT_ROWS = 200;
+    private static final int QUERY_MAX_ROWS = 5000;
+    private static final int QUERY_BODY_COLS = 12; // teto de colunas na tabela do corpo do e-mail
+    private static final int QUERY_BODY_BYTES = 90000; // o Gmail corta a mensagem perto de 100 KB
+    private static final int QUERY_BODY_ROWS = 1000;
+    private static final long QUERY_TIMEOUT_MS = 60000;
+    private static final int QUERY_MAX_ORDERS = 5;
+    private static final int QUERY_MAX_JOIN_DEPTH = 4;
+    private static final int APPROVAL_CTX_BYTES = 60000; // tamanho máximo do que é guardado para retomar o fluxo (resultados de consultas)
+    private static final Set<String> QUERY_OPS = Set.of("=", "==", "!=", "<>", ">", "<", ">=", "<=");
+    private static final Pattern DATASET_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,30}$");
+    private static final Pattern VIRT_NAME = Pattern.compile("^virt_[A-Za-z0-9]+$");
+    private static final Pattern REL_NAME = Pattern.compile("^rel_[A-Za-z0-9_]+$");
+    private static final Pattern NUMERIC_TYPE = Pattern.compile("numeric|decimal|double|real|float|money", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INTEGER_TYPE = Pattern.compile("^(small|big)?int(eger)?\\d*$|serial", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATE_TYPE = Pattern.compile("date|time", Pattern.CASE_INSENSITIVE);
+    private static final java.util.concurrent.ExecutorService QUERY_POOL = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "bpm-query");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** Nome do resultado da consulta ({{nome.tabela}}): minúsculas, números e "_". */
+    static String datasetNameOf(String name) {
+        String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+        return DATASET_NAME.matcher(n).matches() ? n : "consulta";
+    }
+
+    /** Espera a consulta no máximo QUERY_TIMEOUT_MS; passado disso desiste (ela não segura o app para sempre). */
+    private <T> T withTimeout(java.util.concurrent.Callable<T> call, String message) throws Exception {
+        java.util.concurrent.Future<T> f = QUERY_POOL.submit(call);
+        try {
+            return f.get(QUERY_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            f.cancel(true);
+            throw new IllegalStateException(message);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable t = e.getCause();
+            if (t instanceof Exception) throw (Exception) t;
+            throw e;
+        }
+    }
+
+    /** Data relativa de um filtro ("agora menos N horas/dias/semanas/meses" ou o início de hoje, da semana (segunda), do mês, do ano...). null se o tipo é desconhecido. */
+    static java.sql.Timestamp relativeDate(JsonNode cfg, LocalDateTime now) {
+        String kind = str(cfg, "relKind");
+        if (kind == null) return null;
+        LocalDateTime d;
+        switch (kind) {
+            case "now_minus": {
+                double raw = jsNumber(fromJson(cfg.get("relAmount")));
+                long n = (long) Math.max(0, Math.min(100000, Double.isNaN(raw) ? 0 : raw));
+                String unit = str(cfg, "relUnit");
+                if ("hours".equals(unit)) d = now.minusHours(n);
+                else if ("weeks".equals(unit)) d = now.minusWeeks(n);
+                else if ("months".equals(unit)) d = now.minusMonths(n);
+                else d = now.minusDays(n);
+                break;
+            }
+            case "start_of_today": d = now.toLocalDate().atStartOfDay(); break;
+            case "start_of_week": d = now.toLocalDate().minusDays(now.getDayOfWeek().getValue() - 1L).atStartOfDay(); break;
+            case "start_of_last_week": d = now.toLocalDate().minusDays(now.getDayOfWeek().getValue() - 1L + 7).atStartOfDay(); break;
+            case "start_of_month": d = now.toLocalDate().withDayOfMonth(1).atStartOfDay(); break;
+            case "start_of_last_month": d = now.toLocalDate().withDayOfMonth(1).minusMonths(1).atStartOfDay(); break;
+            case "start_of_year": d = now.toLocalDate().withDayOfYear(1).atStartOfDay(); break;
+            default: return null;
+        }
+        return java.sql.Timestamp.valueOf(d);
+    }
+
+    /** 1234.5 → "1.234,50" (formato brasileiro). */
+    static String fmtNumber(Object value, int decimals) {
+        double n = jsNumber(value);
+        if (Double.isNaN(n) || Double.isInfinite(n)) return jsString(value);
+        String[] parts = new BigDecimal(Math.abs(n)).setScale(decimals, java.math.RoundingMode.HALF_UP).toPlainString().split("\\.");
+        StringBuilder in = new StringBuilder();
+        String digits = parts[0];
+        for (int i = 0; i < digits.length(); i++) {
+            if (i > 0 && (digits.length() - i) % 3 == 0) in.append('.');
+            in.append(digits.charAt(i));
+        }
+        return (n < 0 ? "-" : "") + in + (parts.length > 1 ? "," + parts[1] : "");
+    }
+
+    /** Valor de uma célula para ler na tela/e-mail, conforme o tipo da coluna. */
+    static String formatCell(Object value, String type) {
+        if (value == null || value == UNDEF) return "";
+        String t = type == null ? "" : type;
+        if (isDate(value)) return humanDate(value);
+        if (value instanceof Boolean) return ((Boolean) value) ? "Sim" : "Não";
+        if (NUMERIC_TYPE.matcher(t).find()) return fmtNumber(value, 2);
+        if (INTEGER_TYPE.matcher(t).find()) return fmtNumber(value, 0);
+        if (DATE_TYPE.matcher(t).find() && value instanceof String) {
+            String s = ((String) value).trim();
+            try { return humanDate(OffsetDateTime.parse(s)); } catch (Exception e) { /* tenta outros formatos */ }
+            try { return humanDate(LocalDateTime.parse(s)); } catch (Exception e) { /* tenta outros formatos */ }
+            try { return humanDate(LocalDate.parse(s)); } catch (Exception e) { /* texto comum */ }
+        }
+        return jsString(value);
+    }
+
+    /**
+     * Tabela HTML do resultado, para o corpo do e-mail (sem quebras de linha). A planilha anexa leva todas as colunas e linhas; o corpo é um
+     * resumo com dois limites: colunas (as marcadas, até QUERY_BODY_COLS) e tamanho (as linhas entram até QUERY_BODY_BYTES).
+     */
+    @SuppressWarnings("unchecked")
+    static String buildHtmlTable(Map<String, Object> dataset, int maxRows) {
+        List<Map<String, Object>> allCols = dataset.get("columns") instanceof List ? (List<Map<String, Object>>) dataset.get("columns") : new ArrayList<>();
+        List<Map<String, Object>> allRows = dataset.get("rows") instanceof List ? (List<Map<String, Object>>) dataset.get("rows") : new ArrayList<>();
+        boolean explicit = false;
+        for (Map<String, Object> c : allCols) if (c != null && c.get("body") instanceof Boolean) explicit = true;
+        List<Map<String, Object>> cols = new ArrayList<>();
+        for (Map<String, Object> c : allCols) {
+            if (cols.size() >= QUERY_BODY_COLS) break;
+            if (!explicit || !Boolean.FALSE.equals(c.get("body"))) cols.add(c);
+        }
+        if (allRows.isEmpty()) return "<p>Nenhum registro encontrado.</p>";
+        String cell = "border:1px solid #e2e8f0;font-size:12px";
+        String th = "style=\"text-align:left;background:#f1f5f9;" + cell + "\"";
+        StringBuilder head = new StringBuilder("<tr>");
+        boolean[] numeric = new boolean[cols.size()];
+        for (int i = 0; i < cols.size(); i++) {
+            Map<String, Object> c = cols.get(i);
+            String label = c.get("label") != null && !String.valueOf(c.get("label")).isEmpty() ? String.valueOf(c.get("label")) : String.valueOf(c.get("key"));
+            head.append("<th ").append(th).append(">").append(escapeHtml(label)).append("</th>");
+            String type = c.get("type") == null ? "" : String.valueOf(c.get("type"));
+            numeric[i] = NUMERIC_TYPE.matcher(type).find() || INTEGER_TYPE.matcher(type).find();
+        }
+        head.append("</tr>");
+        List<String> bodyRows = new ArrayList<>();
+        int used = 0;
+        for (int r = 0; r < allRows.size() && r < maxRows; r++) {
+            Map<String, Object> row = allRows.get(r);
+            StringBuilder tr = new StringBuilder("<tr>");
+            for (int i = 0; i < cols.size(); i++) {
+                Map<String, Object> c = cols.get(i);
+                Object v = row.get(String.valueOf(c.get("key")));
+                tr.append("<td style=\"").append(cell).append(numeric[i] ? ";text-align:right" : "").append("\">")
+                    .append(escapeHtml(formatCell(v, c.get("type") == null ? "" : String.valueOf(c.get("type"))))).append("</td>");
+            }
+            tr.append("</tr>");
+            if (!bodyRows.isEmpty() && used + tr.length() > QUERY_BODY_BYTES) break;
+            used += tr.length();
+            bodyRows.add(tr.toString());
+        }
+        String more = allRows.size() > bodyRows.size() ? "<p style=\"font-size:12px;color:#64748b\">Mostrando " + bodyRows.size() + " de " + allRows.size() + " linhas.</p>" : "";
+        String fewer = cols.size() < allCols.size() ? "<p style=\"font-size:12px;color:#64748b\">Mostrando " + cols.size() + " de " + allCols.size() + " colunas.</p>" : "";
+        String minWidth = cols.size() > 4 ? "min-width:" + (cols.size() * 110) + "px;" : "";
+        return "<div style=\"overflow-x:auto;max-width:100%\"><table cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%;" + minWidth + "\">" + head + String.join("", bodyRows) + "</table></div>" + more + fewer;
+    }
+
+    /** Mapa mutável de pares chave/valor, na ordem dada. */
+    private static Map<String, Object> kvMap(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < kv.length; i += 2) m.put(String.valueOf(kv[i]), kv[i + 1]);
+        return m;
+    }
+
+    private static String textOf(JsonNode n) {
+        return n == null || n.isNull() || n.isMissingNode() ? "" : n.isTextual() ? n.asText() : n.toString();
+    }
+
+    /**
+     * Ação "Consultar dados": lê linhas do banco (SÓ LEITURA) e guarda o resultado na execução para as ações seguintes ({{nome.tabela}}, {{nome.total}}).
+     * O SQL é montado só com tabelas dos modelos do projeto, colunas validadas e valores como parâmetros; há limite de linhas e de tempo.
+     * Porte de runQueryAction de cli/bpmCore.js. Devolve false quando o fluxo não deve seguir (sem resultado e "parar se vazio" ligado).
+     */
+    private boolean runQueryAction(JsonNode node, String triggerTable, Map<String, Object> triggerData) throws Exception {
+        JsonNode d = node.path("data");
+        String name = datasetNameOf(str(d, "queryName"));
+        String modelId = str(d, "queryModelId");
+        String table = modelId == null || modelId.isEmpty() ? null : getModelTable(modelId);
+        if (table == null || strictIdent(table) == null || !ports.models.isKnownTable(table)) throw new IllegalStateException("Consultar dados: escolha uma tabela do projeto.");
+
+        final boolean oracle = oracle();
+        final List<Object> params = new ArrayList<>();
+        java.util.function.Function<Object, String> bind = v -> { params.add(v); return (oracle ? ":" : "$") + params.size(); };
+
+        // campos calculados do caso de uso (compilados pelo Studio) usados em colunas, filtros, valor agregado ou ordem
+        JsonNode virtuals = d.get("queryVirtuals") != null && d.get("queryVirtuals").isObject() ? d.get("queryVirtuals") : mapper.createObjectNode();
+        java.util.function.Predicate<String> isVirtual = f -> f != null && VIRT_NAME.matcher(f).matches() && virtuals.has(f) && !virtuals.get(f).isNull();
+        String groupField = strictIdent(str(d, "queryGroupBy"));
+        boolean grouping = groupField != null;
+        if (grouping && isVirtual.test(groupField)) throw new IllegalStateException("Consultar dados: não dá para agrupar por um campo calculado (use-o como valor a somar ou calcular).");
+        String aggRaw = str(d, "queryAggregate");
+        String aggFnName = aggRaw != null && AGG_FNS.containsKey(aggRaw) ? aggRaw : "count";
+        String aggField = grouping && !"count".equals(aggFnName) ? strictIdent(str(d, "queryAggregateField")) : null;
+
+        // ordem do resultado: lista de critérios [{ field, dir }] (até QUERY_MAX_ORDERS, sem repetir campo); fluxos antigos guardam um só (queryOrderBy + queryOrderDir)
+        List<String[]> orderList = new ArrayList<>();
+        if (!grouping) {
+            List<JsonNode> src = new ArrayList<>();
+            if (d.get("queryOrders") != null && d.get("queryOrders").isArray()) d.get("queryOrders").forEach(src::add);
+            else {
+                com.fasterxml.jackson.databind.node.ObjectNode one = mapper.createObjectNode();
+                if (d.get("queryOrderBy") != null) one.set("field", d.get("queryOrderBy"));
+                if (d.get("queryOrderDir") != null) one.set("dir", d.get("queryOrderDir"));
+                src.add(one);
+            }
+            for (JsonNode o : src) {
+                String f = strictIdent(str(o, "field"));
+                if (f == null) continue;
+                boolean dup = false;
+                for (String[] x : orderList) if (x[0].equals(f)) dup = true;
+                if (dup) continue;
+                if (orderList.size() >= QUERY_MAX_ORDERS) break;
+                orderList.add(new String[]{f, "desc".equalsIgnoreCase(str(o, "dir")) ? "DESC" : "ASC"});
+            }
+        }
+        List<JsonNode> cols = new ArrayList<>();
+        if (!grouping && d.get("queryColumns") != null && d.get("queryColumns").isArray()) {
+            for (JsonNode c : d.get("queryColumns")) if (strictIdent(str(c, "field")) != null) cols.add(c);
+        }
+
+        // campos de tabelas relacionadas (ex.: nome do cliente do pedido): LEFT JOIN pela chave estrangeira; vêm como colunas extras
+        JsonNode joins = d.get("queryJoins") != null && d.get("queryJoins").isObject() ? d.get("queryJoins") : mapper.createObjectNode();
+        java.util.function.Predicate<String> isJoined = f -> f != null && REL_NAME.matcher(f).matches() && joins.has(f) && !joins.get(f).isNull();
+        Set<String> usedJoins = new java.util.LinkedHashSet<>();
+        Map<String, String> joinAlias = new LinkedHashMap<>();
+        java.util.function.Consumer<String> noteJoin = f -> { if (isJoined.test(f) && !usedJoins.contains(f)) { usedJoins.add(f); joinAlias.put(f, "rel" + usedJoins.size()); } };
+        for (JsonNode c : cols) noteJoin.accept(str(c, "field"));
+        JsonNode qf = d.get("queryFilters") != null && d.get("queryFilters").isArray() ? d.get("queryFilters") : mapper.createArrayNode();
+        for (JsonNode f : qf) noteJoin.accept(strictIdent(str(f, "field")));
+        for (String[] o : orderList) noteJoin.accept(o[0]);
+
+        Set<String> used = new java.util.LinkedHashSet<>();
+        for (JsonNode c : cols) if (isVirtual.test(str(c, "field"))) used.add(str(c, "field"));
+        for (JsonNode f : qf) { String fl = strictIdent(str(f, "field")); if (isVirtual.test(fl)) used.add(fl); }
+        if (aggField != null && isVirtual.test(aggField)) used.add(aggField);
+        for (String[] o : orderList) if (isVirtual.test(o[0])) used.add(o[0]);
+        final boolean wrapped = !used.isEmpty() || !usedJoins.isEmpty();
+        java.util.function.Function<String, String> outer = f -> "\"q\".\"" + (joinAlias.containsKey(f) ? joinAlias.get(f) : f) + "\""; // coluna da camada externa
+        java.util.function.Function<String, String> plain = f -> wrapped ? "\"t\".\"" + f + "\"" : "\"" + f + "\"";
+        java.util.function.Function<String, String> colRef = f -> wrapped ? outer.apply(f) : "\"" + f + "\"";
+
+        // filtros (os de campo calculado ou relacionado vão para a camada externa)
+        List<String> innerWhere = new ArrayList<>();
+        List<String> outerWhere = new ArrayList<>();
+        for (JsonNode f : qf) {
+            String field = strictIdent(str(f, "field"));
+            if (field == null) continue;
+            Object value;
+            if ("relative".equals(str(f, "valueType"))) {
+                value = relativeDate(f, LocalDateTime.now());
+                if (value == null) continue;
+            } else {
+                value = replaceVariables(textOf(f.get("value")), triggerTable, triggerData);
+            }
+            boolean virt = isVirtual.test(field) || isJoined.test(field);
+            String ref = virt ? outer.apply(field) : plain.apply(field);
+            String op0 = str(f, "operator");
+            String cond;
+            if ("contains".equals(op0)) {
+                String like = bind.apply("%" + jsString(value) + "%");
+                cond = oracle ? "LOWER(" + ref + ") LIKE LOWER(" + like + ")" : "CAST(" + ref + " AS text) ILIKE " + like;
+            } else {
+                String op = op0 == null || op0.isEmpty() ? "=" : ("==".equals(op0) ? "=" : op0);
+                if (!QUERY_OPS.contains(op)) continue;
+                cond = ref + " " + op + " " + bind.apply(value);
+            }
+            (virt ? outerWhere : innerWhere).add(cond);
+        }
+
+        double limRaw = jsNumber(fromJson(d.get("queryLimit")));
+        long limFloor = Double.isNaN(limRaw) || Double.isInfinite(limRaw) ? 0 : (long) Math.floor(limRaw);
+        int limit = (int) Math.max(1, Math.min(QUERY_MAX_ROWS, limFloor == 0 ? QUERY_DEFAULT_ROWS : limFloor));
+        String limitSql = oracle ? " FETCH FIRST " + limit + " ROWS ONLY" : " LIMIT " + limit;
+        boolean descDir = "desc".equalsIgnoreCase(str(d, "queryOrderDir"));
+
+        // origem: a tabela, ou (com campo calculado/relacionado) a tabela com os cálculos e as junções como colunas extras
+        String from;
+        if (wrapped) {
+            List<String> extra = new ArrayList<>();
+            for (String key : used) extra.add(virtualFieldSql(virtuals.get(key), "t") + " AS \"" + key + "\"");
+            // cada campo relacionado é um caminho de saltos "chave estrangeira -> chave da tabela seguinte" (até QUERY_MAX_JOIN_DEPTH): sempre "muitos para um"
+            List<String> joinSql = new ArrayList<>();
+            Map<String, String> prefixAlias = new LinkedHashMap<>();
+            for (String key : usedJoins) {
+                JsonNode spec = joins.get(key);
+                List<JsonNode> hops = new ArrayList<>();
+                if (spec.get("path") != null && spec.get("path").isArray() && spec.get("path").size() > 0) spec.get("path").forEach(hops::add);
+                else hops.add(spec);
+                String col = strictIdent(str(spec, "field"));
+                if (col == null) throw new IllegalStateException("Consultar dados: campo de tabela relacionada inválido.");
+                if (hops.size() > QUERY_MAX_JOIN_DEPTH) throw new IllegalStateException("Consultar dados: relacionamentos encadeados demais (máximo de " + QUERY_MAX_JOIN_DEPTH + " níveis).");
+                String prevAlias = "t";
+                StringBuilder prefix = new StringBuilder();
+                for (JsonNode hop : hops) {
+                    String fk = strictIdent(str(hop, "fk"));
+                    String pkRaw = str(hop, "pk");
+                    String pk = strictIdent(pkRaw == null || pkRaw.isEmpty() ? "id" : pkRaw);
+                    String hopModel = str(hop, "modelId");
+                    String target = hopModel == null || hopModel.isEmpty() ? null : getModelTable(hopModel);
+                    if (fk == null || pk == null || target == null || strictIdent(target) == null || !ports.models.isKnownTable(target)) throw new IllegalStateException("Consultar dados: campo de tabela relacionada inválido.");
+                    prefix.append("/").append(fk).append(">").append(target);
+                    String alias = prefixAlias.get(prefix.toString());
+                    if (alias == null) {
+                        alias = "j" + (prefixAlias.size() + 1);
+                        prefixAlias.put(prefix.toString(), alias);
+                        joinSql.add(" LEFT JOIN \"" + target + "\" \"" + alias + "\" ON \"" + alias + "\".\"" + pk + "\" = \"" + prevAlias + "\".\"" + fk + "\"");
+                    }
+                    prevAlias = alias;
+                }
+                extra.add("\"" + prevAlias + "\".\"" + col + "\" AS \"" + joinAlias.get(key) + "\"");
+            }
+            String innerSql = "SELECT \"t\".*, " + String.join(", ", extra) + " FROM \"" + table + "\" \"t\"" + String.join("", joinSql) + (innerWhere.isEmpty() ? "" : " WHERE " + String.join(" AND ", innerWhere));
+            from = "(" + innerSql + ") \"q\"";
+        } else {
+            from = "\"" + table + "\"";
+        }
+        String whereSql = wrapped
+            ? (outerWhere.isEmpty() ? "" : " WHERE " + String.join(" AND ", outerWhere))
+            : (innerWhere.isEmpty() ? "" : " WHERE " + String.join(" AND ", innerWhere));
+
+        String sql;
+        List<Map<String, Object>> columns = new ArrayList<>();
+        if (grouping) {
+            // agrupar e calcular: uma linha por grupo
+            if (!"count".equals(aggFnName) && aggField == null) throw new IllegalStateException("Consultar dados: escolha o campo a somar, calcular a média ou comparar.");
+            String expr = "count".equals(aggFnName) ? "COUNT(*)" : AGG_FNS.get(aggFnName) + "(" + colRef.apply(aggField) + ")";
+            String orderDir = !descDir && d.get("queryOrderDir") != null && !textOf(d.get("queryOrderDir")).isEmpty() ? "ASC" : "DESC";
+            sql = "SELECT " + colRef.apply(groupField) + " AS \"grupo\", " + expr + " AS \"valor\" FROM " + from + whereSql + " GROUP BY " + colRef.apply(groupField) + " ORDER BY \"valor\" " + orderDir + limitSql;
+            String gt = str(d, "queryGroupTitle");
+            String vt = str(d, "queryValueTitle");
+            String vType = str(d, "queryValueType");
+            columns.add(kvMap("key", "grupo", "label", gt != null && !gt.isEmpty() ? gt : "Grupo", "type", "text"));
+            columns.add(kvMap("key", "valor", "label", vt != null && !vt.isEmpty() ? vt : ("count".equals(aggFnName) ? "Quantidade" : "Total"), "type", "count".equals(aggFnName) ? "integer" : (vType != null && !vType.isEmpty() ? vType : "numeric")));
+        } else {
+            if (cols.isEmpty()) throw new IllegalStateException("Consultar dados: escolha ao menos uma coluna.");
+            List<String> sel = new ArrayList<>();
+            for (JsonNode c : cols) sel.add(colRef.apply(str(c, "field")));
+            List<String> ord = new ArrayList<>();
+            for (String[] o : orderList) ord.add(colRef.apply(o[0]) + " " + o[1]);
+            sql = "SELECT " + String.join(", ", sel) + " FROM " + from + whereSql + (ord.isEmpty() ? "" : " ORDER BY " + String.join(", ", ord)) + limitSql;
+            for (JsonNode c : cols) {
+                String field = str(c, "field");
+                String label = str(c, "label");
+                String type = str(c, "type");
+                Map<String, Object> col = kvMap("key", field, "label", label != null && !label.isEmpty() ? label : field, "type", isVirtual.test(field) ? "numeric" : (type != null && !type.isEmpty() ? type : "text"));
+                if (c.get("body") != null && c.get("body").isBoolean()) col.put("body", c.get("body").asBoolean());
+                columns.add(col);
+            }
+        }
+
+        final String fsql = sql;
+        info("[BPM] Consultando dados: " + fsql);
+        String timeoutMsg = "Consultar dados: tempo limite de " + (QUERY_TIMEOUT_MS / 1000) + " s atingido.";
+        List<Map<String, Object>> raw = withTimeout(() -> executeQuery(fsql, params), timeoutMsg);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> r : raw) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> e : r.entrySet()) row.put(oracle ? e.getKey().toLowerCase(Locale.ROOT) : e.getKey(), e.getValue());
+            rows.add(row);
+        }
+        // campos relacionados voltam com o apelido curto da junção: devolve a chave que a coluna do resultado usa
+        for (Map.Entry<String, String> je : joinAlias.entrySet()) for (Map<String, Object> r : rows) r.put(je.getKey(), r.get(je.getValue()));
+
+        // mostra o nome (em vez do id) quando o grupo é uma chave estrangeira
+        String labelModel = str(d, "queryGroupLabelModelId");
+        String labelField = strictIdent(str(d, "queryGroupLabelField"));
+        if (grouping && labelModel != null && !labelModel.isEmpty() && labelField != null) {
+            String labelTable = getModelTable(labelModel);
+            List<Object> ids = new ArrayList<>();
+            for (Map<String, Object> r : rows) { Object g = r.get("grupo"); if (g != null && !ids.contains(g)) ids.add(g); }
+            if (labelTable != null && strictIdent(labelTable) != null && ports.models.isKnownTable(labelTable) && !ids.isEmpty()) {
+                List<String> marks = new ArrayList<>();
+                for (int i = 0; i < ids.size(); i++) marks.add((oracle ? ":" : "$") + (i + 1));
+                final String lsql = "SELECT " + idCol() + ", \"" + labelField + "\" AS \"rotulo\" FROM \"" + labelTable + "\" WHERE " + idCol() + " IN (" + String.join(",", marks) + ")";
+                List<Map<String, Object>> labelRows = withTimeout(() -> executeQuery(lsql, ids), timeoutMsg);
+                Map<String, Object> byId = new LinkedHashMap<>();
+                for (Map<String, Object> lr : labelRows) {
+                    Object lid = rowField(lr, "id");
+                    Object lab = rowField(lr, "rotulo");
+                    byId.put(jsString(lid), lab == UNDEF ? null : lab);
+                }
+                for (Map<String, Object> r : rows) {
+                    Object found = byId.get(jsString(r.get("grupo")));
+                    if (found != null) r.put("grupo", found);
+                }
+            }
+        }
+
+        Map<String, Object> dataset = new LinkedHashMap<>();
+        dataset.put("name", name);
+        dataset.put("columns", columns);
+        dataset.put("rows", rows);
+        dataset.put("total", rows.size());
+        RunCtx rc = runCtx.get();
+        if (rc != null) rc.datasets.put(name, dataset);
+        info("[BPM] Consulta \"" + name + "\": " + rows.size() + " linha(s).");
+
+        if (truthy(d.get("querySkipWhenEmpty")) && rows.isEmpty()) {
+            info("[BPM] Consulta \"" + name + "\" sem resultado: o fluxo não continua.");
+            return false;
+        }
+        return true;
     }
 
     // ───────────────────────── campo calculado nas condições ─────────────────────────
@@ -864,9 +1305,10 @@ public class BpmEngine {
     protected boolean runNodeAction(JsonNode node, String triggerTable, Map<String, Object> triggerData) throws Exception {
         JsonNode data = node.path("data");
         String type = str(data, "actionType");
-        if ("query".equals(type) || "download".equals(type)) {
-            warn("[BPM] A ação \"" + type + "\" ainda não existe no app Java exportado: ignorada.");
-            noteIssue("A ação \"" + ("query".equals(type) ? "Consultar dados" : "Download") + "\" não está disponível no app Java exportado (o fluxo foi interrompido neste passo).");
+        if ("query".equals(type)) return runQueryAction(node, triggerTable, triggerData);
+        if ("download".equals(type)) {
+            warn("[BPM] \"Download\" não é suportado no app Java exportado: o arquivo vai para a Central de Downloads, que só o Agente CLI alimenta.");
+            noteIssue("Download não é suportado neste ambiente (só o Agente CLI entrega arquivos na Central de Downloads).");
             return false;
         }
         String modelId = str(data, "actionModelId");
@@ -1089,7 +1531,10 @@ public class BpmEngine {
                 String template = str(data, "emailTemplate") == null || str(data, "emailTemplate").isEmpty() ? "free" : str(data, "emailTemplate");
                 info("[BPM] Disparando e-mail para: " + (ports.verbose ? to : "[omitido]") + " (Template: " + template + ")");
                 try {
-                    ports.mail.send(to, subject == null ? "" : subject, (body == null ? "" : body).replace("\n", "<br/>"), template);
+                    List<Map<String, Object>> attachments = buildEmailAttachments(data);
+                    String mailBody = (body == null ? "" : body).replace("\n", "<br/>");
+                    if (attachments.isEmpty()) ports.mail.send(to, subject == null ? "" : subject, mailBody, template);
+                    else ports.mail.send(to, subject == null ? "" : subject, mailBody, template, attachments);
                     info("[BPM] E-mail disparado com sucesso!");
                 } catch (Exception e) {
                     error("[BPM] Erro ao enviar e-mail: " + e.getMessage());
@@ -1750,6 +2195,14 @@ public class BpmEngine {
     private String idCol() { return oracle() ? "id" : "\"id\""; }
     private String limitSql(int n) { return oracle() ? "FETCH FIRST " + n + " ROWS ONLY" : "LIMIT " + n; }
 
+    /** Devolve ao fluxo retomado os resultados das consultas feitas antes do pedido de aprovação. */
+    @SuppressWarnings("unchecked")
+    private void restoreDatasets(RunCtx ctx, Map<String, Object> taskCtx) {
+        Object ds = taskCtx == null ? null : taskCtx.get("datasets");
+        if (!(ds instanceof Map)) return;
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) ds).entrySet()) if (e.getValue() instanceof Map) ctx.datasets.put(String.valueOf(e.getKey()), (Map<String, Object>) e.getValue());
+    }
+
     /** Linha do banco com chaves em minúsculas (o Oracle devolve MAIÚSCULAS) e CLOB já lido como texto. */
     protected Map<String, Object> normRow(Map<String, Object> r) {
         Map<String, Object> o = new LinkedHashMap<>();
@@ -1850,7 +2303,7 @@ public class BpmEngine {
         String dueAt = !Double.isNaN(hours) && hours > 0 ? iso(java.time.Instant.now().plusMillis((long) (Math.min(hours, 8760) * 3600 * 1000))) : null;
         double repeatHours = jsNumber(fromJson(d.get("approvalRepeatHours")));
         Map<String, Object> ctx = new LinkedHashMap<>();
-        ctx.put("datasets", new LinkedHashMap<>());
+        ctx.put("datasets", store != null ? store.datasets : new LinkedHashMap<>());
         if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
         if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
@@ -1863,7 +2316,12 @@ public class BpmEngine {
         p.add(table);
         p.add(pk);
         p.add(approvalSnapshot(data));
-        p.add(mapper.writeValueAsString(ctx));
+        String ctxJson = mapper.writeValueAsString(ctx);
+        if (ctxJson.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > APPROVAL_CTX_BYTES) { // consulta grande demais para guardar: o fluxo retoma sem ela
+            ctx.put("datasets", new LinkedHashMap<>());
+            ctxJson = mapper.writeValueAsString(ctx);
+        }
+        p.add(ctxJson);
         p.add(mapper.writeValueAsString(assignees));
         p.add("pending");
         p.add(title);
@@ -2264,6 +2722,7 @@ public class BpmEngine {
                 ap.put("comentario", noteF == null ? "" : noteF);
                 ap.put("por", decider.name != null ? decider.name : (decider.email != null ? decider.email : decider.id));
                 ctx.approval = ap;
+                restoreDatasets(ctx, taskCtx);
                 return traverseGraph(fl.data, nd, table, rec, dec);
             }, true);
         } finally {

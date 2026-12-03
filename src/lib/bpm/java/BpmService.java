@@ -81,6 +81,8 @@ public class BpmService {
     /** Aprovações ("Aguardar aprovação"): ligadas quando o app exportado leva resources/bpm/approvals.json (quem são os usuários e os grupos). */
     private final Map<String, Object> approvalAuth = new LinkedHashMap<>();
     private boolean approvalsOn;
+    /** Há tabela de usuários do app (login): os e-mails "usuários e grupos do sistema" podem ser resolvidos, com ou sem aprovações. */
+    private boolean recipientsOn;
     /** "Só gravar após aprovar": cada controlador de tabela com gancho registra aqui como gravar a alteração aprovada (veja registerHeldWriter). */
     private final Map<String, HeldWriter> heldWriters = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -131,7 +133,9 @@ public class BpmService {
         if (approvals.exists()) {
             try (InputStream in = approvals.getInputStream()) {
                 JsonNode root = mapper.readTree(in);
-                approvalsOn = true;
+                // arquivos antigos só existiam com aprovações: sem o campo, vale como ligado
+                approvalsOn = root.path("approvals").asBoolean(true);
+                recipientsOn = true;
                 root.path("auth").fields().forEachRemaining(e -> approvalAuth.put(e.getKey(), e.getValue().isBoolean() ? (Object) e.getValue().asBoolean() : e.getValue().asText()));
             } catch (Exception e) {
                 log.error("[BPM] Não foi possível ler bpm/approvals.json: {}", e.getMessage());
@@ -180,10 +184,11 @@ public class BpmService {
             public boolean isKnownTable(String t) { return models.containsValue(t); }
         };
         p.http = this::httpRequest;
-        // "Aguardar aprovação": as tarefas moram no banco do app; pessoas e perfis vêm das tabelas de usuários e grupos do app
+        // e-mail para "usuários e grupos do sistema": pessoas e perfis vêm das tabelas de usuários e grupos do app
+        if (recipientsOn) p.recipients = d -> BpmRecipients.emails(d, approvalAuth, p.db, p.log);
+        // "Aguardar aprovação": as tarefas moram no banco do app
         if (approvalsOn) {
             p.approvals = true;
-            p.recipients = d -> BpmRecipients.emails(d, approvalAuth, p.db, p.log);
             // "Só gravar após aprovar": aprovar grava a proposta pelo gravador da tabela (o mesmo caminho do controlador, sem os "Antes de...")
             p.writer = new BpmPorts.Writer() {
                 public boolean needsOps() { return false; }
@@ -199,13 +204,25 @@ public class BpmService {
         // sem SMTP configurado o motor registra "e-mail não configurado" e o fluxo segue
         if (mail != null && !smtpHost.isEmpty()) p.mail = new BpmPorts.Mail() {
             public void send(String to, String subject, String body, String template) throws Exception {
+                send(to, subject, body, template, null);
+            }
+            public boolean canAttach(String format) { return BpmAttachments.supports(format); }
+            @SuppressWarnings("unchecked")
+            public void send(String to, String subject, String body, String template, List<Map<String, Object>> attachments) throws Exception {
                 MimeMessage msg = mail.createMimeMessage();
-                MimeMessageHelper h = new MimeMessageHelper(msg, "UTF-8");
+                boolean withFiles = attachments != null && !attachments.isEmpty();
+                MimeMessageHelper h = new MimeMessageHelper(msg, withFiles, "UTF-8");
                 String from = !mailFrom.isEmpty() ? mailFrom : smtpUser;
                 if (!from.isEmpty()) h.setFrom(from);
                 h.setTo(to.split("\\s*,\\s*"));
                 h.setSubject(subject);
                 h.setText(BpmEmailTemplates.wrap(template, body), true);
+                if (withFiles) {
+                    for (Map<String, Object> a : attachments) {
+                        BpmAttachments.File f = BpmAttachments.build(String.valueOf(a.get("format")), String.valueOf(a.get("filename")), (Map<String, Object>) a.get("dataset"));
+                        h.addAttachment(f.filename, new org.springframework.core.io.ByteArrayResource(f.content), f.contentType);
+                    }
+                }
                 mail.send(msg);
             }
             public String fallbackTo() { return !mailFallback.isEmpty() ? mailFallback : smtpUser; }

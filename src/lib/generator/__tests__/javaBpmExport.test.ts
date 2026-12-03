@@ -182,13 +182,25 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(svc).toContain('public void registerHeldWriter(String table, HeldWriter writer)')
   })
   it('aprovações no app Java: sem bloco de aprovação, sem login ou sem JWT nada disso é gerado', async () => {
-    const has = (files: Map<string, string>) => [...files.keys()].some(k => k.includes('BpmApprovalController') || k.includes('approvals.json') || k.includes('app/actions/approvals') || k.includes('minhas-tarefas'))
+    const has = (files: Map<string, string>) => [...files.keys()].some(k => k.includes('BpmApprovalController') || k.includes('app/actions/approvals') || k.includes('minhas-tarefas'))
     expect(has(await gen(FLOWS, {}, true))).toBe(false) // sem bloco de aprovação
     expect(has(await gen(FLOWS_APPROVAL, {}, false))).toBe(false) // sem login
     const noJwt = await gen(FLOWS_APPROVAL, { jwtEnabled: false }, true)
     expect(has(noJwt)).toBe(false) // sem JWT
     expect(java(noJwt, 'bpm/BpmService.java')).toBeTruthy() // as demais automações seguem
     expect(noJwt.get('backend/README.md')).toContain('Aguardar aprovação precisa de JWT ligado')
+  })
+
+  it('e-mail para usuários e grupos do sistema: com login a tabela de usuários vai no app (mesmo sem aprovações); sem login, não', async () => {
+    const sem = await gen(FLOWS, {}, true)
+    const j = JSON.parse(sem.get('backend/src/main/resources/bpm/approvals.json')!)
+    expect(j.approvals).toBe(false)
+    expect(j.auth).toMatchObject({ db_table_name: 'usuarios', db_email_column: 'email' })
+    expect(java(sem, 'bpm/BpmService.java')).toContain('if (recipientsOn) p.recipients')
+    expect(sem.has('backend/src/main/java/com/vendas/bpm/BpmApprovalController.java')).toBe(false)
+    const com = JSON.parse((await gen(FLOWS_APPROVAL, { accessAdmin: true }, true)).get('backend/src/main/resources/bpm/approvals.json')!)
+    expect(com.approvals).toBe(true)
+    expect((await gen(FLOWS, {}, false)).has('backend/src/main/resources/bpm/approvals.json')).toBe(false)
   })
 
   it('o app Node continua sem os arquivos Java e o app Java sem os do Node', async () => {

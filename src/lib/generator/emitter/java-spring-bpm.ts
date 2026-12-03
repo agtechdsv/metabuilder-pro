@@ -61,7 +61,9 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
   files.set('backend/src/main/resources/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
 
   // aprovações: quem são os usuários e os grupos (gestão de acesso do app) para achar os aprovadores e os e-mails
-  if (approvals) files.set('backend/src/main/resources/bpm/approvals.json', JSON.stringify({ auth: approvalAuthConfig(ast) || {} }, null, 2))
+  // o mesmo arquivo serve ao e-mail "usuários e grupos do sistema": sai também sem aprovações, desde que o app tenha tabela de usuários
+  const authCfg = approvalAuthConfig(ast)
+  if (approvals || authCfg) files.set('backend/src/main/resources/bpm/approvals.json', JSON.stringify({ approvals, auth: authCfg || {} }, null, 2))
 
   // script das tabelas de apoio (o app as cria sozinho na primeira execução, se o usuário do banco puder criar tabelas)
   files.set('db/automacoes.sql', javaBpmSetupSql(dialect, approvals))
@@ -141,7 +143,7 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       '',
       '- **Validações ("Antes de criar/editar/excluir"):** rodam antes de gravar e podem bloquear a ação (a API responde 422 com a mensagem do fluxo) ou mudar os dados.',
       '- **Eventos ("Ao criar/editar/excluir"), botões ligados a fluxos (`POST /api/bpm/actions`) e webhook de entrada** (`POST /api/bpm/webhook/<id do fluxo>`, com o segredo do fluxo em `Authorization: Bearer` ou `X-Webhook-Secret`).',
-      approvals
+      authCfg
         ? '- **E-mail:** pelo SMTP da empresa (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`). Sem SMTP o fluxo continua e a execução fica registrada com erro. Destinatários "usuários e grupos do sistema" são resolvidos pelas tabelas de usuários e grupos do app.'
         : '- **E-mail:** pelo SMTP da empresa (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`). Sem SMTP o fluxo continua e a execução fica registrada com erro. Destinatários "usuários e grupos do sistema" ainda não são resolvidos no app Java: use e-mail fixo, campo da tabela ou `BPM_MAIL_FALLBACK`.',
       '- **Agendamentos:** o servidor precisa ficar ligado nos horários (`BPM_SCHEDULER=off` desliga numa instância). Com várias instâncias, só uma executa cada disparo (trava na tabela `mb_bpm_locks`).',
@@ -149,9 +151,9 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       ...(approvals
         ? [
           '- **Aprovações ("Aguardar aprovação"):** tarefas nas tabelas `mb_approval_tasks` e `mb_approval_history` (criadas sozinhas na primeira aprovação, se o usuário do banco puder criar tabelas; senão, `db/automacoes.sql`, com UPDATE concedido). A API fica em `/api/bpm/approvals/*` e quem decide vem do JWT que o frontend assina com a sessão (e-mail, nome e grupos). **Aprovar por perfil exige a opção Gestão de acesso na exportação** (é ela que diz quem é de cada perfil); sem ela só valem usuários específicos. Os lembretes de prazo saem pelo SMTP da empresa, pelo mesmo agendador (`BPM_SCHEDULER` não pode estar `off` em todas as instâncias). A tela Minhas tarefas fica no frontend.',
-          '- **Ainda não existem no app Java:** Consultar dados, anexos e Download (o fluxo para nesses passos, com aviso na execução).',
+          '- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** CSV, JSON e OFX do resultado; planilha (xlsx) e PDF ainda não são gerados no app Java e saem em CSV (o Excel abre), com aviso na execução. **Ainda não existe no app Java:** Download (o fluxo para nesse passo, com aviso na execução).',
         ]
-        : ['- **Ainda não existem no app Java:** Consultar dados, anexos, Download e Aguardar aprovação (o fluxo para nesses passos, com aviso na execução). Aguardar aprovação precisa de JWT ligado.']),
+        : ['- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** CSV, JSON e OFX do resultado; planilha (xlsx) e PDF ainda não são gerados no app Java e saem em CSV, com aviso na execução. **Ainda não existem no app Java:** Download e Aguardar aprovação (o fluxo para nesses passos, com aviso na execução). Aguardar aprovação precisa de JWT ligado.']),
       '',
     ].join('\n'))
   }

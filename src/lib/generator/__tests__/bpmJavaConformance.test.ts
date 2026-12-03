@@ -10,6 +10,9 @@ import { createRequire } from 'node:module'
 
 const requireJs = createRequire(import.meta.url)
 const jsCore = requireJs('../../../../cli/bpmCore.js') as { approvalDdl: (d: string) => string[] }
+const { buildAttachment: jsAttach } = requireJs('../../../../cli/attachments.js') as { buildAttachment: (a: any) => { content: string } }
+// no motor JavaScript as colunas de data chegam como Date; no JSON dos dados, como texto: o teste entrega ao JS o mesmo que o motor tem em mãos
+const reviveDates = (d: any) => d
 
 /**
  * Conformidade do motor de BPM em Java: as MESMAS fixtures que o motor JavaScript roda (bpmCore.test.ts) rodam no JDK.
@@ -59,12 +62,13 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
       mkdirSync(pkg, { recursive: true })
       const out = join(dir, 'out')
       mkdirSync(out)
-      const core = Object.fromEntries(Object.entries(BPM_JAVA_FILES).filter(([n]) => ['BpmPorts.java', 'BpmEngine.java', 'BpmApprovalHold.java', 'BpmApprovalRetain.java'].includes(n))) // a ligação ao Spring é compilada pelo teste do backend gerado (javaBpmExport.test.ts)
+      const core = Object.fromEntries(Object.entries(BPM_JAVA_FILES).filter(([n]) => ['BpmPorts.java', 'BpmEngine.java', 'BpmApprovalHold.java', 'BpmApprovalRetain.java', 'BpmAttachments.java'].includes(n))) // a ligação ao Spring é compilada pelo teste do backend gerado (javaBpmExport.test.ts)
       const runnerDir = join(__dirname, '..', '..', 'bpm', 'java')
       const files: Record<string, string> = {
         ...core,
         'BpmConformanceRunner.java': readFileSync(join(runnerDir, 'BpmConformanceRunner.java'), 'utf8'),
         'BpmApprovalRunner.java': readFileSync(join(runnerDir, 'BpmApprovalRunner.java'), 'utf8'),
+        'BpmAttachmentRunner.java': readFileSync(join(runnerDir, 'BpmAttachmentRunner.java'), 'utf8'),
       }
       for (const [name, src] of Object.entries(files)) writeFileSync(join(pkg, name), src.split('__GROUP__').join('com.app'), 'utf8')
       const cp = libs!.join(delimiter)
@@ -93,6 +97,22 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
         expect(JSON.parse(line.slice(('DDL ' + d + ' ').length)), 'DDL ' + d).toEqual(jsCore.approvalDdl(d))
       }
       expect(apr.status).toBe(0)
+
+      // anexos do e-mail: CSV, JSON e OFX do app Java iguais aos do cli/attachments.js (as datas do OFX variam com a hora: normalizadas)
+      const attFile = join(runnerDir, '..', 'conformance', 'attachments.json')
+      const att = spawnSync(join(jdk!, 'bin', 'java' + exe), ['-Dfile.encoding=UTF-8', '-cp', [out, ...libs!].join(delimiter), 'com.app.bpm.BpmAttachmentRunner', attFile], { encoding: 'utf8' })
+      expect(att.stderr, 'stderr dos anexos').toBe('')
+      const norm = (t: string) => t.replace(/<(DTSERVER|DTSTART|DTEND|DTASOF)>\d{14}/g, '<$1>X').replace(/<FITID>\d{14}\d+/g, '<FITID>X')
+      const got = new Map<string, string>()
+      for (const l of (att.stdout || '').split(/\r?\n/)) if (l.startsWith('ARQ ')) { const [, name, fmt, b64] = l.split(' '); got.set(name + ' ' + fmt, Buffer.from(b64, 'base64').toString('utf8')) }
+      const sets = JSON.parse(readFileSync(attFile, 'utf8')).datasets
+      for (const d of sets) {
+        for (const fmt of ['csv', 'json', 'ofx']) {
+          const js = Buffer.from(jsAttach({ format: fmt, filename: 'x.' + fmt, dataset: reviveDates(d.dataset) }).content, 'base64').toString('utf8')
+          expect(norm(got.get(d.name + ' ' + fmt) || '<<ausente>>'), d.name + ' ' + fmt).toBe(norm(js))
+        }
+      }
+      expect(att.status).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

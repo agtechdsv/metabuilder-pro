@@ -31,6 +31,7 @@ export const BPM_JAVA_FILES = [
   ['BpmApprovalRetain.java', 'src/lib/bpm/java/BpmApprovalRetain.java'],
   // ligação ao Spring (precisa de Spring, Jackson e JavaMail; tem marcadores __X__ que o gerador preenche)
   ['BpmEmailTemplates.java', 'src/lib/bpm/java/BpmEmailTemplates.java'],
+  ['BpmAttachments.java', 'src/lib/bpm/java/BpmAttachments.java'],
   ['BpmService.java', 'src/lib/bpm/java/BpmService.java'],
   ['BpmController.java', 'src/lib/bpm/java/BpmController.java'],
   // aprovações (só vão no app quando há bloco de aprovação e JWT): destinatários e REST das tarefas

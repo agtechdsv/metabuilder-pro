@@ -1,0 +1,35 @@
+{
+  "datasets": [
+    {
+      "name": "pedidos",
+      "dataset": {
+        "name": "pedidos",
+        "columns": [
+          { "key": "id", "label": "Código", "type": "integer" },
+          { "key": "nome", "label": "Nome", "type": "text" },
+          { "key": "total", "label": "Total", "type": "numeric" },
+          { "key": "dia", "label": "Data", "type": "timestamp with time zone" },
+          { "key": "ok", "label": "Pago", "type": "boolean" }
+        ],
+        "rows": [
+          { "id": 1, "nome": "Ana; \"Silva\"", "total": "1500.5", "dia": "2026-11-20T17:05:00.000Z", "ok": true },
+          { "id": 2, "nome": "=SOMA(A1)", "total": null, "dia": null, "ok": false },
+          { "id": 3, "nome": "Linha\ncom quebra <tag> & e","total": "-80", "dia": "2026-01-05", "ok": null },
+          { "id": 4, "nome": "Nome muito comprido que passa de trinta e dois caracteres", "total": "abc", "dia": "texto", "ok": true }
+        ]
+      }
+    },
+    {
+      "name": "vazio",
+      "dataset": { "name": "vazio", "columns": [{ "key": "a", "label": "A", "type": "text" }], "rows": [] }
+    },
+    {
+      "name": "rotulos_repetidos",
+      "dataset": {
+        "name": "rotulos_repetidos",
+        "columns": [{ "key": "a", "label": "Valor", "type": "text" }, { "key": "b", "label": "Valor", "type": "numeric" }],
+        "rows": [{ "a": "x", "b": 2 }]
+      }
+    }
+  ]
+}
