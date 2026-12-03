@@ -35,7 +35,7 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 12. **C3** "Parar se vazio" ligado e consulta sem linhas: o fluxo não segue (sem e-mail).
 13. **C4** Condição usando `nome.total` depois da consulta.
 14. **C5** Consulta antes de **Aguardar aprovação**: aprovar e conferir que o e-mail depois da aprovação ainda enxerga `{{nome.tabela}}`.
-15. **C6** Ação **Download** no app Java **sem login** continua parando o fluxo com aviso na execução (esperado); com login, ver a seção G.
+15. **C6** Ação **Download** no app Java **sem login** continua parando o fluxo com aviso na execução (esperado); com login, ver a seção F.
 
 ## D. Java: anexos no e-mail
 16. **D1** E-mail com anexo **CSV**, **JSON** e **OFX** do resultado da consulta: abrir cada arquivo (CSV no Excel: acentos, `;` como separador, datas e números).
@@ -44,25 +44,25 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 ## E. Auditoria de dependências
 18. **E1** `npm audit --omit=dev` sem vulnerabilidades altas/críticas. Restam 4 só de desenvolvimento/teste (vitest 3 e `xlsx`, que agora está em devDependencies; o `xlsx` de produção é o do CLI, só escrita).
 
-## G. Ação Download nos apps exportados (Node e Java)
-19. **G1** App **Node** com login (PostgreSQL): fluxo Consultar dados → **Download** (xlsx) para um usuário e um grupo. Entrar como cada um, abrir **Downloads** no menu e baixar o arquivo; quem não foi escolhido não vê nada.
-20. **G2** Mesmo teste no Node com **Oracle**.
-21. **G3** App **Java** com login (PostgreSQL e Oracle): mesmo fluxo. Conferir que backend e frontend usam a **mesma pasta** (`EXPORT_DIR`; no docker-compose de produção é o volume `exports`).
-22. **G4** Os 5 formatos (xlsx, csv, pdf, json, ofx) abrem corretamente na Central, nos dois apps.
-23. **G5** E-mail com **anexo** no app Node (antes o anexo era descartado em silêncio): chega com o arquivo.
-24. **G6** App **sem login** com Download: o fluxo para com aviso; o menu não ganha o item Downloads.
-25. **G7** O arquivo vence após `EXPORT_RETENTION_HOURS` e some da Central.
+## F. Ação Download nos apps exportados (Node e Java)
+19. **F1** App **Node** com login (PostgreSQL): fluxo Consultar dados → **Download** (xlsx) para um usuário e um grupo. Entrar como cada um, abrir **Downloads** no menu e baixar o arquivo; quem não foi escolhido não vê nada.
+20. **F2** Mesmo teste no Node com **Oracle**.
+21. **F3** App **Java** com login (PostgreSQL e Oracle): mesmo fluxo. Conferir que backend e frontend usam a **mesma pasta** (`EXPORT_DIR`; no docker-compose de produção é o volume `exports`).
+22. **F4** Os 5 formatos (xlsx, csv, pdf, json, ofx) abrem corretamente na Central, nos dois apps.
+23. **F5** E-mail com **anexo** no app Node (antes o anexo era descartado em silêncio): chega com o arquivo.
+24. **F6** App **sem login** com Download: o fluxo para com aviso; o menu não ganha o item Downloads.
+25. **F7** O arquivo vence após `EXPORT_RETENTION_HOURS` e some da Central.
 
-## H. Exclusão em cascata e retenção parcial (03/12/2026)
-26. **H1** Excluir um **pedido com itens e subitens** (sem `ON DELETE CASCADE` no banco) nos apps Node (PostgreSQL, Oracle, MySQL, SQL Server) e Java: agora apaga subitens, itens e o pedido numa transação só (até 3 níveis; o Supabase continua com um nível). Se algo falhar, nada some.
-27. **H2** Fluxo "Antes de criar/editar" com aprovação num **item** do modal (pai já gravado): o aviso aparece e a lista recarrega sozinha, mostrando o pai e os outros itens gravados (Node e Java).
+## G. Exclusão em cascata e retenção parcial (03/12/2026)
+26. **G1** Excluir um **pedido com itens e subitens** (sem `ON DELETE CASCADE` no banco) nos apps Node (PostgreSQL, Oracle, MySQL, SQL Server) e Java: agora apaga subitens, itens e o pedido numa transação só (até 3 níveis; o Supabase continua com um nível). Se algo falhar, nada some.
+27. **G2** Fluxo "Antes de criar/editar" com aprovação num **item** do modal (pai já gravado): o aviso aparece e a lista recarrega sozinha, mostrando o pai e os outros itens gravados (Node e Java).
 
-## I. Flyway no README do backend Java (03/12/2026)
-28. **I1** Exportar o app Java com "Gerar Migrations SQL" **desligado** (padrão): o README do backend não tem a seção de migrations e o `pom.xml` não tem Flyway.
-29. **I2** Exportar com a opção **ligada** (Flyway) e subir contra um banco **que já tem as tabelas**: o app sobe, cria `flyway_schema_history` e **não** roda o `V1__init.sql` (baseline). Contra um banco **vazio**: o V1 cria as tabelas.
-30. **I3** Criar um `V2__teste.sql` simples, subir de novo (roda uma vez) e depois editar o V1 já aplicado: o app deve recusar subir por checksum, como o README avisa. Conferir também `SPRING_FLYWAY_ENABLED=false` (sobe sem o Flyway).
+## H. Flyway no README do backend Java (03/12/2026)
+28. **H1** Exportar o app Java com "Gerar Migrations SQL" **desligado** (padrão): o README do backend não tem a seção de migrations e o `pom.xml` não tem Flyway.
+29. **H2** Exportar com a opção **ligada** (Flyway) e subir contra um banco **que já tem as tabelas**: o app sobe, cria `flyway_schema_history` e **não** roda o `V1__init.sql` (baseline). Contra um banco **vazio**: o V1 cria as tabelas.
+30. **H3** Criar um `V2__teste.sql` simples, subir de novo (roda uma vez) e depois editar o V1 já aplicado: o app deve recusar subir por checksum, como o README avisa. Conferir também `SPRING_FLYWAY_ENABLED=false` (sobe sem o Flyway).
 
-## F. Já codado antes e ainda sem teste seu (resumo)
+## I. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.
