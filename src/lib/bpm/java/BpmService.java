@@ -30,6 +30,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -81,6 +83,9 @@ public class BpmService {
     /** Aprovações ("Aguardar aprovação"): ligadas quando o app exportado leva resources/bpm/approvals.json (quem são os usuários e os grupos). */
     private final Map<String, Object> approvalAuth = new LinkedHashMap<>();
     private boolean approvalsOn;
+    /** Ação Download: ligada quando o app tem login (o dono do arquivo na Central é o e-mail do usuário). */
+    private boolean downloadsOn;
+    private final String exportDir;
     /** Há tabela de usuários do app (login): os e-mails "usuários e grupos do sistema" podem ser resolvidos, com ou sem aprovações. */
     private boolean recipientsOn;
     /** "Só gravar após aprovar": cada controlador de tabela com gancho registra aqui como gravar a alteração aprovada (veja registerHeldWriter). */
@@ -103,7 +108,8 @@ public class BpmService {
                       @Value("${app.bpm.scheduler:on}") String scheduler,
                       @Value("${app.bpm.timezone:America/Sao_Paulo}") String timezone,
                       @Value("${app.bpm.runs-retention-days:30}") int retentionDays,
-                      @Value("${app.bpm.verbose:false}") boolean verbose) {
+                      @Value("${app.bpm.verbose:false}") boolean verbose,
+                      @Value("${app.bpm.export-dir:}") String exportDir) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.mail = mailProvider.getIfAvailable();
@@ -115,6 +121,7 @@ public class BpmService {
         this.schedulerOn = !"off".equalsIgnoreCase(scheduler);
         this.zone = ZoneId.of(timezone == null || timezone.isBlank() ? "America/Sao_Paulo" : timezone);
         this.retentionDays = Math.max(1, retentionDays);
+        this.exportDir = exportDir == null || exportDir.isBlank() ? System.getProperty("user.home") + "/Downloads/MetaBuilderExports" : exportDir.trim();
         loadSnapshot();
         this.engine = new BpmEngine(buildPorts(verbose));
     }
@@ -136,6 +143,7 @@ public class BpmService {
                 // arquivos antigos só existiam com aprovações: sem o campo, vale como ligado
                 approvalsOn = root.path("approvals").asBoolean(true);
                 recipientsOn = true;
+                downloadsOn = root.path("downloads").asBoolean(false);
                 root.path("auth").fields().forEachRemaining(e -> approvalAuth.put(e.getKey(), e.getValue().isBoolean() ? (Object) e.getValue().asBoolean() : e.getValue().asText()));
             } catch (Exception e) {
                 log.error("[BPM] Não foi possível ler bpm/approvals.json: {}", e.getMessage());
@@ -163,6 +171,59 @@ public class BpmService {
         executor.shutdownNow();
     }
 
+    // ── Ação "Download": o arquivo vai para a Central de Downloads do app (a mesma pasta e o mesmo formato das exportações das telas do frontend) ──
+
+    private static final long DOWNLOAD_MAX_BYTES = 20L * 1024 * 1024;
+    private static final DateTimeFormatter DOWNLOAD_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    /** E-mails (donos na Central) dos usuários e grupos escolhidos no bloco. */
+    private List<String> downloadOwners(JsonNode d, BpmPorts p) throws Exception {
+        List<String> out = new ArrayList<>();
+        String emails = BpmRecipients.emails(d, approvalAuth, p.db, p.log);
+        if (emails == null) return out;
+        for (String e : emails.split(",")) if (!e.trim().isEmpty()) out.add(e.trim());
+        return out;
+    }
+
+    /**
+     * Grava uma cópia do arquivo por destinatário na pasta de exportações (EXPORT_DIR, a mesma do frontend: com os dois em máquinas ou containers
+     * diferentes a pasta precisa ser compartilhada, como no docker-compose de produção) com um .meta.json ao lado: id, nome, tipo, registros,
+     * tamanho, título, dono (e-mail) e data. A Central do frontend lista só os arquivos do dono e apaga os vencidos.
+     */
+    private int deliverDownload(Map<String, Object> dataset, String format, String fileName, List<String> owners, String title) throws Exception {
+        BpmAttachments.File f = BpmAttachments.build(format, fileName, dataset);
+        if (f.content.length > DOWNLOAD_MAX_BYTES) throw new IllegalStateException("o arquivo passa de 20 MB: reduza o limite da consulta");
+        java.nio.file.Path dir = java.nio.file.Paths.get(exportDir);
+        java.nio.file.Files.createDirectories(dir);
+        String base = fileName.replaceFirst("\\.[^.]+$", "").replaceAll("[^A-Za-z0-9_-]", "");
+        if (base.length() > 60) base = base.substring(0, 60);
+        base = base.replaceAll("^[_-]+", "");
+        if (base.isEmpty()) base = "export";
+        String ext = format.replaceAll("[^a-z0-9]", "");
+        int rows = dataset.get("rows") instanceof List ? ((List<?>) dataset.get("rows")).size() : 0;
+        int delivered = 0;
+        for (String owner : owners) {
+            byte[] salt = new byte[2];
+            RANDOM.nextBytes(salt);
+            String name = base + "-" + DOWNLOAD_STAMP.format(Instant.now()) + "-" + String.format("%02x%02x", salt[0], salt[1]) + "." + ext;
+            java.nio.file.Files.write(dir.resolve(name), f.content);
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("id", java.util.UUID.randomUUID().toString());
+            meta.put("fileName", name);
+            meta.put("fileType", ext);
+            meta.put("recordCount", rows);
+            meta.put("fileSize", f.content.length);
+            meta.put("screen", base);
+            meta.put("screenTitle", title);
+            meta.put("owner", owner);
+            meta.put("createdAt", Instant.now().toString());
+            java.nio.file.Files.write(dir.resolve(name + ".meta.json"), mapper.writeValueAsBytes(meta));
+            delivered++;
+        }
+        return delivered;
+    }
+
     // ── portas do motor ──
 
     private BpmPorts buildPorts(boolean verbose) {
@@ -185,7 +246,14 @@ public class BpmService {
         };
         p.http = this::httpRequest;
         // e-mail para "usuários e grupos do sistema": pessoas e perfis vêm das tabelas de usuários e grupos do app
-        if (recipientsOn) p.recipients = d -> BpmRecipients.emails(d, approvalAuth, p.db, p.log);
+        if (recipientsOn) {
+            p.recipients = new BpmPorts.Recipients() {
+                public String resolveSystem(JsonNode d) throws Exception { return BpmRecipients.emails(d, approvalAuth, p.db, p.log); }
+                public List<String> resolveIds(JsonNode d) throws Exception { return downloadsOn ? downloadOwners(d, p) : List.of(); }
+            };
+            // ação "Download": o arquivo entra na Central de Downloads do app (pasta EXPORT_DIR, a mesma do frontend)
+            if (downloadsOn) p.downloads = this::deliverDownload;
+        }
         // "Aguardar aprovação": as tarefas moram no banco do app
         if (approvalsOn) {
             p.approvals = true;

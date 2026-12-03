@@ -84,6 +84,14 @@ describe('ação Download: arquivo do resultado na Central de Downloads', () => 
     expect(s.runs[0].status).toBe('success')
   })
 
+  it('apps exportados (porta com requireUuid: false): entrega a qualquer id de usuário do app, sem duplicar', async () => {
+    const s = setup({ ids: ['42', 'ana@x.com', '42'] })
+    ;(s.core as any).ports.downloads.requireUuid = false
+    await fire(s)
+    expect(s.delivered[0].recipientIds).toEqual(['42', 'ana@x.com'])
+    expect(s.runs[0].status).toBe('success')
+  })
+
   it('sem nenhum destinatário válido, nada é entregue e a execução é marcada com erro', async () => {
     const s = setup({ ids: ['42'] })
     await fire(s)

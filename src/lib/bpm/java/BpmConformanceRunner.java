@@ -48,6 +48,7 @@ public class BpmConformanceRunner {
         List<JsonNode> queries = new ArrayList<>();
         List<JsonNode> mails = new ArrayList<>();
         List<JsonNode> https = new ArrayList<>();
+        List<JsonNode> downloads = new ArrayList<>();
         List<Map<String, Object>> runs = new ArrayList<>();
         JsonNode tables = fx.get("tables");
         JsonNode models = fx.get("models");
@@ -112,6 +113,25 @@ public class BpmConformanceRunner {
             public String fallbackTo() { return ""; }
         };
         ports.runs = runs::add;
+        if (c.has("downloadIds")) {
+            final List<String> dlIds = new ArrayList<>();
+            for (JsonNode n : c.get("downloadIds")) dlIds.add(n.asText());
+            ports.recipients = new BpmPorts.Recipients() {
+                public String resolveSystem(JsonNode d) { return ""; }
+                public List<String> resolveIds(JsonNode d) { return dlIds; }
+                public void debug(String m) { }
+            };
+            ports.downloads = (dataset, format, fileName, ids, title) -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("format", format);
+                m.put("fileName", fileName);
+                m.put("recipientIds", ids);
+                m.put("title", title);
+                m.put("rows", ((List<?>) dataset.get("rows")).size());
+                downloads.add(M.valueToTree(m));
+                return ids.size();
+            };
+        }
 
         BpmEngine engine = new BpmEngine(ports);
         List<BpmEngine.Flow> flows = new ArrayList<>();
@@ -132,6 +152,7 @@ public class BpmConformanceRunner {
         JsonNode ex = c.get("expect");
         if (ex.has("queries") && !same(ex.get("queries"), M.valueToTree(queries))) return "queries esperadas " + ex.get("queries") + " mas vieram " + queries + " (execuções: " + runs + ")";
         if (ex.has("mails") && !same(ex.get("mails"), M.valueToTree(mails))) return "e-mails esperados " + ex.get("mails") + " mas vieram " + mails;
+        if (ex.has("downloads") && !same(ex.get("downloads"), M.valueToTree(downloads))) return "downloads esperados " + ex.get("downloads") + " mas vieram " + downloads;
         if (ex.has("http") && !same(ex.get("http"), M.valueToTree(https))) return "http esperado " + ex.get("http") + " mas veio " + https;
         if (ex.has("sync")) {
             JsonNode got = M.valueToTree(sync == null ? null : syncMap(sync));

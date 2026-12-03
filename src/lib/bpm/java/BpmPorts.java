@@ -54,6 +54,8 @@ public final class BpmPorts {
     /** Usuários e grupos do sistema: e-mails (separados por vírgula) dos escolhidos no bloco (emailGroupsUsers). Sem a porta, nenhum. */
     public interface Recipients {
         String resolveSystem(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception;
+        /** Ids (da tabela de usuários do app) dos usuários e grupos escolhidos no bloco: quem recebe o arquivo da ação Download. Sem a porta, ninguém. */
+        default java.util.List<String> resolveIds(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception { return java.util.List.of(); }
     }
 
     /** Uma linha gravada (ou excluída) pela porta Writer: serve para disparar "Ao criar/editar/excluir". */
@@ -95,6 +97,11 @@ public final class BpmPorts {
         void debug(String message);
     }
 
+    /** Ação "Download": guarda o arquivo do resultado de uma consulta na Central de Downloads de cada destinatário (no app exportado, no banco do app). Devolve quantos receberam. */
+    public interface Downloads {
+        int deliver(Map<String, Object> dataset, String format, String fileName, java.util.List<String> recipientIds, String title) throws Exception;
+    }
+
     public Db db;
     public Models models;
     public Http http;
@@ -105,6 +112,8 @@ public final class BpmPorts {
     /** Liga o bloco "Aguardar aprovação" (as tarefas moram no banco do app). */
     public boolean approvals;
     public Recipients recipients;
+    /** Entrega da ação Download. Sem a porta, a ação para com aviso. */
+    public Downloads downloads;
     /** Grava a alteração retida depois da aprovação (nível 2). Sem a porta, o modo "só gravar após aprovar" falha fechado. */
     public Writer writer;
     /** Gerador de ids das tarefas de aprovação (null = uuid aleatório). */

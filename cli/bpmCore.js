@@ -1053,7 +1053,7 @@ class BpmCore {
     const d = (node && node.data) || {}
     const dl = this.ports.downloads
     if (!dl || typeof dl.deliver !== 'function') {
-      this.log.warn('[BPM] "Download" não é suportado neste ambiente: o arquivo vai para a Central de Downloads, que só o Agente CLI alimenta.')
+      this.log.warn('[BPM] "Download" não é suportado neste ambiente: o arquivo vai para a Central de Downloads, que só o Agente CLI e os apps exportados com login alimentam.')
       this.noteIssue('Download não é suportado neste ambiente (só o Agente CLI entrega arquivos na Central de Downloads).')
       return
     }
@@ -1082,11 +1082,13 @@ class BpmCore {
     }
     let ids = []
     try { ids = (await rec.resolveIds(d)) || [] } catch (e) { this.log.error(`[BPM] Download: erro ao resolver os destinatários: ${e.message}`) }
-    const valid = [...new Set(ids.map(String).filter(id => UUID_RE.test(id)))].slice(0, DOWNLOAD_MAX_RECIPIENTS)
+    // a Central de Downloads da plataforma exige id UUID; a dos apps exportados guarda o id da tabela de usuários do app, seja qual for (porta com requireUuid: false)
+    const needUuid = dl.requireUuid !== false
+    const valid = [...new Set(ids.map(String).filter(id => (needUuid ? UUID_RE.test(id) : id.length > 0 && id.length <= 200)))].slice(0, DOWNLOAD_MAX_RECIPIENTS)
     const skipped = new Set(ids.map(String)).size - valid.length
-    if (skipped > 0) this.log.warn(`[BPM] Download: ${skipped} destinatário(s) sem id UUID (ou além do limite de ${DOWNLOAD_MAX_RECIPIENTS}) não recebem o arquivo: a Central de Downloads exige id UUID.`)
+    if (skipped > 0) this.log.warn(`[BPM] Download: ${skipped} destinatário(s) ${needUuid ? 'sem id UUID ' : ''}(ou além do limite de ${DOWNLOAD_MAX_RECIPIENTS}) não recebem o arquivo.`)
     if (valid.length === 0) {
-      this.noteIssue('Download: nenhum destinatário válido (escolha perfis ou usuários cujo id seja UUID).')
+      this.noteIssue(needUuid ? 'Download: nenhum destinatário válido (escolha perfis ou usuários cujo id seja UUID).' : 'Download: nenhum destinatário encontrado (escolha perfis ou usuários do sistema).');
       return
     }
 

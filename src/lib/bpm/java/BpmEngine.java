@@ -766,6 +766,82 @@ public class BpmEngine {
         return out;
     }
 
+    private static final int DOWNLOAD_MAX_RECIPIENTS = 200;
+    private static final Pattern FILE_BASE_BAD = Pattern.compile("[^A-Za-z0-9._-]+");
+
+    /** Nome de arquivo seguro: sem acento, só letras, números, ponto, hífen e sublinhado; sem ponto no começo; até 80 caracteres. */
+    static String safeFileBase(String text) {
+        String t = java.text.Normalizer.normalize(text == null ? "" : text, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        t = FILE_BASE_BAD.matcher(t).replaceAll("_").replaceAll("_{2,}", "_").replaceAll("^[._-]+", "").replaceAll("\\.+$", "");
+        return t.length() > 80 ? t.substring(0, 80) : t;
+    }
+
+    /**
+     * Ação "Download": gera o arquivo (xlsx, csv, pdf, json ou ofx) do resultado de uma consulta feita antes, no mesmo fluxo, e o entrega na Central de
+     * Downloads dos usuários escolhidos (cada um só vê o seu). Porte de runDownloadAction de cli/bpmCore.js. Sem a porta, a ação para com aviso.
+     */
+    private void runDownloadAction(JsonNode d, String triggerTable, Map<String, Object> triggerData) throws Exception {
+        if (ports.downloads == null) {
+            warn("[BPM] \"Download\" não é suportado neste ambiente: o arquivo vai para a Central de Downloads, que só o Agente CLI e os apps exportados com login alimentam.");
+            noteIssue("Download não é suportado neste ambiente (o app precisa de login para ter a Central de Downloads).");
+            return;
+        }
+        String name = datasetNameOf(str(d, "downloadDataset"));
+        RunCtx rc = runCtx.get();
+        Map<String, Object> dataset = rc != null ? rc.datasets.get(name) : null;
+        if (dataset == null) {
+            error("[BPM] Download: o resultado \"" + name + "\" não existe neste fluxo (coloque a ação Consultar dados antes do Download).");
+            noteIssue("Download: resultado \"" + name + "\" não encontrado.");
+            return;
+        }
+        String wanted = str(d, "downloadFormat");
+        String format = "csv".equals(wanted) || "pdf".equals(wanted) || "json".equals(wanted) || "ofx".equals(wanted) ? wanted : "xlsx";
+
+        // nome do arquivo (aceita variáveis); sem nome, "<consulta>-AAAA-MM-DD"
+        LocalDateTime now = LocalDateTime.now();
+        String typedRaw = str(d, "downloadFileName");
+        String typed = replaceVariables(typedRaw == null ? "" : typedRaw, triggerTable, triggerData, null, null, true);
+        String base = safeFileBase(htmlToText(typed));
+        if (base.isEmpty()) base = name + "-" + now.getYear() + "-" + pad(now.getMonthValue()) + "-" + pad(now.getDayOfMonth());
+        String fileName = base + "." + format;
+
+        if (ports.recipients == null) { noteIssue("Download: não foi possível achar os destinatários neste ambiente."); return; }
+        List<String> ids = new ArrayList<>();
+        try { ids = ports.recipients.resolveIds(d); } catch (Exception e) { error("[BPM] Download: erro ao resolver os destinatários: " + e.getMessage()); }
+        List<String> valid = new ArrayList<>();
+        for (String id : new java.util.LinkedHashSet<>(ids)) {
+            if (id != null && !id.isEmpty() && id.length() <= 200 && valid.size() < DOWNLOAD_MAX_RECIPIENTS) valid.add(id);
+        }
+        int skipped = new java.util.LinkedHashSet<>(ids).size() - valid.size();
+        if (skipped > 0) warn("[BPM] Download: " + skipped + " destinatário(s) (ou além do limite de " + DOWNLOAD_MAX_RECIPIENTS + ") não recebem o arquivo.");
+        if (valid.isEmpty()) { noteIssue("Download: nenhum destinatário encontrado (escolha perfis ou usuários do sistema)."); return; }
+
+        String flowName = rc != null && rc.flow != null && rc.flow.name != null ? rc.flow.name : "fluxo";
+        String title = clip("Automação: " + flowName, 200);
+        int delivered;
+        try {
+            delivered = ports.downloads.deliver(dataset, format, fileName, valid, title);
+        } catch (Exception e) {
+            error("[BPM] Download: falha ao entregar \"" + fileName + "\": " + e.getMessage());
+            noteIssue("Download: " + e.getMessage());
+            return;
+        }
+        info("[BPM] Download \"" + fileName + "\" entregue a " + delivered + " usuário(s).");
+
+        // aviso por e-mail (opcional; desmarcado por padrão): a pessoa só vê o arquivo ao abrir a Central
+        if (d.path("downloadNotify").asBoolean(false)) {
+            try {
+                String to = ports.recipients.resolveSystem(d);
+                if (to != null && !to.isEmpty() && ports.mail != null) {
+                    ports.mail.send(to, clip("Arquivo disponível: " + fileName, 200), "O arquivo <b>" + escapeHtml(fileName) + "</b> já está na sua Central de Downloads.", "free");
+                }
+            } catch (Exception e) {
+                error("[BPM] Download: erro ao avisar por e-mail: " + e.getMessage());
+                noteIssue("Aviso do download por e-mail: " + e.getMessage());
+            }
+        }
+    }
+
     private static final int QUERY_DEFAULT_ROWS = 200;
     private static final int QUERY_MAX_ROWS = 5000;
     private static final int QUERY_BODY_COLS = 12; // teto de colunas na tabela do corpo do e-mail
@@ -1306,11 +1382,7 @@ public class BpmEngine {
         JsonNode data = node.path("data");
         String type = str(data, "actionType");
         if ("query".equals(type)) return runQueryAction(node, triggerTable, triggerData);
-        if ("download".equals(type)) {
-            warn("[BPM] \"Download\" não é suportado no app Java exportado: o arquivo vai para a Central de Downloads, que só o Agente CLI alimenta.");
-            noteIssue("Download não é suportado neste ambiente (só o Agente CLI entrega arquivos na Central de Downloads).");
-            return false;
-        }
+        if ("download".equals(type)) { runDownloadAction(data, triggerTable, triggerData); return true; }
         String modelId = str(data, "actionModelId");
         String actionTable = modelId == null || modelId.isEmpty() ? null : getModelTable(modelId);
 

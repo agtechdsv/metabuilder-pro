@@ -20,6 +20,9 @@ export const BPM_RUNTIME_FILES = [
   // destinatários "usuários e grupos do sistema" (aprovação por perfil e e-mail do sistema no app exportado)
   ['lib/bpm/recipients.js', 'cli/recipients.js'],
   ['lib/bpm/recipients.d.ts', 'src/lib/bpm/recipients.d.ts'],
+  // anexos do e-mail e ação Download (xlsx, csv, pdf, json, ofx): só vai no app quando algum fluxo anexa arquivo ou tem Download (precisa de xlsx e jspdf)
+  ['lib/bpm/attachments.js', 'cli/attachments.js', t => t.replace("require('./bpmCore')", "require('./core')")],
+  ['lib/bpm/attachments.d.ts', 'src/lib/bpm/attachments.d.ts'],
 ]
 
 // motor em Java (app Java exportado): caminho dentro do pacote bpm → arquivo de origem. O pacote vem como __GROUP__ e o gerador o troca pelo groupId.
@@ -55,7 +58,7 @@ ${entries.join('\n')}
 }
 
 export function render() {
-  const entries = BPM_RUNTIME_FILES.map(([dest, src]) => `  ${JSON.stringify(dest)}: ${JSON.stringify(read(src))},`)
+  const entries = BPM_RUNTIME_FILES.map(([dest, src, transform]) => `  ${JSON.stringify(dest)}: ${JSON.stringify(transform ? transform(read(src)) : read(src))},`)
   return `// ARQUIVO GERADO por scripts/gen-bpm-runtime.mjs — não edite. Rode \`npm run gen:bpm\`.
 // Núcleo do motor de BPM (lib/bpm/*) copiado para o app Node exportado.
 

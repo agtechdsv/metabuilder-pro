@@ -7,13 +7,14 @@ import type { BpmCore as BpmCoreType, BpmRunReport } from '../bpmCore'
 const require = createRequire(import.meta.url)
 const { BpmCore } = require('../../../../cli/bpmCore.js') as { BpmCore: new (ports: any) => BpmCoreType }
 
-type Case = (typeof fixtures)['cases'][number] & { httpFails?: number }
+type Case = (typeof fixtures)['cases'][number] & { httpFails?: number; downloadIds?: string[] }
 
 async function run(c: Case) {
   const queries: { sql: string; params: any[] }[] = []
   const mails: any[] = []
   const http: any[] = []
   const runs: BpmRunReport[] = []
+  const downloads: any[] = []
   const tables = fixtures.tables as Record<string, any[]>
   const models = fixtures.models as Record<string, string>
   const core = new BpmCore({
@@ -37,6 +38,11 @@ async function run(c: Case) {
     },
     mail: { async send(m: any) { mails.push(m) } },
     runs: { async report(r: BpmRunReport) { runs.push(r) } },
+    // ação Download (casos com downloadIds): a Central de Downloads dos apps exportados aceita qualquer id de usuário
+    ...(c.downloadIds ? {
+      recipients: { async resolveSystem() { return '' }, async resolveIds() { return c.downloadIds } },
+      downloads: { requireUuid: false, async deliver(a: any) { downloads.push({ format: a.format, fileName: a.fileName, recipientIds: a.recipientIds, title: a.title, rows: a.dataset.rows.length }); return { delivered: a.recipientIds.length } } },
+    } : {}),
     verbose: false,
   })
   core.setWorkflows([{ id: 'f1', name: 'Fluxo', flow_data: c.flow } as any])
@@ -45,7 +51,7 @@ async function run(c: Case) {
   if (ev.mode === 'async') await core.processEvent(ev.table, ev.type, ev.row, ev.oldRow)
   else if (ev.mode === 'sync') sync = await core.processSyncEvent(ev.table, ev.type, ev.row, ev.oldRow)
   else await core.processWebhook('f1', ev.data)
-  return { queries, mails, http, runs, sync }
+  return { queries, mails, http, runs, sync, downloads }
 }
 
 describe('núcleo do BPM: conformidade', () => {
@@ -55,6 +61,7 @@ describe('núcleo do BPM: conformidade', () => {
       const ex: any = c.expect
       if (ex.queries) expect(got.queries).toEqual(ex.queries)
       if (ex.mails) expect(got.mails).toEqual(ex.mails)
+      if (ex.downloads) expect(got.downloads).toEqual(ex.downloads)
       if (ex.http) expect(got.http.map(h => ({ method: h.method, url: h.url, data: h.data, timeout: h.timeout }))).toEqual(ex.http)
       if (ex.sync) expect(got.sync).toMatchObject(ex.sync)
       if (ex.runs) {
