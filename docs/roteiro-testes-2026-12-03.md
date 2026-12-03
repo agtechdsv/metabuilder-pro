@@ -160,7 +160,7 @@ No cabeçalho do painel de BI (ao lado de atualizar) há o combo **Exportar**, i
 89. **Q7** Com o **Agente desligado**, exportar: o arquivo é **baixado direto** e aparece o aviso "Não foi possível guardar na Central de Downloads (...)".
 90. **Q8** Um **usuário final** do app (não o dono) exporta: o arquivo aparece só na Central **dele** (outro usuário não vê).
 91. **Q9** Painel com **muitos** gráficos/linhas (arquivo acima de 4 MB): baixa direto, com o aviso de arquivo grande.
-> Limites desta entrega: a imagem dos gráficos é uma **fotografia da tela** (só os gráficos desenhados em SVG, que são os do painel; o que estiver recolhido ou ainda sem desenho fica só com a tabela). A fidelidade das cores/fontes no PDF **não foi vista**: foi feita para copiar os estilos da tela, mas só o seu teste confirma. Só no **painel da plataforma** (e na versão Node exportada, ver a seção V se for feita); **não** no BI do app **Java** exportado (ele não recebe o motor de BI). **Alertas** (aviso quando um indicador passa de um limite) e a **Fase 7** (IA) ficaram para depois.
+> Limites desta entrega: a imagem dos gráficos é uma **fotografia da tela** (só os gráficos desenhados em SVG, que são os do painel; o que estiver recolhido ou ainda sem desenho fica só com a tabela). A fidelidade das cores/fontes no PDF **não foi vista**: foi feita para copiar os estilos da tela, mas só o seu teste confirma. Só no **painel da plataforma** e no app **Node** exportado (seção V); **não** no BI do app **Java** exportado (ele não recebe o motor de BI). **Alertas** (aviso quando um indicador passa de um limite) e a **Fase 7** (IA) ficaram para depois.
 
 ## R. Canal privado de comandos e relay (5c): conferência do código (03/12/2026)
 Conferi o código antes de mexer: a nota da memória (de outubro) estava **desatualizada**. Hoje: o relay é **sempre** o caminho (não há mais chave para desligar), todo comando sai **assinado** e o servidor publica no tópico **privado** `tunnel-cmd:<projeto>:<hmac>` (commit `f782244e`), as respostas voltam por tópico privado da aba e o BI roda no servidor com a sessão assinada. **Não alterei código nesta frente.**
@@ -190,7 +190,16 @@ No bloco **Aguardar aprovação**, em **Quantas aprovações são necessárias**
 87. **T6** Repetir T1 e T5 no app **Node** e no **Java** (a tarefa mostra o andamento).
 > Limites desta entrega: a maioria considera **só a primeira etapa** (as seguintes precisam de uma aprovação cada). A contagem usa a mesma consulta que resolve os destinatários do e-mail; se o projeto não informa a tabela de usuários/perfis, não há como contar e vale a regra sem "maioria". Testado nos dois motores só com dados de mentira.
 
-## U. Já codado antes e ainda sem teste seu (resumo)
+## V. Exportar o painel de BI no app Node exportado (03/12/2026)
+O painel de BI do **app Node** exportado (com PostgreSQL, Oracle, MySQL ou SQL Server) ganhou o botão **Exportar** (Excel, CSV, JSON e PDF com gráficos), no cabeçalho, ao lado de atualizar. Aqui o arquivo é **baixado direto** no navegador (o app exportado não tem Agente nem Central de Downloads). O **Excel é montado no servidor do app** (biblioteca `exceljs`, a mesma dos demais Excel do app exportado; o SheetJS **não** vai no app exportado); CSV, JSON e PDF são montados no navegador (o PDF usa `jspdf`). O `package.json` do app passa a incluir `jspdf` e `exceljs` quando o painel de BI ao vivo existe.
+- **Fora desta entrega:** app com **Supabase** (sem SQL direto; o painel dele agrega em JavaScript) e app com backend **Java** (o frontend Java **não recebe o motor de BI**: não há painel completo para exportar).
+92. **V1** Exportar o projeto como app **Node** (com um painel de BI), instalar (`npm install`) e rodar. Conferir que o `package.json` tem `jspdf` e `exceljs` e que o `npm run build` passa.
+93. **V2** Abrir o painel de BI no app: o combo **Exportar** aparece. **Excel**, **CSV**, **JSON** e **PDF** baixam, com os mesmos números da tela (período e filtros aplicados).
+94. **V3** No **PDF**, conferir as imagens dos gráficos (e o tema escuro). **Excel**: uma aba por gráfico e a aba Resumo.
+95. **V4** Exportar **antes** de os indicadores carregarem: aparece o aviso "Nada para exportar ainda".
+> Limites desta entrega: **nada disto rodou num app exportado de verdade**: só o texto gerado (sintaxe e presença dos arquivos e dependências) tem teste; o `npm install`, o build do app exportado, o download e o PDF com as imagens nunca foram vistos funcionando. O Excel do app exportado não lê banco (só converte o que o navegador envia, com tetos de tamanho).
+
+## W. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.

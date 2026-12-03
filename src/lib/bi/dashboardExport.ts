@@ -126,18 +126,6 @@ export function sheetsToJson(title: string, generatedAt: string, sheets: ExportS
   return JSON.stringify({ title, generatedAt, indicators }, null, 2)
 }
 
-async function buildXlsx(sheets: ExportSheet[]): Promise<Blob> {
-  const XLSX = await import('xlsx')
-  const wb = XLSX.utils.book_new()
-  for (const s of sheets) {
-    const ws = XLSX.utils.aoa_to_sheet(s.rows)
-    ws['!cols'] = s.rows[0].map((_, c) => ({ wch: Math.min(48, Math.max(10, ...s.rows.map(r => String(r[c] ?? '').length + 2))) }))
-    XLSX.utils.book_append_sheet(wb, ws, s.name)
-  }
-  const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
-  return new Blob([bytes], { type: EXPORT_MIME.xlsx })
-}
-
 /** PDF em A4 retrato: título, data e um quadro por indicador, com a imagem do gráfico acima quando ela foi capturada. Texto longo é cortado nas células. */
 async function buildPdf(title: string, subtitle: string, sheets: ExportSheet[], charts: Record<string, ExportChartImage>): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
@@ -192,14 +180,20 @@ async function buildPdf(title: string, subtitle: string, sheets: ExportSheet[], 
   return doc.output('blob')
 }
 
-/** Monta o arquivo do formato pedido (sem baixar nem enviar nada). */
+/** Monta a planilha Excel a partir dos quadros (cada ambiente traz a sua: o painel usa o SheetJS; o app exportado, um serviço no servidor). */
+export type XlsxBuilder = (sheets: ExportSheet[]) => Promise<Blob>
+
+/** Monta o arquivo do formato pedido (sem baixar nem enviar nada). Para Excel é preciso passar o `xlsx` (quem monta a planilha). */
 export async function buildDashboardFile(
   format: ExportFormat,
-  input: { title: string; subtitle: string; generatedAt: string; sheets: ExportSheet[]; charts?: Record<string, ExportChartImage> },
+  input: { title: string; subtitle: string; generatedAt: string; sheets: ExportSheet[]; charts?: Record<string, ExportChartImage>; xlsx?: XlsxBuilder },
 ): Promise<BuiltFile> {
   const fileName = exportFileName(input.title, format)
   const mime = EXPORT_MIME[format]
-  if (format === 'xlsx') return { blob: await buildXlsx(input.sheets), fileName, mime }
+  if (format === 'xlsx') {
+    if (!input.xlsx) throw new Error('Excel indisponível neste ambiente.')
+    return { blob: await input.xlsx(input.sheets), fileName, mime }
+  }
   if (format === 'pdf') return { blob: await buildPdf(input.title, input.subtitle, input.sheets, input.charts || {}), fileName, mime }
   if (format === 'csv') return { blob: new Blob([sheetsToCsv(input.sheets)], { type: mime }), fileName, mime }
   return { blob: new Blob([sheetsToJson(input.title, input.generatedAt, input.sheets)], { type: mime }), fileName, mime }

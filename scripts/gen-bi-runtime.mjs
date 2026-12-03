@@ -23,6 +23,7 @@ export const BI_RUNTIME_FILES = [
   'bi/shapeResult.ts',
   'bi/access.ts',
   'bi/perf.ts',
+  'bi/dashboardExport.ts',
   'schemaResolver.ts',
   'relationPathFinder.ts',
   'relationPaths.ts',

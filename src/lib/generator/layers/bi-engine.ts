@@ -359,6 +359,50 @@ async function makeCtx(input: BiInput | undefined): Promise<CallCtx> {
   }
 }
 
+/**
+ * Exportar o painel para Excel: o navegador envia os quadros que já estão na tela e o servidor monta a planilha (exceljs). Não lê banco nenhum:
+ * só converte o que veio, com tetos de tamanho. Devolve o arquivo em base64.
+ */
+const XLSX_MAX_SHEETS = 60
+const XLSX_MAX_ROWS = 50000
+const XLSX_MAX_COLS = 60
+const XLSX_BAD_NAME = '[]:*?/' + String.fromCharCode(92)
+
+export async function exportBiXlsx(sheets: Array<{ name: string; rows: Array<Array<string | number>> }>): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
+  if (!Array.isArray(sheets) || sheets.length === 0 || sheets.length > XLSX_MAX_SHEETS) return { ok: false, error: 'Nada para exportar.' }
+  let total = 0
+  const used = new Set<string>()
+  const clean: Array<{ name: string; rows: Array<Array<string | number>> }> = []
+  for (const s of sheets) {
+    if (!s || !Array.isArray(s.rows) || s.rows.length === 0) continue
+    total += s.rows.length
+    if (total > XLSX_MAX_ROWS) return { ok: false, error: 'Dados demais para exportar em Excel.' }
+    let base = Array.from(String(s.name || '')).map(c => (XLSX_BAD_NAME.includes(c) ? ' ' : c)).join('').trim().slice(0, 31) || 'Planilha'
+    let name = base
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = base.slice(0, 31 - String(n).length - 3) + ' (' + n + ')'
+    used.add(name.toLowerCase())
+    clean.push({
+      name,
+      rows: s.rows.map(r => (Array.isArray(r) ? r.slice(0, XLSX_MAX_COLS) : []).map(v => (typeof v === 'number' && Number.isFinite(v) ? v : String(v ?? '').slice(0, 2000)))),
+    })
+  }
+  if (clean.length === 0) return { ok: false, error: 'Nada para exportar.' }
+  try {
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    for (const s of clean) {
+      const ws = wb.addWorksheet(s.name)
+      ws.addRows(s.rows)
+      if (ws.getRow(1)) ws.getRow(1).font = { bold: true }
+      ws.columns.forEach((col, i) => { col.width = Math.min(48, Math.max(10, ...s.rows.map(r => String(r[i] ?? '').length + 2))) })
+    }
+    const buffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer
+    return { ok: true, base64: Buffer.from(buffer).toString('base64') }
+  } catch {
+    return { ok: false, error: 'Não foi possível montar o Excel.' }
+  }
+}
+
 /** Calcula vários widgets em paralelo; cada um falha de forma independente. */
 export async function getBiWidgetsData(ids: string[], input?: BiInput): Promise<Record<string, BiWidgetResult>> {
   const list = (Array.isArray(ids) ? ids : []).filter(i => typeof i === 'string').slice(0, MAX_WIDGETS_PER_CALL)

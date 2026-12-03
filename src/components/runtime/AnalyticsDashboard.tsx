@@ -30,6 +30,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
 import { BI_CENTRAL_MAX_BYTES, buildDashboardFile, buildExportSheets, captureWidgetCharts, saveBlob, type BuiltFile, type ExportFormat } from '@/lib/bi/dashboardExport'
+import { buildXlsxWithSheetJs } from '@/lib/bi/dashboardXlsx'
 import { BiExportDropdown } from './BiExportDropdown'
 import { cn } from '@/lib/utils'
 
@@ -331,7 +332,7 @@ export default function AnalyticsDashboard({
       const now = new Date()
       // PDF: fotografa os gráficos que estão na tela (os que não der ficam só com a tabela)
       const charts = kind === 'pdf' ? await captureWidgetCharts(document, sheets.map(s => s.widgetId).filter((x): x is string => !!x)) : {}
-      const file = await buildDashboardFile(kind, { title, subtitle: t('runtime.bi_export_generated').replace('{time}', now.toLocaleString(biLocale)), generatedAt: now.toISOString(), sheets, charts })
+      const file = await buildDashboardFile(kind, { title, subtitle: t('runtime.bi_export_generated').replace('{time}', now.toLocaleString(biLocale)), generatedAt: now.toISOString(), sheets, charts, xlsx: buildXlsxWithSheetJs })
       await deliverExport(file, kind, title, sheets.length)
     } catch (e: any) {
       toast(e?.message || t('runtime.bi_export_error'), 'error')

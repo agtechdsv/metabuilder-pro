@@ -1162,7 +1162,7 @@ ${filterInputs}
 export function generateAnalyticsClient(route: RouteNode, ast: AppAST): string {
   // Com o motor de BI ativo o cliente recalcula os widgets pelo servidor quando o período muda
   const live = biEngineEnabled(ast)
-  const liveImport = live ? "import { getBiWidgetsData, getBiRecords } from '@/app/actions/bi'\nimport { withTimeout, BiTimeoutError } from '@/lib/bi/perf'\n" : ''
+  const liveImport = live ? "import { getBiWidgetsData, getBiRecords, exportBiXlsx } from '@/app/actions/bi'\nimport { withTimeout, BiTimeoutError } from '@/lib/bi/perf'\nimport { buildExportSheets, buildDashboardFile, captureWidgetCharts, saveBlob, type ExportFormat } from '@/lib/bi/dashboardExport'\n" : ''
   const liveEffect = live ? `
   // Interações enviadas ao servidor: só os NOMES clicados (o servidor monta as condições)
   const interactInput = () => ({
@@ -1238,11 +1238,47 @@ export function generateAnalyticsClient(route: RouteNode, ast: AppAST): string {
     const timer = setInterval(() => { if (document.visibilityState === 'visible') refreshRef.current() }, refreshSeconds * 1000)
     return () => clearInterval(timer)
   }, [refreshSeconds])
+
+  // Exportar o painel como está na tela: Excel (montado no servidor), CSV, JSON e PDF (com a imagem dos gráficos). Baixa direto no navegador.
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportBusy, setExportBusy] = useState<string | null>(null)
+  const [exportMsg, setExportMsg] = useState<string | null>(null)
+  const exportXlsx = async (sheets: { name: string; rows: (string | number)[][] }[]) => {
+    const r = await exportBiXlsx(sheets)
+    if (!r.ok) throw new Error(r.error)
+    const bin = atob(r.base64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  }
+  const exportDashboard = async (format: ExportFormat) => {
+    setExportOpen(false)
+    const sheets = buildExportSheets(widgets as any[], aggregatedData, seriesData, { summary: 'Resumo', indicator: 'Indicador', value: 'Valor', name: 'Nome', untitled: 'Sem título' })
+    if (sheets.length === 0) { setExportMsg('Nada para exportar ainda: aguarde os indicadores carregarem.'); return }
+    setExportBusy(format)
+    setExportMsg(null)
+    try {
+      const now = new Date()
+      const charts = format === 'pdf' ? await captureWidgetCharts(document, sheets.map(s => s.widgetId).filter((x): x is string => !!x)) : {}
+      const file = await buildDashboardFile(format, { title: title || 'Painel', subtitle: 'Gerado em ' + now.toLocaleString('pt-BR'), generatedAt: now.toISOString(), sheets, charts, xlsx: exportXlsx })
+      saveBlob(file)
+    } catch (e: any) {
+      setExportMsg((e && e.message) || 'Não foi possível exportar o painel.')
+    } finally {
+      setExportBusy(null)
+    }
+  }
 ` : `
   // sem o motor de SQL (Supabase) não há como consultar os registros
   const openRecords = (_w: AnalyticsWidget, _name: string) => {}
   const refreshAll = () => {}
   const retryWidget = (_id: string) => {}
+  // sem o motor de SQL o painel não exporta (o botão fica fora da tela: o trecho abaixo nunca aparece)
+  const exportOpen = false
+  const setExportOpen = (_v: any) => {}
+  const exportBusy: string | null = null
+  const exportMsg: string | null = null
+  const exportDashboard = async (_format: string) => {}
 `
 
   return `'use client'
@@ -1928,6 +1964,7 @@ ${liveEffect}
           return (
             <div
               key={w.id}
+              data-widget-id={w.id}
               className={cn(
                 colSpan,
                 "bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2.5rem] flex flex-col justify-between shadow-sm hover:shadow-xl hover:border-indigo-500/30 transition-all group relative overflow-hidden",
@@ -2037,6 +2074,21 @@ ${liveEffect}
             <div className="flex items-center gap-2 text-[9px] font-bold text-neutral-400">
               {updatedAt && <span className="hidden sm:inline">Atualizado às {new Date(updatedAt as number).toLocaleTimeString('pt-BR')}</span>}
               {refreshSeconds > 0 && <span className="hidden md:inline" title={'Atualização automática a cada ' + (refreshSeconds >= 3600 ? refreshSeconds / 3600 + ' h' : refreshSeconds >= 60 ? Math.round(refreshSeconds / 60) + ' min' : refreshSeconds + ' s')}>⟳</span>}
+              {exportMsg && <span className="text-red-500">{exportMsg}</span>}
+              <div className="relative">
+                <button type="button" onClick={() => setExportOpen(o => !o)} disabled={exportBusy !== null} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-indigo-600 transition-all disabled:opacity-50">
+                  {exportBusy !== null ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                  Exportar
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+                {exportOpen && (
+                  <div className="absolute right-0 top-full mt-1 w-40 z-50 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xl p-1">
+                    {([['xlsx', 'Excel (.xlsx)'], ['csv', 'CSV'], ['json', 'JSON'], ['pdf', 'PDF com gráficos']] as const).map(([fmt, label]) => (
+                      <button key={fmt} type="button" onClick={() => void exportDashboard(fmt)} className="w-full text-left px-3 py-2 rounded-lg text-xs font-bold text-neutral-700 dark:text-neutral-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600">{label}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button type="button" onClick={refreshAll} title="Atualizar agora" className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-indigo-600 transition-all">
                 <RefreshCw className={cn('w-3.5 h-3.5', Object.keys(loadingIds).length > 0 && 'animate-spin')} />
               </button>

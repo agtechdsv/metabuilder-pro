@@ -87,7 +87,7 @@ describe('motor de BI no app exportado', () => {
 
   it('cliente do dashboard: grupos, barras de período e recálculo pelo servidor', () => {
     const client = [...generateNodeProject(parseMetaBuilderJSON(raw(), 'postgres')).entries()].find(([p]) => p.endsWith('AnalyticsClient.tsx'))![1]
-    expect(client).toContain("import { getBiWidgetsData, getBiRecords } from '@/app/actions/bi'")
+    expect(client).toContain("import { getBiWidgetsData, getBiRecords, exportBiXlsx } from '@/app/actions/bi'")
     expect(client).toContain("from '@/lib/bi/groups'")
     expect(client).toContain('renderGroupHeader')
     expect(client).toContain("'Período do grupo'")
@@ -95,6 +95,40 @@ describe('motor de BI no app exportado', () => {
     const page = [...generateNodeProject(parseMetaBuilderJSON(raw(), 'postgres')).entries()].find(([p]) => p.endsWith('/page.tsx') && p.includes('dashboard'))![1]
     expect(page).toContain('filters={biFilters}')
     expect(page).toContain('"id":"g1"')
+  })
+
+  it('exportar o painel no app Node: combo Excel/CSV/JSON/PDF, Excel montado no servidor, sem SheetJS e com as bibliotecas no package.json', () => {
+    const files = generateNodeProject(parseMetaBuilderJSON(raw(), 'postgres'))
+    const client = [...files.entries()].find(([p]) => p.endsWith('AnalyticsClient.tsx'))![1]
+    expect(client).toContain("from '@/lib/bi/dashboardExport'")
+    expect(client).toContain('const exportDashboard = async (format: ExportFormat)')
+    expect(client).toContain('data-widget-id={w.id}')
+    expect(client).toContain('PDF com gráficos')
+    expect(ts.transpileModule(client, { fileName: 'AnalyticsClient.tsx', reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics || []).toEqual([])
+    // a biblioteca de exportação é a mesma do painel da plataforma e NÃO traz o SheetJS (o Excel vem do servidor, com exceljs)
+    const lib = files.get('lib/bi/dashboardExport.ts')!
+    expect(lib).toContain('export async function buildDashboardFile')
+    expect(lib).not.toMatch(/from 'xlsx'|import('xlsx')/)
+    const action = files.get('app/actions/bi.ts')!
+    expect(action).toContain('export async function exportBiXlsx')
+    expect(action).toContain("import('exceljs')")
+    expect(ts.transpileModule(action, { fileName: 'bi.ts', reportDiagnostics: true, compilerOptions: { module: ts.ModuleKind.ESNext } }).diagnostics || []).toEqual([])
+    const pkg = JSON.parse(files.get('package.json')!)
+    expect(pkg.dependencies.jspdf).toBeTruthy()
+    expect(pkg.dependencies.exceljs).toBeTruthy()
+    expect(pkg.dependencies.xlsx).toBeUndefined()
+  })
+
+  it('exportar o painel: sem o motor de BI ao vivo (Supabase) ou no backend Java o app não ganha o combo nem as bibliotecas', () => {
+    const sup = generateNodeProject(parseMetaBuilderJSON(raw(), 'supabase'))
+    const client = [...sup.entries()].find(([p]) => p.endsWith('AnalyticsClient.tsx'))![1]
+    expect(client).not.toContain("from '@/lib/bi/dashboardExport'")
+    expect(client).not.toContain('exportBiXlsx')
+    expect(ts.transpileModule(client, { fileName: 'AnalyticsClient.tsx', reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics || []).toEqual([])
+    expect(sup.has('lib/bi/dashboardExport.ts')).toBe(false)
+    expect(JSON.parse(sup.get('package.json')!).dependencies.jspdf).toBeUndefined()
+    const java = generateNativeProject(parseMetaBuilderJSON(raw(), 'postgres', { backendStack: 'java-spring' } as any))
+    expect([...java.keys()].some(p => p.endsWith('dashboardExport.ts'))).toBe(false)
   })
 
   it('Supabase: grupos aparecem, mas sem barras de período (não há recálculo)', () => {
