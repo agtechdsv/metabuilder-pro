@@ -3488,7 +3488,7 @@
       "export_partial": "Vai parcialmente no app exportado",
       "export_none": "Não vai no app exportado",
       "export_unsupported": "Gatilhos que ficam de fora do app exportado: {list}",
-      "export_warn_email": "E-mail para usuários e grupos do sistema não é resolvido no app exportado: use e-mail fixo ou campo da tabela.",
+      "export_warn_email": "E-mail para usuários e grupos do sistema só é resolvido no app exportado com login (tabela de usuários); sem login, use e-mail fixo ou campo da tabela.",
       "rename_flow": "Renomear Fluxo",
       "delete_flow": "Excluir Fluxo",
       "scheduled_cron": "Agendado (Cron Job)",

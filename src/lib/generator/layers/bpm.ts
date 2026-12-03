@@ -21,7 +21,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   files.set('lib/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
   // "Aguardar aprovação": tarefas no banco do app, tela Minhas tarefas e ações de servidor (só com fluxo de aprovação e login)
   const approvals = approvalsEnabledFor(ast)
-  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null, approvals ? heldActionTargets(ast) : []))
+  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null, approvals ? heldActionTargets(ast) : [], approvals ? null : approvalAuthConfig(ast)))
   if (approvals) generateApprovalsLayer(ast, files)
   files.set('instrumentation.ts', INSTRUMENTATION)
   // para o cliente: as tabelas de apoio (script para o DBA e plano que o  npm run db:setup  executa)
@@ -363,7 +363,10 @@ function heldActionTargets(ast: AppAST): { table: string; file: string; model: s
   return out
 }
 
-function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null, held: { table: string; file: string; model: string }[] = []): string {
+function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null, held: { table: string; file: string; model: string }[] = [], recipientsAuth: Record<string, any> | null = null): string {
+  // e-mail para "usuários e grupos do sistema": precisa só da tabela de usuários do app (login), com ou sem aprovações
+  const authCfg = approvalAuth ?? recipientsAuth
+  const hasAuth = authCfg !== null
   const oracle = bpm.dialect === 'oracle'
   const approvals = approvalAuth !== null
   const rows = oracle ? '(res || [])' : '(res.rows || [])'
@@ -393,12 +396,12 @@ import { query } from '@/app/actions/db'
 import { BpmCore } from './core'
 import { wrapEmailInTemplate } from './emailTemplates'
 import data from './workflows.json'
-${approvals ? "import { randomUUID } from 'crypto'\nimport { getSessionUser } from '@/lib/session-server'\nimport type { BpmActor } from './core'\nimport { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'\n" : ''}
+${approvals ? "import { randomUUID } from 'crypto'\nimport { getSessionUser } from '@/lib/session-server'\nimport type { BpmActor } from './core'\n" : ''}${hasAuth ? "import { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'\n" : ''}
 const g = globalThis as any
 const WORKFLOWS: any[] = (data as any).workflows || []
 const MODELS: Record<string, string> = (data as any).models || {}
 const KNOWN_TABLES = new Set(Object.values(MODELS))
-${approvals ? 'const APPROVAL_AUTH: Record<string, any> = ' + JSON.stringify(approvalAuth) + '\n' : ''}${approvals ? `
+${hasAuth ? 'const APPROVAL_AUTH: Record<string, any> = ' + JSON.stringify(authCfg) + '\n' : ''}${approvals ? `
 // "Só gravar após aprovar": a alteração aprovada é gravada pela própria ação da tabela (carregada na hora, sem pedir aprovação de novo)
 const HELD_ACTIONS: Record<string, { load: () => Promise<any>; model: string }> = {
 ${held.map(h => '  ' + JSON.stringify(h.table) + ': { load: () => import(' + JSON.stringify('@/app/actions/' + h.file) + '), model: ' + JSON.stringify(h.model) + ' },').join('\n')}
@@ -512,7 +515,7 @@ ${approvals ? `      // "Aguardar aprovação": as tarefas moram no banco do app
       features: { approvals: true },
       ids: { next: () => randomUUID() },
       writer: { apply: applyHeld },
-      recipients: {
+` : ''}${hasAuth ? `      recipients: {
         resolveSystem: (d: any) => resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
         resolveIds: (d: any) => resolveSystemRecipientIds({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
       },

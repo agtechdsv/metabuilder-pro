@@ -23,7 +23,7 @@ describe('o que do fluxo vai no app exportado', () => {
     expect(bpmExportSupport(null).level).toBe('none')
   })
 
-  it('e-mail para "usuários do sistema" avisa que não é resolvido no app exportado', () => {
+  it('e-mail para "usuários do sistema" avisa que só é resolvido no app exportado com login', () => {
     const email = (t?: string) => ({ type: 'action', data: { actionType: 'email', ...(t ? { emailRecipientType: t } : {}) } })
     expect(bpmExportSupport([trig('INSERT'), email()]).warnings).toEqual(['email_system_recipients'])
     expect(bpmExportSupport([trig('INSERT'), email('system')]).warnings).toEqual(['email_system_recipients'])

@@ -192,6 +192,20 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     expect(JSON.parse(files.get('db/automacoes.json')!).tables).toEqual(['mb_bpm_runs', 'mb_bpm_locks'])
   })
 
+  it('e-mail para usuários e grupos do sistema: com login o runtime resolve pela tabela de usuários, mesmo sem aprovações; sem login, não', async () => {
+    for (const db of ['postgres', 'oracle']) {
+      const { files } = await build(db, [PLAIN_FLOW])
+      const rt = files.get('lib/bpm/runtime.ts')!
+      expect(rt, db).toContain("import { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'")
+      expect(rt, db).toContain('resolveSystem: (d: any) => resolveSystemRecipientEmails(')
+      expect(rt, db).toContain('"db_table_name":"usuarios"')
+      expect(rt, db).not.toContain('features: { approvals: true }')
+      expect(syntaxErrors(rt, 'runtime.ts')).toEqual([])
+    }
+    const semLogin = (await build('postgres', [PLAIN_FLOW], {}, 'none')).files.get('lib/bpm/runtime.ts')!
+    expect(semLogin).not.toContain('resolveSystemRecipientEmails')
+  })
+
   it('app sem login: o bloco de aprovação não liga (não há quem decida) e o app não quebra', async () => {
     const { files } = await build('postgres', [APPROVAL_FLOW], {}, 'none')
     expect(files.has('app/actions/approvals.ts')).toBe(false)
