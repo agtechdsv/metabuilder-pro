@@ -16,15 +16,7 @@ export function ApprovalPropertiesPanel(props: any) {
   const allowSelf = !!selectedNode.data?.approvalAllowSelf;
   const stages: { emailGroupsUsers: Record<string, any> }[] = Array.isArray(selectedNode.data?.approvalStages) ? selectedNode.data.approvalStages : [];
   const setStages = (next: { emailGroupsUsers: Record<string, any> }[]) => updateNodeData(selectedNode.id, { approvalStages: next.length ? next : undefined });
-  const toggleStageRole = (i: number, roleName: string) => {
-    const next = stages.map((st, k) => {
-      if (k !== i) return st;
-      const sel = { ...(st.emailGroupsUsers || {}) };
-      if (sel[roleName]) delete sel[roleName]; else sel[roleName] = 'all';
-      return { emailGroupsUsers: sel };
-    });
-    setStages(next);
-  };
+  const majority = selectedNode.data?.approvalQuorumMode === 'majority';
 
   return (
     <div className="space-y-4 p-4 bg-violet-500/5 border border-violet-500/20 rounded-2xl">
@@ -68,20 +60,38 @@ export function ApprovalPropertiesPanel(props: any) {
         <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
           {t('bpm.approval.quorum_desc', 'Com 2 ou mais, pessoas diferentes precisam aprovar antes do fluxo seguir (ex.: 2 de 3 gerentes). Uma rejeição rejeita na hora. Deixe em branco para uma só aprovação.')}
         </p>
-        <input
-          type="number"
-          min={2}
-          max={20}
-          value={selectedNode.data?.approvalQuorum ?? ''}
-          onChange={(e) => updateNodeData(selectedNode.id, { approvalQuorum: e.target.value === '' ? undefined : Math.min(20, Math.max(2, Number(e.target.value))) })}
-          className="w-24 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
-        />
+        <div className="flex gap-2 mb-2">
+          {([['fixed', t('bpm.approval.quorum_fixed', 'Quantidade fixa')], ['majority', t('bpm.approval.quorum_majority', 'Maioria dos aprovadores')]] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => updateNodeData(selectedNode.id, { approvalQuorumMode: mode === 'majority' ? 'majority' : undefined })}
+              className={`px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${(mode === 'majority') === majority ? 'bg-violet-600 text-white border-violet-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-violet-300'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {majority ? (
+          <p className="text-[9px] text-violet-600 dark:text-violet-400 leading-relaxed">
+            {t('bpm.approval.quorum_majority_desc', 'Quando o pedido é feito, o sistema conta as pessoas escolhidas acima (sem quem pediu, se o bloco não permitir aprovar o próprio pedido) e exige metade mais uma. O número fica gravado naquela tarefa.')}
+          </p>
+        ) : (
+          <input
+            type="number"
+            min={2}
+            max={20}
+            value={selectedNode.data?.approvalQuorum ?? ''}
+            onChange={(e) => updateNodeData(selectedNode.id, { approvalQuorum: e.target.value === '' ? undefined : Math.min(20, Math.max(2, Number(e.target.value))) })}
+            className="w-24 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
+          />
+        )}
       </div>
 
       <div>
         <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.stages_title', 'Etapas seguintes (aprovação em sequência)')}</label>
         <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
-          {t('bpm.approval.stages_desc', 'Depois que os aprovadores acima concluírem, a tarefa passa para o perfil da etapa seguinte (cada etapa precisa de uma aprovação). O fluxo só segue pela saída verde na última etapa.')}
+          {t('bpm.approval.stages_desc', 'Depois que os aprovadores acima concluírem, a tarefa passa para os aprovadores da etapa seguinte: clique num perfil para escolhê-lo inteiro ou só usuários específicos (cada etapa precisa de uma aprovação). O fluxo só segue pela saída verde na última etapa.')}
         </p>
         <div className="space-y-2">
           {stages.map((st, i) => (
@@ -92,10 +102,13 @@ export function ApprovalPropertiesPanel(props: any) {
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {(roles || []).map((grupo: any) => {
-                  const on = !!(st.emailGroupsUsers || {})[grupo.name];
+                  const selection = (st.emailGroupsUsers || {})[grupo.name];
+                  const on = !!selection;
+                  const status = on ? (selection === 'all' ? `(${t('bpm.canvas.send_to_all', 'Todos')})` : `(${selection.length} sel.)`) : '';
                   return (
-                    <button key={grupo.id} type="button" onClick={() => toggleStageRole(i, grupo.name)} className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-violet-300'}`}>
+                    <button key={grupo.id} type="button" onClick={() => openGroupUsersModal(grupo, i)} className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all flex items-center gap-1 ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-violet-300'}`}>
                       {grupo.name}
+                      {status && <span className={on ? 'text-violet-200 font-normal' : 'text-neutral-400 font-normal'}>{status}</span>}
                     </button>
                   );
                 })}

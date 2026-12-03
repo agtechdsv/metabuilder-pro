@@ -1053,6 +1053,159 @@
           "sourceHandle": "rejected"
         }
       ]
+    },
+    "maioria": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": [
+                "20",
+                "40"
+              ],
+              "Vendas": [
+                "10",
+                "30"
+              ]
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}",
+            "approvalQuorumMode": "majority"
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado: {{aprovacao.comentario}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
+    },
+    "maioria_si_mesmo": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": [
+                "20",
+                "40"
+              ],
+              "Vendas": [
+                "10",
+                "30"
+              ]
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}",
+            "approvalQuorumMode": "majority",
+            "approvalAllowSelf": true
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado: {{aprovacao.comentario}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -5186,6 +5339,100 @@
           }
         }
       ]
+    },
+    {
+      "name": "maioria automática: metade mais uma das pessoas escolhidas, sem quem pediu; o número fica gravado na tarefa",
+      "dialect": "postgres",
+      "flow": "maioria",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 41,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {}
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 1,
+                "needed": 2,
+                "stage": 1,
+                "stages": 1
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "bia",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "maioria automática com \"quem pediu também aprova\": entra na contagem (4 pessoas, 3 aprovações)",
+      "dialect": "postgres",
+      "flow": "maioria_si_mesmo",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 42,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {}
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 1,
+                "needed": 3,
+                "stage": 1,
+                "stages": 1
+              }
+            }
+          }
+        }
+      ]
     }
   ],
   "jsOnlyScenarios": [
@@ -5249,5 +5496,15 @@
         }
       ]
     }
-  ]
+  ],
+  "groupMembers": {
+    "Gerente": [
+      "20",
+      "40"
+    ],
+    "Vendas": [
+      "10",
+      "30"
+    ]
+  }
 }

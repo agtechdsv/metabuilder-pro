@@ -137,7 +137,7 @@ No bloco **Aguardar aprovação** (Studio) há dois campos novos:
 64. **O4** Adicionar **Etapa 2** com outro perfil (ex.: Diretoria). Depois do quórum da etapa 1, a tarefa **muda** para a Diretoria (e-mail de aviso), os gerentes deixam de poder decidir, e o histórico mostra "Etapa aprovada". Um da Diretoria aprova: o fluxo segue.
 65. **O5** Repetir O1 e O4 no app **Node** e no app **Java** (as telas mostram o andamento).
 66. **O6** Vários projetos de aprovação **antigos** (sem os campos novos) continuam com uma só aprovação, sem mudança.
-> Limites desta entrega: a etapa seguinte só aceita **perfis inteiros** (não pessoas específicas) no Studio; "maioria" é o número que você informa (não calcula sozinho a metade mais um do perfil). Dois votos no **mesmo instante** podem se sobrescrever: o motor confere o voto gravado e refaz (até 3 vezes), mas isso só foi testado em fixtures, não com concorrência real. Tarefa já pendente **não** ganha a regra nova (vale para tarefas criadas depois).
+> Limites desta entrega: (a etapa seguinte com usuários específicos e a "maioria" automática foram feitas depois: ver a seção T). Dois votos no **mesmo instante** podem se sobrescrever: o motor confere o voto gravado e refaz (até 3 vezes), mas isso só foi testado em fixtures, não com concorrência real. Tarefa já pendente **não** ganha a regra nova (vale para tarefas criadas depois).
 
 ## P. Indicadores das aprovações (03/12/2026)
 No painel **Processos em andamento** (plataforma, app Node e app Java; mesma permissão do painel) há uma seção **Indicadores**: aprovadas, rejeitadas, **tempo médio de decisão**, quantas precisaram de **lembrete**, **gargalos** (etapas mais lentas) e **por aprovador**. Considera as últimas 1000 tarefas concluídas (canceladas não entram nos tempos).
@@ -172,7 +172,19 @@ No bloco **Aguardar aprovação** (Studio) há um campo novo, **Prazo-limite (ho
 81. **S5** Repetir S1 a S3 no app **Node** e no app **Java**.
 > Limites desta entrega: o prazo conta do **pedido** (não reinicia a cada etapa); tarefas já pendentes **não** ganham prazo (vale para as criadas depois); o horário comparado é o do servidor/Agente (relógio da máquina).
 
-## T. Já codado antes e ainda sem teste seu (resumo)
+## T. Maioria automática e etapas com usuários específicos (03/12/2026)
+No bloco **Aguardar aprovação**, em **Quantas aprovações são necessárias** há agora **duas opções**: **Quantidade fixa** (o número de 2 a 20, como antes) e **Maioria dos aprovadores** (sem número: o sistema calcula).
+- **Maioria:** no momento do **pedido**, o sistema conta as pessoas escolhidas em "Quem pode aprovar" (perfis inteiros e usuários específicos, sem repetir), **tira quem pediu** (a menos que o bloco permita aprovar o próprio pedido) e exige **metade mais uma** (4 pessoas = 3; 3 = 2; 2 = 2; máximo 20). Esse número **fica gravado naquela tarefa**: se alguém entrar ou sair do perfil depois, a tarefa em votação não muda; a **próxima** tarefa já conta de novo. Com menos de 2 pessoas (ou se a contagem falhar) vale a aprovação simples ou o número fixo do bloco.
+- **Etapas seguintes (2, 3...):** agora, em cada etapa, clicar no perfil abre a **mesma janela** de "Quem pode aprovar", onde se escolhe o **perfil inteiro** ou **só usuários específicos**. (O motor já aceitava; faltava a tela.)
+82. **T1** Studio: no bloco, escolher **Maioria dos aprovadores** (some o campo de número e aparece a explicação). Em "Quem pode aprovar", marcar o perfil Gerente com 3 pessoas e salvar. Disparar o fluxo por **outra** pessoa: a tarefa mostra "0 de 2 aprovações". Com 4 gerentes seria "0 de 3".
+83. **T2** Pedir a aprovação **sendo você** um dos gerentes (sem a opção "quem pediu também aprova"): você **não** conta; com a opção marcada, conta.
+84. **T3** Com a tarefa pendente, **adicionar um gerente ao perfil**: a tarefa em andamento **continua** com o mesmo número; um pedido **novo** já usa a contagem nova.
+85. **T4** Trocar de volta para **Quantidade fixa**, digitar 2 e salvar: volta ao comportamento anterior (as tarefas já criadas não mudam).
+86. **T5** Adicionar **Etapa 2**, clicar no perfil Diretoria e escolher **só alguns usuários**: o botão mostra "(2 sel.)". Depois do quórum da etapa 1, só esses usuários veem a tarefa e só eles aprovam.
+87. **T6** Repetir T1 e T5 no app **Node** e no **Java** (a tarefa mostra o andamento).
+> Limites desta entrega: a maioria considera **só a primeira etapa** (as seguintes precisam de uma aprovação cada). A contagem usa a mesma consulta que resolve os destinatários do e-mail; se o projeto não informa a tabela de usuários/perfis, não há como contar e vale a regra sem "maioria". Testado nos dois motores só com dados de mentira.
+
+## U. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.

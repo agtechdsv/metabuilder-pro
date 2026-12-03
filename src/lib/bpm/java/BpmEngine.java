@@ -2531,6 +2531,11 @@ public class BpmEngine {
         ctx.put("datasets", store != null ? store.datasets : new LinkedHashMap<>());
         if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
         ctx.putAll(approvalRule(d));
+        // "Maioria dos aprovadores": conta as pessoas escolhidas AGORA e grava o número na tarefa (não muda se o perfil mudar depois)
+        if ("majority".equals(str(d, "approvalQuorumMode"))) {
+            int majority = approvalMajority(d, actor);
+            if (majority > 1) ctx.put("quorum", majority);
+        }
         // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
         double limitHours = jsNumber(fromJson(d.get("approvalDeadlineHours")));
         if (!Double.isNaN(limitHours) && limitHours > 0) ctx.put("deadlineAt", iso(java.time.Instant.now().plusMillis((long) (Math.min(limitHours, 8760) * 3600 * 1000))));
@@ -2568,6 +2573,27 @@ public class BpmEngine {
         info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
         notifyApprovers(d, title, actor, false);
         return taskId;
+    }
+
+    /**
+     * Metade mais uma das pessoas escolhidas na primeira etapa (perfis inteiros e usuários), sem quem pediu quando o bloco não permite aprovar o próprio
+     * pedido. 0 quando não dá para contar ou há menos de 2 pessoas (aí vale a aprovação simples ou o número fixo do bloco). Máximo 20.
+     */
+    private int approvalMajority(JsonNode d, Actor actor) {
+        if (ports.recipients == null) return 0;
+        List<String> ids;
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode wrap = mapper.createObjectNode();
+            wrap.set("emailGroupsUsers", d.get("emailGroupsUsers") == null ? mapper.createObjectNode() : d.get("emailGroupsUsers"));
+            ids = ports.recipients.resolveIds(wrap);
+        } catch (Exception e) {
+            warn("[BPM] \"Maioria\" não conseguiu contar os aprovadores (" + e.getMessage() + "): vale a regra do bloco sem ela.");
+            return 0;
+        }
+        java.util.Set<String> people = new java.util.LinkedHashSet<>();
+        if (ids != null) for (String id : ids) if (id != null) people.add(id);
+        if (!truthy(d.get("approvalAllowSelf")) && actor != null && actor.id != null) people.remove(String.valueOf(actor.id));
+        return people.size() < 2 ? 0 : Math.min(20, people.size() / 2 + 1);
     }
 
     /**

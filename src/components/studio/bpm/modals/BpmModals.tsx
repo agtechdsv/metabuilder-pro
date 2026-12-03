@@ -37,6 +37,19 @@ export function BpmModals(props: any) {
     queryNames
   } = props;
 
+  // A escolha de usuários do perfil vai para o bloco (quem pode aprovar / destinatários) ou, quando o modal foi aberto por uma
+  // "Etapa N" da aprovação (stageIndex), para a escolha daquela etapa.
+  const writeGroupSelection = (apply: (sel: Record<string, any>) => Record<string, any>) => {
+    const stageIndex = selectedGroupForModal?.stageIndex;
+    if (typeof stageIndex === 'number') {
+      const stages: any[] = [...(selectedNode.data?.approvalStages || [])];
+      stages[stageIndex] = { ...(stages[stageIndex] || {}), emailGroupsUsers: apply({ ...(stages[stageIndex]?.emailGroupsUsers || {}) }) };
+      updateNodeData(selectedNode.id, { approvalStages: stages });
+    } else {
+      updateNodeData(selectedNode.id, { emailGroupsUsers: apply({ ...(selectedNode.data?.emailGroupsUsers || {}) }) });
+    }
+  };
+
   return (
     <>
       <Modal
@@ -124,9 +137,7 @@ export function BpmModals(props: any) {
             <button
               onClick={() => {
                 if (selectedNode && selectedGroupForModal) {
-                  const currentGroupsUsers: Record<string, any> = { ...(selectedNode.data?.emailGroupsUsers || {}) };
-                  delete currentGroupsUsers[selectedGroupForModal.name];
-                  updateNodeData(selectedNode.id, { emailGroupsUsers: currentGroupsUsers });
+                  writeGroupSelection((sel) => { delete sel[selectedGroupForModal.name]; return sel; });
                   setSelectedGroupForModal(null);
                 }
               }}
@@ -144,9 +155,7 @@ export function BpmModals(props: any) {
               <button
                 onClick={() => {
                   if (selectedNode && selectedGroupForModal) {
-                    const currentGroupsUsers: Record<string, any> = { ...(selectedNode.data?.emailGroupsUsers || {}) };
-                    currentGroupsUsers[selectedGroupForModal.name] = selectedUsersInModal;
-                    updateNodeData(selectedNode.id, { emailGroupsUsers: currentGroupsUsers });
+                    writeGroupSelection((sel) => { sel[selectedGroupForModal.name] = selectedUsersInModal; return sel; });
                     setSelectedGroupForModal(null);
                   }
                 }}

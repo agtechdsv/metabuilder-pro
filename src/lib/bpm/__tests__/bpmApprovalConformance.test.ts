@@ -139,7 +139,7 @@ async function runScenario(sc: any) {
     db: { dialect: sc.dialect, query: db.query },
     models: { tableOf: async (id: string) => models[id] || null, isKnownTable: async (n: string) => Object.values(models).includes(n) },
     mail: { async send(m: any) { mails.push(m) } },
-    recipients: { async resolveSystem() { return scenariosFile.recipients }, async listUsers() { return (scenariosFile as any).users } },
+    recipients: { async resolveSystem() { return scenariosFile.recipients }, async listUsers() { return (scenariosFile as any).users }, async resolveIds(d: any) { const gm = (scenariosFile as any).groupMembers || {}; const out: string[] = []; for (const [g, sel] of Object.entries<any>((d && d.emailGroupsUsers) || {})) { if (Array.isArray(sel)) out.push(...sel.map(String)); else if (sel === 'all') out.push(...(gm[g] || [])) } return out } },
     scheduler: undefined,
     runs: { async report(r: any) { runs.push(r) } },
     verbose: false,

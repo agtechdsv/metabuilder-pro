@@ -21,7 +21,7 @@ export function useBpmEmailActions({
 }: UseBpmEmailActionsProps) {
   const supabase = createClient()
   
-  const [selectedGroupForModal, setSelectedGroupForModal] = useState<{ id: string, name: string } | null>(null)
+  const [selectedGroupForModal, setSelectedGroupForModal] = useState<{ id: string, name: string, stageIndex?: number } | null>(null)
   const [groupUsers, setGroupUsers] = useState<any[]>([])
   const [isLoadingGroupUsers, setIsLoadingGroupUsers] = useState(false)
   const [selectedUsersInModal, setSelectedUsersInModal] = useState<string[] | 'all'>('all')
@@ -41,13 +41,14 @@ export function useBpmEmailActions({
     }
   }, [editingEmailNode, reactFlowInstance])
 
-  const openGroupUsersModal = async (grupo: { id: string, name: string }) => {
-    setSelectedGroupForModal(grupo)
+  /** `stageIndex`: o modal foi aberto por uma etapa seguinte da aprovação (a escolha mora em approvalStages[stageIndex]). */
+  const openGroupUsersModal = async (grupo: { id: string, name: string }, stageIndex?: number) => {
+    setSelectedGroupForModal(typeof stageIndex === 'number' ? { ...grupo, stageIndex } : grupo)
     setIsLoadingGroupUsers(true)
     setGroupUsers([])
     setModalSearchTerm('')
-    
-    const currentGroupsUsers: any = selectedNode?.data?.emailGroupsUsers || {}
+
+    const currentGroupsUsers: any = (typeof stageIndex === 'number' ? selectedNode?.data?.approvalStages?.[stageIndex]?.emailGroupsUsers : selectedNode?.data?.emailGroupsUsers) || {}
     const currentSelection = currentGroupsUsers[grupo.name]
     setSelectedUsersInModal(currentSelection || 'all')
 

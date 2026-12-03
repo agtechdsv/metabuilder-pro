@@ -266,6 +266,20 @@ public class BpmApprovalRunner {
         final JsonNode fixtureUsers = fx.get("users");
         ports.recipients = new BpmPorts.Recipients() {
             public String resolveSystem(JsonNode nodeData) { return recipients; }
+            public List<String> resolveIds(JsonNode nodeData) {
+                List<String> out = new ArrayList<>();
+                JsonNode gm = fx.get("groupMembers");
+                JsonNode sel = nodeData == null ? null : nodeData.get("emailGroupsUsers");
+                if (sel != null) {
+                    Iterator<Map.Entry<String, JsonNode>> it = sel.properties().iterator();
+                    while (it.hasNext()) {
+                        Map.Entry<String, JsonNode> e = it.next();
+                        if (e.getValue().isArray()) { for (JsonNode u : e.getValue()) out.add(u.asText()); }
+                        else if ("all".equals(e.getValue().asText()) && gm != null && gm.has(e.getKey())) { for (JsonNode u : gm.get(e.getKey())) out.add(u.asText()); }
+                    }
+                }
+                return out;
+            }
             public List<Map<String, Object>> listUsers() {
                 List<Map<String, Object>> out = new ArrayList<>();
                 if (fixtureUsers != null) for (JsonNode u : fixtureUsers) out.add(new LinkedHashMap<String, Object>(M.convertValue(u, Map.class)));

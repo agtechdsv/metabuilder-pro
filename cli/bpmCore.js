@@ -1723,6 +1723,11 @@ class BpmCore {
     const limitHours = Number(d.approvalDeadlineHours)
     const deadline = Number.isFinite(limitHours) && limitHours > 0 ? { deadlineAt: new Date(Date.now() + Math.min(limitHours, 8760) * 3600 * 1000).toISOString() } : {}
     const rule = { ...approvalRule(d), ...deadline }
+    // "Maioria dos aprovadores": conta as pessoas escolhidas AGORA e grava o número na tarefa (não muda se o perfil mudar depois)
+    if (d.approvalQuorumMode === 'majority') {
+      const majority = await this.approvalMajority(d, actor)
+      if (majority > 1) rule.quorum = majority
+    }
     let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat, ...rule, ...(extraCtx || {}) })
     if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify({ ...repeat, ...rule, ...(extraCtx || {}) }) // consulta grande demais para guardar: o fluxo retoma sem ela
     const task = {
@@ -1738,6 +1743,23 @@ class BpmCore {
     this.log.info(`[BPM] Aprovação pedida: "${title}" (aguardando ${assignees.groups.length} perfil(is) e ${assignees.users.length} usuário(s)).`)
     await this.notifyApprovers(d, title, actor)
     return { taskId: task.id, title }
+  }
+
+  /**
+   * Metade mais uma das pessoas escolhidas na primeira etapa (perfis inteiros e usuários), sem quem pediu quando o bloco não permite aprovar o próprio
+   * pedido. 0 quando não dá para contar ou há menos de 2 pessoas (aí vale a aprovação simples ou o número fixo do bloco). Máximo 20.
+   */
+  async approvalMajority(d, actor) {
+    const rec = this.ports.recipients
+    if (!rec || typeof rec.resolveIds !== 'function') return 0
+    let ids = []
+    try { ids = (await rec.resolveIds({ emailGroupsUsers: d.emailGroupsUsers })) || [] } catch (e) {
+      this.log.warn(`[BPM] "Maioria" não conseguiu contar os aprovadores (${e.message}): vale a regra do bloco sem ela.`)
+      return 0
+    }
+    const people = new Set(ids.filter(id => id !== null && id !== undefined).map(String))
+    if (!d.approvalAllowSelf && actor && actor.id) people.delete(String(actor.id))
+    return people.size < 2 ? 0 : Math.min(20, Math.floor(people.size / 2) + 1)
   }
 
   /**
