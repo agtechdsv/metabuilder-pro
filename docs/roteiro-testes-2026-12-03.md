@@ -1,6 +1,6 @@
 # Roteiro de testes — 03/12/2026
 
-Cobre o que foi codado e **ainda não foi visto rodando de verdade** (nada disso tem commit ainda). Marque ✅/❌ e anote a tela e a mensagem de erro de cada ❌.
+Cobre o que foi codado e **ainda não foi visto rodando de verdade**. Tudo já está commitado e enviado ao `origin` (`master`), com testes automáticos verdes (`tsc`, `npm test`, `npm run build`), mas esses testes usam banco simulado: falta ver cada item em banco, SMTP e navegador reais. Marque ✅/❌ e anote a tela e a mensagem de erro de cada ❌.
 
 Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev` (ou a build atual). Para os apps exportados, gere de novo a partir do Studio (os apps antigos não têm nada disto).
 
