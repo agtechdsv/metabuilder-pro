@@ -1684,9 +1684,14 @@ export function DetailRelationSection({
       if (ownBatch) {
         const flushed = await ownBatch.flush()
         if (flushed.held) {
-          // gravação só após aprovação: nada foi gravado ainda, então a tela não muda
+          // gravação só após aprovação: o registro retido não aparece. Se parte do documento foi gravada (o pai e outros itens, por exemplo), a lista recarrega para mostrá-la
           setToastType('success')
-          setToastMessage(flushed.held)
+          if (flushed.saved && flushed.saved > 0) {
+            setToastMessage(flushed.held + ' O restante foi gravado; a lista será atualizada.')
+            setTimeout(() => window.location.reload(), 2500)
+          } else {
+            setToastMessage(flushed.held)
+          }
           setIsModalOpen(false)
           setEditingItem(null)
           return

@@ -152,6 +152,7 @@ ${pkCases}
                 Map<String, JsonNode> ids = new HashMap<>();
                 Set<String> held = new HashSet<>();
                 String heldMessage = "";
+                int saved = 0;
                 try {
                     for (JsonNode op : ops) {
                         String ref = op.path("ref").asText("");
@@ -182,6 +183,7 @@ ${pkCases}
                         int code = res.getStatusCode().value();
                         if (code == 202) { held.add(ref); heldMessage = messageOf(res.getBody(), "Enviado para aprovação."); continue; }
                         if (code >= 400) throw new DocFail(messageOf(res.getBody(), "A operação foi recusada (" + code + ")."));
+                        saved++;
                         if ("create".equals(kind)) {
                             JsonNode id = createdId(t, res.getBody());
                             if (id == null) throw new DocFail("Não foi possível criar o registro em " + t + ".");
@@ -194,7 +196,7 @@ ${pkCases}
                     throw new DocFail(e.getMessage() == null ? "Erro ao salvar o documento." : e.getMessage());
                 }
                 out.put("ids", ids);
-                if (!heldMessage.isEmpty()) out.put("held", heldMessage);
+                if (!heldMessage.isEmpty()) { out.put("held", heldMessage); out.put("saved", saved); }
             });
         } catch (DocFail e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));

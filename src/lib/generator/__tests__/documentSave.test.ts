@@ -117,6 +117,18 @@ describe('gravação do documento em uma transação (app Java)', () => {
     expect(c).toContain('code == 202')
   })
 
+  it('retido: o backend conta o que foi gravado e o modal recarrega a lista quando só parte ficou retida', async () => {
+    const files = await genJava()
+    const c = files.get('backend/src/main/java/com/vendas/controllers/DocumentController.java')!
+    expect(c).toContain('saved++;')
+    expect(c).toContain('out.put("saved", saved)')
+    expect(files.get('frontend/app/actions/document.ts')).toContain('saved: Number(res.saved ?? 0)')
+    expect(files.get('frontend/lib/document-batch.ts')).toContain('saved: res.saved')
+    expect(JSON.stringify([...files.entries()].filter(([k]) => k.startsWith('frontend/') && k.endsWith('.tsx')).map(([, v]) => v))).toContain('flushed.saved')
+    const node = await gen('postgres')
+    expect(node.get('app/actions/document.ts')).toContain('saved: savedCount')
+  })
+
   it('frontend: liga a fila e a ponte chama o endpoint, convertendo números como a ação da tabela', async () => {
     const files = await genJava('oracle')
     expect(files.get('frontend/lib/document-batch.ts')).toContain('export const DOCUMENT_SAVE = true')

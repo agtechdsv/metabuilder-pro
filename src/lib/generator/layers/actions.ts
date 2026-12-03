@@ -616,6 +616,45 @@ export function getReferencingFields(model: ModelNode, allModels: ModelNode[] = 
   return refs
 }
 
+/**
+ * Uma instrução da limpeza em cascata: apaga (ou, na coluna de auditoria, anula) as linhas de `table` que apontam para o registro excluído,
+ * direta ou indiretamente (por `chain`: pedido -> itens -> subitens). `chain` lista as tabelas intermediárias, da mais próxima do registro
+ * excluído até a mais próxima de `table`, cada uma com a própria chave e a coluna que aponta para a anterior.
+ */
+export interface CascadeStmt { table: string; column: string; audit: boolean; chain: Array<{ table: string; pk: string; column: string }> }
+
+/** Instruções na ordem certa para excluir (as mais fundas primeiro). Só desce por tabelas de chave simples, até 3 níveis, sem voltar a uma tabela já vista. */
+export function cascadeDeleteStatements(model: ModelNode, allModels: ModelNode[] = [], maxDepth = 3): CascadeStmt[] {
+  const out: CascadeStmt[] = []
+  const tableOf = (m: ModelNode) => (m.dbTable || m.name).toLowerCase()
+  const walk = (m: ModelNode, chain: CascadeStmt['chain'], visited: Set<string>) => {
+    for (const ref of getReferencingFields(m, allModels)) {
+      const refTable = ref.table.toLowerCase()
+      // abaixo do primeiro nível, uma tabela já vista (o próprio registro excluído, ou um ciclo) nunca é apagada por esse caminho
+      if (chain.length > 0 && visited.has(refTable)) continue
+      if (!ref.audit && chain.length < maxDepth && !visited.has(refTable)) {
+        const child = allModels.find(x => tableOf(x) === refTable)
+        const pks = child ? child.fields.filter(f => f.isPrimary) : []
+        if (child && pks.length === 1) {
+          walk(child, [...chain, { table: ref.table, pk: pks[0].dbColumn, column: ref.column }], new Set([...visited, refTable]))
+        }
+      }
+      out.push({ table: ref.table, column: ref.column, audit: ref.audit, chain })
+    }
+  }
+  walk(model, [], new Set([tableOf(model)]))
+  return out
+}
+
+/** O SQL de uma instrução da cascata; `idParam` é o marcador do id do registro excluído no dialeto (uma única vez no texto). */
+export function cascadeSql(s: CascadeStmt, open: string, close: string, idParam: string): string {
+  const q = (name: string) => name.split('.').map(p => open + p + close).join('.')
+  let inner: string | null = null
+  for (const c of s.chain) inner = `SELECT ${q(c.pk)} FROM ${q(c.table)} WHERE ${q(c.column)} ${inner === null ? '= ' + idParam : 'IN (' + inner + ')'}`
+  const where = inner === null ? `${q(s.column)} = ${idParam}` : `${q(s.column)} IN (${inner})`
+  return s.audit ? `UPDATE ${q(s.table)} SET ${q(s.column)} = NULL WHERE ${where}` : `DELETE FROM ${q(s.table)} WHERE ${where}`
+}
+
 interface SchemaRelationEdge {
   fromTable: string
   fromCol: string
@@ -944,13 +983,9 @@ function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secret
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
   const selCols = secretCols.length > 0 ? readableFields(model, secretCols).map(f => `"${f.dbColumn}"`).join(', ') : '*'
 
-  const childRefs = getReferencingFields(model, allModels)
-  const childCleanups = childRefs.map(ref => {
-    const childTableRef = ref.table.includes('.')
-      ? ref.table.split('.').map((p: string) => `"${p}"`).join('.')
-      : `"${ref.table}"`
-    if (ref.audit) return `      await tolerate(() => query('UPDATE ${childTableRef} SET "${ref.column}" = NULL WHERE "${ref.column}" = $1', [id]), 'Aviso ao limpar referências em ${ref.table}:')`
-    return `      await tolerate(() => query('DELETE FROM ${childTableRef} WHERE "${ref.column}" = $1', [id]), 'Aviso ao limpar dependências em ${ref.table}:')`
+  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+    const sql = cascadeSql(s, '"', '"', '$1')
+    return `      await tolerate(() => query('${sql}', [id]), 'Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:')`
   }).join('\n')
 
   const schemaRelations = buildSchemaRelations(allModels)
@@ -1137,10 +1172,9 @@ function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], se
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
-  const childRefs = getReferencingFields(model, allModels)
-  const childCleanups = childRefs.map(ref => {
-    if (ref.audit) return `    await query('UPDATE "${ref.table}" SET "${ref.column}" = NULL WHERE "${ref.column}" = :id', { id }).catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
-    return `    await query('DELETE FROM "${ref.table}" WHERE "${ref.column}" = :id', { id }).catch((e) => console.warn('Aviso ao limpar dependências em ${ref.table}:', e?.message))`
+  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+    const sql = cascadeSql(s, '"', '"', ':id')
+    return `    await query('${sql}', { id }).catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
   return `'use server'
@@ -1269,10 +1303,9 @@ function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = [], sec
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
-  const childRefs = getReferencingFields(model, allModels)
-  const childCleanups = childRefs.map(ref => {
-    if (ref.audit) return `    await query('UPDATE \\\`${ref.table}\\\` SET \\\`${ref.column}\\\` = NULL WHERE \\\`${ref.column}\\\` = ?', [id]).catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
-    return `    await query('DELETE FROM \\\`${ref.table}\\\` WHERE \\\`${ref.column}\\\` = ?', [id]).catch((e) => console.warn('Aviso ao limpar dependências em ${ref.table}:', e?.message))`
+  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+    const sql = cascadeSql(s, '\\`', '\\`', '?')
+    return `    await query('${sql}', [id]).catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
   return `'use server'
@@ -1367,10 +1400,9 @@ function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = [],
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
-  const childRefs = getReferencingFields(model, allModels)
-  const childCleanups = childRefs.map(ref => {
-    if (ref.audit) return `    await pool.request().input('cascade_id', id).query('UPDATE [${ref.table}] SET [${ref.column}] = NULL WHERE [${ref.column}] = @cascade_id').catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
-    return `    await pool.request().input('cascade_id', id).query('DELETE FROM [${ref.table}] WHERE [${ref.column}] = @cascade_id').catch((e) => console.warn('Aviso ao limpar dependências em ${ref.table}:', e?.message))`
+  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+    const sql = cascadeSql(s, '[', ']', '@cascade_id')
+    return `    await pool.request().input('cascade_id', id).query('${sql}').catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
   return `'use server'

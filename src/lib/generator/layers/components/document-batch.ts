@@ -22,7 +22,7 @@ export function generateDocumentBatch(ast: AppAST, files: Map<string, string>) {
 export const DOCUMENT_SAVE = ${enabled}
 
 export type DocOp = { ref: string; kind: 'create' | 'update'; table: string; id?: any; data: Record<string, any> }
-export type DocResult = { ids: Record<string, any>; held?: string }
+export type DocResult = { ids: Record<string, any>; held?: string; saved?: number }
 type SaveFn = (input: { ops: DocOp[] }) => Promise<any>
 
 const plain = (d: any): Record<string, any> => {
@@ -51,7 +51,7 @@ export class DocBatch {
     if (this.ops.length === 0) return { ids: {} }
     const res = await this.save({ ops: this.ops })
     if (!res || res.ok !== true) throw new Error(res?.error || 'Erro ao salvar.')
-    return { ids: res.ids || {}, held: res.held }
+    return { ids: res.ids || {}, held: res.held, saved: res.saved }
   }
 }
 
@@ -141,12 +141,13 @@ function resolve(v: any, ids: Record<string, any>, held: Set<string>): any {
 
 const heldText = (r: any): string => String(r?.['__bpm' + 'Held'] || '')
 
-export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; ids: Record<string, any>; held?: string } | { ok: false; error: string }> {
+export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; ids: Record<string, any>; held?: string; saved?: number } | { ok: false; error: string }> {
   try {
     const ops = Array.isArray(input?.ops) ? input.ops : []
     if (ops.length === 0) return { ok: true, ids: {} }
     if (ops.length > 5000) return { ok: false, error: 'Documento grande demais.' }
     let heldMessage = ''
+    let savedCount = 0
     const ids = await runInTransaction(async () => {
       const ids: Record<string, any> = {}
       const held = new Set<string>()
@@ -166,6 +167,7 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
         // "Antes de..." que bloqueia volta como resultado (o Next esconde a mensagem de um erro lançado): aqui vira erro e desfaz tudo
         if (res && res.__bpmError) throw new Error(String(res.__bpmError))
         if (res && res['__bpm' + 'Held']) { held.add(op.ref); heldMessage = heldText(res); continue }
+        savedCount++
         if (op.kind === 'create') {
           const id = res?.[t.pk] ?? res?.id ?? res?.ID
           // sem chave devolvida só falha se um item depender dela (resolve() acusa a referência inválida)
@@ -174,7 +176,7 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
       }
       return ids
     })
-    return heldMessage ? { ok: true, ids, held: heldMessage } : { ok: true, ids }
+    return heldMessage ? { ok: true, ids, held: heldMessage, saved: savedCount } : { ok: true, ids }
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Erro ao salvar o documento.' }
   }
@@ -222,13 +224,13 @@ function normalize(table: string, body: Record<string, any>): Record<string, any
   return out
 }
 
-export async function saveDocument(input: { ops: any[] }): Promise<{ ok: true; ids: Record<string, any>; held?: string } | { ok: false; error: string }> {
+export async function saveDocument(input: { ops: any[] }): Promise<{ ok: true; ids: Record<string, any>; held?: string; saved?: number } | { ok: false; error: string }> {
   try {
     const ops = Array.isArray(input?.ops) ? input.ops : []
     if (ops.length === 0) return { ok: true, ids: {} }
     const body = ops.map((o: any) => ({ ref: o.ref, kind: o.kind, table: o.table, id: o.id, data: normalize(o.table, o.data) }))
     const res: any = await apiPost('/api/documents', { ops: body })
-    return { ok: true, ids: res?.ids || {}, ...(res?.held ? { held: String(res.held) } : {}) }
+    return { ok: true, ids: res?.ids || {}, ...(res?.held ? { held: String(res.held), saved: Number(res.saved ?? 0) } : {}) }
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Erro ao salvar o documento.' }
   }

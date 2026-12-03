@@ -53,6 +53,10 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 24. **G6** App **sem login** com Download: o fluxo para com aviso; o menu não ganha o item Downloads.
 25. **G7** O arquivo vence após `EXPORT_RETENTION_HOURS` e some da Central.
 
+## H. Exclusão em cascata e retenção parcial (03/12/2026)
+26. **H1** Excluir um **pedido com itens e subitens** (sem `ON DELETE CASCADE` no banco) nos apps Node (PostgreSQL, Oracle, MySQL, SQL Server) e Java: agora apaga subitens, itens e o pedido numa transação só (até 3 níveis; o Supabase continua com um nível). Se algo falhar, nada some.
+27. **H2** Fluxo "Antes de criar/editar" com aprovação num **item** do modal (pai já gravado): o aviso aparece e a lista recarrega sozinha, mostrando o pai e os outros itens gravados (Node e Java).
+
 ## F. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.

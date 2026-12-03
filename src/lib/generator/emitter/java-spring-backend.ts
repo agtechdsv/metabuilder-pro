@@ -1,5 +1,5 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
-import { credentialColumns, getReferencingFields } from '../layers/actions'
+import { credentialColumns, cascadeDeleteStatements, cascadeSql } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { generateJavaDocument } from './java-spring-document'
 import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
@@ -1175,15 +1175,12 @@ ${finders}
 export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: string; imports: string[]; bodyCode: string } {
   const vazio = { fieldCode: '', imports: [] as string[], bodyCode: '' }
   if (hasCompositePk(model)) return vazio
-  const refs = getReferencingFields(model, ast.models)
-  if (refs.length === 0) return vazio
+  // desce também pelos itens e subitens (pedido -> itens -> subitens), até 3 níveis, as mais fundas primeiro
+  const cascata = cascadeDeleteStatements(model, ast.models)
+  if (cascata.length === 0) return vazio
   const q = ast.dbStack === 'mysql' ? '`' : '\\"'
-  const stmts = refs.map(r => {
-    const tabela = r.table.includes('.') ? r.table.split('.').map(p => q + p + q).join('.') : q + r.table + q
-    // coluna de auditoria (criado_por/atualizado_por): o registro fica, só a referência ao usuário excluído é anulada
-    if (r.audit) return `        em.createNativeQuery("UPDATE ${tabela} SET ${q}${r.column}${q} = NULL WHERE ${q}${r.column}${q} = :id").setParameter("id", id).executeUpdate();`
-    return `        em.createNativeQuery("DELETE FROM ${tabela} WHERE ${q}${r.column}${q} = :id").setParameter("id", id).executeUpdate();`
-  })
+  // coluna de auditoria (criado_por/atualizado_por): o registro fica, só a referência ao usuário excluído é anulada
+  const stmts = cascata.map(c => `        em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).executeUpdate();`)
   return {
     fieldCode: '    @PersistenceContext\n    private EntityManager em;\n',
     imports: ['import jakarta.persistence.EntityManager;', 'import jakarta.persistence.PersistenceContext;', 'import org.springframework.transaction.annotation.Transactional;'],
