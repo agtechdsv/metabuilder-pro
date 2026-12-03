@@ -342,6 +342,7 @@ class BpmCore {
     this.actorCtx = new AsyncLocalStorage() // quem agiu, durante o processamento de um evento
     this.oldRowCtx = new AsyncLocalStorage() // o registro como estava ANTES da edição (para regras "valor anterior" das condições)
     this.unheldCtx = new AsyncLocalStorage() // dentro de runUnheld: os blocos "só gravar após aprovar" deixam passar (a gravação JÁ foi aprovada)
+    this.skipBeforeCtx = new AsyncLocalStorage() // dentro de runSkipBefore: nenhum "Antes de..." roda (os itens de um documento já aprovado)
     this.workflows = []
     this.scheduledJobs = []
   }
@@ -353,6 +354,25 @@ class BpmCore {
    * conversões e colunas permitidas) sem que o "Antes de..." peça a aprovação de novo.
    */
   runUnheld(fn) { return this.unheldCtx.run(true, fn) }
+
+  /** Estamos gravando um documento JÁ aprovado (dentro de runSkipBefore)? O pai deixou de estar travado e nenhum "Antes de..." roda. */
+  isApplyingApproved() { return !!this.skipBeforeCtx.getStore() }
+
+  /** Roda `fn` sem nenhum "Antes de..." (só os "Ao criar/editar/excluir" disparam depois): o documento (mestre e itens) que o aprovador já decidiu. */
+  runSkipBefore(fn) { return this.skipBeforeCtx.run(true, fn) }
+
+  /** App exportado: anexa à tarefa retida o documento inteiro (mestre + itens), para a aprovação gravar o conjunto (veja approvalRetain.attachOps). */
+  async attachHeldOps(taskId, ops) { return await retain.attachOps(this, taskId, ops) }
+
+  /**
+   * App exportado: o registro `pk` da tabela `table` aguarda aprovação com a trava ligada? Devolve a mensagem de bloqueio ou null. É como os itens
+   * de um pedido ficam travados no servidor enquanto o pedido espera (o gerador pergunta pelo pai de cada item que um documento grava).
+   */
+  async parentLockMessage(table, pk) {
+    if (!this.approvalsEnabled() || pk === undefined || pk === null || pk === '') return null
+    const lock = await hold.lockFor(this, table, { id: pk })
+    return lock ? hold.lockMessage(lock) : null
+  }
 
   /** O ambiente sabe gravar DEPOIS da aprovação (porta `writer`)? Sem isso o modo "só gravar após aprovar" falha fechado. */
   canApplyHeld() { return !!(this.ports.writer && typeof this.ports.writer.apply === 'function') }
@@ -2254,6 +2274,9 @@ class BpmCore {
     let currentData = { ...rowData }
     const success = true
     let message = null
+
+    // documento já aprovado: os "Antes de..." não rodam, nem no mestre nem nos itens (o aprovador decidiu sobre o conjunto)
+    if (this.skipBeforeCtx.getStore()) return { success, data: currentData, message, error: null }
 
     // registro que aguarda aprovação (com a trava ligada) não é editado nem excluído até a decisão
     if (/^BEFORE_(UPDATE|DELETE)$/.test(String(actionType).toUpperCase()) && this.approvalsEnabled()) {

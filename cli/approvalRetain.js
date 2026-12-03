@@ -147,8 +147,16 @@ module.exports = function approvalRetain(deps) {
   }
 
   /** Quantos itens há em cada tabela de detalhe da proposta (itens e subitens somados por tabela), para a tela mostrar "3 itens em pedido_itens". */
-  function detailCounts(proposal) {
+  function detailCounts(proposal, ctx) {
     const counts = new Map()
+    // app exportado: o documento inteiro (mestre + itens + subitens) fica em ctx.ops; a primeira operação é o mestre
+    if (ctx && ctx.opsKind === 'document' && Array.isArray(ctx.ops)) {
+      for (const op of ctx.ops.slice(1)) {
+        const name = String((op && op.table) || 'detalhe')
+        counts.set(name, (counts.get(name) || 0) + 1)
+      }
+      return [...counts].map(([table, count]) => ({ table, count }))
+    }
     const walk = (rows) => {
       for (const d of Array.isArray(rows) ? rows : []) {
         if (!d || typeof d !== 'object') continue
@@ -188,7 +196,7 @@ module.exports = function approvalRetain(deps) {
       }
     }
     return {
-      kind: 'hold', action: ctx.action, changes: changes.slice(0, 100), details: detailCounts(proposal),
+      kind: 'hold', action: ctx.action, changes: changes.slice(0, 100), details: detailCounts(proposal, ctx),
       conflict: conflict ? { fields: conflict.fields, missing: !!conflict.missing } : null,
       conflictPolicy: ctx.conflictPolicy || 'cancel', awaitingOps: !!ctx.awaitingOps,
     }
@@ -238,8 +246,26 @@ module.exports = function approvalRetain(deps) {
   async function apply(core, task, ctx, actor) {
     if (ctx.awaitingOps) throw new Error('A gravação deste pedido não chegou ao Agente (a tela fechou antes de salvar). Rejeite a tarefa e peça para refazer.')
     if (ctx.action !== 'delete' && !ctx.proposal) throw new Error('A tarefa não guardou a alteração.')
-    const out = await core.ports.writer.apply({ action: ctx.action, table: task.table_name, pk: task.record_pk, proposal: ctx.proposal, ops: ctx.ops, actor })
+    const out = await core.ports.writer.apply({ action: ctx.action, table: task.table_name, pk: task.record_pk, proposal: ctx.proposal, ops: ctx.ops, opsKind: ctx.opsKind, actor })
     return Array.isArray(out && out.results) ? out.results : []
+  }
+
+  /**
+   * App exportado: o pedido retido nasceu da gravação de um DOCUMENT (mestre + itens + subitens). O gancho do mestre só recebe os campos do mestre,
+   * então o documento inteiro (as operações como a tela mandou) é anexado à tarefa aqui, para a aprovação gravar o conjunto e não só o mestre.
+   * Passou do limite de tamanho: lança (quem chamou desfaz tudo e nada é gravado nem fica retido pela metade).
+   */
+  async function attachOps(core, taskId, ops) {
+    if (!Array.isArray(ops) || ops.length === 0) return false
+    const rows = await core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${core.ph(1)}`, [taskId])
+    const t = rows.length ? await core.normRow(rows[0]) : null
+    if (!t || t.status !== 'pending') throw new Error('A tarefa de aprovação não foi encontrada para guardar os itens.')
+    const ctx = parseJson(t.ctx, {})
+    if (ctx.mode !== 'hold') return false
+    const json = JSON.stringify({ ...ctx, ops, opsKind: 'document' })
+    if (Buffer.byteLength(json) > MAX_BYTES * 2) throw new Error('A alteração (com os itens) é grande demais para ficar retida.')
+    await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [json, taskId])
+    return true
   }
 
   /** Depois de gravar: dispara "Ao criar/editar/excluir" como se quem pediu tivesse gravado (sem pedir aprovação de novo: os "Antes de..." não rodam). */
@@ -253,5 +279,5 @@ module.exports = function approvalRetain(deps) {
     }
   }
 
-  return { request, interceptWrite, conflictOf, resolveConflict, apply, emitEvents, notifyRequester, detailOf, plainOps, scalars }
+  return { request, interceptWrite, attachOps, conflictOf, resolveConflict, apply, emitEvents, notifyRequester, detailOf, plainOps, scalars }
 }

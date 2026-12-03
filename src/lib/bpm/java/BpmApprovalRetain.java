@@ -233,6 +233,32 @@ final class BpmApprovalRetain {
     }
 
     /**
+     * App exportado: o pedido retido nasceu da gravação de um DOCUMENTO (mestre + itens + subitens). O gancho do mestre só recebe os campos do mestre, então
+     * o documento inteiro (as operações como a tela mandou) é anexado à tarefa aqui, para a aprovação gravar o conjunto. Passou do limite: lança (quem chamou
+     * desfaz tudo). Devolve false quando não há o que anexar (sem operações ou a tarefa não é do modo "reter").
+     */
+    boolean attachOps(String taskId, List<Map<String, Object>> ops) throws Exception {
+        if (ops == null || ops.isEmpty()) return false;
+        List<Object> p = new ArrayList<>();
+        p.add(taskId);
+        List<Map<String, Object>> rows = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), p);
+        Map<String, Object> t = rows.isEmpty() ? null : host.normRow(rows.get(0));
+        if (t == null || !"pending".equals(t.get("status"))) throw new IllegalStateException("A tarefa de aprovação não foi encontrada para guardar os itens.");
+        Map<String, Object> ctx = host.parseJsonMap(t.get("ctx"));
+        if (!"hold".equals(ctx.get("mode"))) return false;
+        Map<String, Object> next = new LinkedHashMap<>(ctx);
+        next.put("ops", ops);
+        next.put("opsKind", "document");
+        String json = host.toJson(next);
+        if (json.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES * 2) throw new IllegalStateException("A alteração (com os itens) é grande demais para ficar retida.");
+        List<Object> up = new ArrayList<>();
+        up.add(json);
+        up.add(taskId);
+        host.query("UPDATE mb_approval_tasks SET ctx = " + host.ph(1) + " WHERE id = " + host.ph(2), up);
+        return true;
+    }
+
+    /**
      * O registro mudou desde o pedido? Só vale na edição. Compara o que a proposta mexe (padrão) ou todas as colunas, com o valor de quando o pedido foi
      * feito. Devolve as colunas que mudaram, `missing` (o registro sumiu) ou null.
      */
@@ -257,9 +283,17 @@ final class BpmApprovalRetain {
     }
 
     /** Quantos itens há em cada tabela de detalhe da proposta (itens e subitens somados por tabela), para a tela mostrar "3 itens em pedido_itens". */
-    static List<Map<String, Object>> detailCounts(Map<String, Object> proposal) {
+    static List<Map<String, Object>> detailCounts(Map<String, Object> proposal, Map<String, Object> ctx) {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        if (proposal != null) walkDetails(proposal.get("_details"), counts);
+        // app exportado: o documento inteiro fica em ctx.ops (a primeira operação é o mestre; as demais são itens e subitens)
+        if (ctx != null && "document".equals(ctx.get("opsKind")) && ctx.get("ops") instanceof List) {
+            List<?> ops = (List<?>) ctx.get("ops");
+            for (int i = 1; i < ops.size(); i++) {
+                Object o = ops.get(i);
+                String name = o instanceof Map && ((Map<?, ?>) o).get("table") != null ? String.valueOf(((Map<?, ?>) o).get("table")) : "detalhe";
+                counts.merge(name, 1, Integer::sum);
+            }
+        } else if (proposal != null) walkDetails(proposal.get("_details"), counts);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, Integer> e : counts.entrySet()) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -322,7 +356,7 @@ final class BpmApprovalRetain {
         out.put("kind", "hold");
         out.put("action", action);
         out.put("changes", changes.size() > 100 ? new ArrayList<>(changes.subList(0, 100)) : changes);
-        out.put("details", detailCounts(proposal));
+        out.put("details", detailCounts(proposal, ctx));
         if (conflict == null) out.put("conflict", null);
         else {
             Map<String, Object> c = new LinkedHashMap<>();
@@ -401,7 +435,7 @@ final class BpmApprovalRetain {
         if (Boolean.TRUE.equals(ctx.get("awaitingOps"))) throw new IllegalStateException("A gravação deste pedido não chegou ao Agente (a tela fechou antes de salvar). Rejeite a tarefa e peça para refazer.");
         if (!"delete".equals(ctx.get("action")) && ctx.get("proposal") == null) throw new IllegalStateException("A tarefa não guardou a alteração.");
         List<BpmPorts.Written> out = host.writer().apply(String.valueOf(ctx.get("action")), text(task.get("table_name")), text(task.get("record_pk")),
-            (Map<String, Object>) ctx.get("proposal"), (List<Map<String, Object>>) ctx.get("ops"), actor);
+            (Map<String, Object>) ctx.get("proposal"), (List<Map<String, Object>>) ctx.get("ops"), ctx.get("opsKind") == null ? null : String.valueOf(ctx.get("opsKind")), actor);
         return out == null ? new ArrayList<>() : out;
     }
 

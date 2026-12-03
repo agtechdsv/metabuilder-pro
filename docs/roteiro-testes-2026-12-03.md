@@ -96,14 +96,30 @@ Painel **somente leitura** das aprovações pendentes: em que **etapa** (o rótu
 45. **L7** Oracle: repetir L2 em um projeto em Oracle (a consulta usa `FETCH FIRST`; só o motor foi conferido com o SQL do Oracle, em banco de mentira).
 > Limites desta entrega: a lista mostra até **500** processos (os mais antigos; o painel avisa quando há mais) e só cobre as **tarefas de aprovação pendentes** (o motor não registra o andamento de outros fluxos). Não há filtros, ordenação por coluna nem exportação. No app **Java** a permissão é conferida pelo **frontend** (como nas demais telas do app); a API do backend confia no JWT que o frontend assina.
 
-## M. Já codado antes e ainda sem teste seu (resumo)
+## M. Pedido retido COM os itens nos apps Node e Java (03/12/2026)
+Quando o fluxo retém o **pedido** ("só gravar após aprovar"), agora o **documento inteiro** (pedido + itens + subitens, como a tela mandou) fica guardado na tarefa. Aprovar grava o **conjunto numa transação só**; rejeitar descarta tudo. Detalhes e decisões em `docs/bpm-itens-retidos-design.md`.
+- **Aprovar:** nenhum "Antes de..." roda (o aprovador decidiu sobre o conjunto); só os "Ao criar/editar" disparam, como hoje.
+- **Trava no servidor:** enquanto o pedido aguarda (trava ligada), o servidor **recusa** gravar/editar os itens dele (antes a interface só escondia os botões).
+- **Minhas tarefas:** o detalhe conta os itens por tabela, a partir do que ficou guardado.
+- **Tarefa antiga** (criada antes desta versão, sem os itens guardados) aprova só o pedido, como antes.
+46. **M1** App **Node** com fluxo "Antes de criar" no pedido + bloco **Aguardar aprovação** em modo "só gravar após aprovar": cadastrar um pedido com 3 itens (um com subitens) e salvar. Esperado: aviso de "enviado para aprovação", **nada** gravado em `pedidos`/`itens`/`subitens`; em **Minhas tarefas** (outro usuário) o detalhe mostra o pedido e **"3 itens"** (e os subitens somados por tabela).
+47. **M2** **Aprovar** a tarefa do M1. Esperado: pedido, itens e subitens aparecem **todos** no banco, com os ids ligados certos; os fluxos "Ao criar" do pedido disparam. **Rejeitar** (repetir o M1): nada é gravado.
+48. **M3** Durante a espera, tentar **editar um item** do pedido retido (por exemplo pela API, ou por outra aba que já estava aberta): o servidor recusa com "Este registro aguarda aprovação... e não pode ser alterado até a decisão". Com a **trava desligada** no bloco, a edição passa.
+49. **M4** Pedido **existente** editado (cabeçalho + 1 item alterado + 1 item novo) com o fluxo "Antes de editar" retendo: nada muda até aprovar; aprovar grava o conjunto (cabeçalho e itens juntos).
+50. **M5** **Excluir** um pedido retido ("Antes de excluir"): aprovar apaga subitens, itens e pedido (a cascata de sempre, seção G).
+51. **M6** Repetir M1 a M3 no app **Java** (PostgreSQL e Oracle). No Java confira também o corpo do 202 (`heldMessage` e `taskId`) e que o formulário mostra o aviso.
+52. **M7** Uma tarefa **antiga** (retida antes desta versão) ainda aprova só o pedido, sem erro.
+53. **M8** Se um item do documento falha na aprovação (por exemplo, valor que o banco recusa): a decisão é desfeita (a tarefa volta a pendente), o erro é dito e **nada** foi gravado.
+> Limites desta entrega: o tamanho guardado na tarefa é limitado (documento muito grande é recusado na hora, com mensagem, sem reter pela metade). Não implementei o **aviso na tela** para tarefas antigas (decisão 3 do desenho): elas só se comportam como antes. O "Antes de editar" ainda lê os itens **do banco** (não os enviados). No **Agente** (IDE) nada mudou (já guardava o documento via captura da gravação). Vale só para o **mestre na primeira operação** do documento.
+
+## N. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.
 - E-mail para **várias tabelas** (mensagens separadas) e aprovação no Java.
 
 ## O que NÃO foi testado (honestidade)
-- **Itens retidos junto do pedido (apps Node e Java):** só há desenho (`docs/bpm-itens-retidos-design.md`), aguardando suas respostas. Hoje, se o fluxo retém o pedido, os itens enviados no mesmo documento **não** ficam guardados.
+- **Itens retidos junto do pedido (seção M):** o motor (JavaScript e Java, mesmos cenários de conformidade no JDK) e o código gerado (Node: texto e sintaxe; Java: compila no Maven em PostgreSQL e Oracle) foram conferidos; **nenhum app exportado foi executado**, nem com banco real. A transação do documento aprovado, a trava dos itens e o 202 com `taskId` só foram vistos no código gerado.
 - **Painel e contador de processos em andamento:** codado e testado só com fixtures, testes de geração e o Spring sem banco; **não** foi aberto no navegador, nem rodou em app exportado, nem com banco real (itens L1 a L7).
 - Nenhum destes itens rodou contra **banco real** nem no navegador: os testes automáticos usam banco de mentira e o Spring sem banco; o Maven compilou o backend Java e o motor passou nas fixtures (PG e Oracle) no JDK.
 - A transação do documento no Node só tem teste de geração (texto e sintaxe), não de execução com `pg`.

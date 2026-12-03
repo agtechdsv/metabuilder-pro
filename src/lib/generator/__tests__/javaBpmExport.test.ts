@@ -42,9 +42,11 @@ const DOWNLOAD_FLOW = flow('w5', [
 ], [{ source: 't', target: 'q' }, { source: 'q', target: 'd' }])
 const FLOWS_DOWNLOAD = [...FLOWS, DOWNLOAD_FLOW]
 
-const world = (flows: any[] = FLOWS, db = 'postgres', auth = false) => fakeSupabase({
+const world = (flows: any[] = FLOWS, db = 'postgres', auth = false, withItens = false) => fakeSupabase({
   projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: db },
   models: [
+    // itens do pedido (a tabela filha liga ao pai por pedido_id): o documento grava pedido + itens
+    ...(withItens ? [{ id: 'mi', db_table_name: 'itens', display_name: 'Itens', db_schema_name: 'public', fields: [f('i1', 'mi', 'id', 'integer', true), f('i2', 'mi', 'pedido_id', 'integer'), f('i3', 'mi', 'qtd', 'integer')] }] : []),
     { id: 'mc', db_table_name: 'clientes', display_name: 'Clientes', db_schema_name: 'public', fields: [f('a', 'mc', 'id', 'integer', true), f('b', 'mc', 'nome', 'varchar')] },
     { id: 'mp', db_table_name: 'pedidos', display_name: 'Pedidos', db_schema_name: 'public', fields: [f('p1', 'mp', 'id', 'integer', true), f('p2', 'mp', 'total', 'numeric')] },
     { id: 'mu', db_table_name: 'usuarios', display_name: 'Usuarios', db_schema_name: 'public', fields: [f('u1', 'mu', 'id', 'integer', true), f('u2', 'mu', 'email', 'varchar'), f('u3', 'mu', 'hash_senha', 'varchar')] },
@@ -61,8 +63,8 @@ const world = (flows: any[] = FLOWS, db = 'postgres', auth = false) => fakeSupab
   bpm_workflows: flows,
 })
 
-const gen = async (flows: any[] = FLOWS, extra: Record<string, unknown> = {}, auth = false) =>
-  (await buildProjectSource(world(flows, (extra.dbStack as string) || 'postgres', auth), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:x@localhost:5432/crm', jwtEnabled: true, ...extra } as any)).files
+const gen = async (flows: any[] = FLOWS, extra: Record<string, unknown> = {}, auth = false, withItens = false) =>
+  (await buildProjectSource(world(flows, (extra.dbStack as string) || 'postgres', auth, withItens), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:x@localhost:5432/crm', jwtEnabled: true, ...extra } as any)).files
 const java = (files: Map<string, string>, p: string) => files.get(`backend/src/main/java/com/vendas/${p}`)!
 
 describe('app Java exportado: automações (BPM)', () => {
@@ -637,7 +639,47 @@ function maven(dir: string, args: string[]) {
   return { out: (run.stdout || '') + (run.stderr || ''), status: run.status }
 }
 
+describe('app Java exportado: pedido retido com os itens', () => {
+  it('o DocumentController guarda o documento inteiro na tarefa, grava o conjunto na aprovação e trava os itens', async () => {
+    const files = await gen(FLOWS_APPROVAL, {}, true, true)
+    const doc = java(files, 'controllers/DocumentController.java')
+    expect(doc).toContain('private final BpmService bpm;')
+    expect(doc).toContain('Map.entry("itens", new ChildLink("itens", "id", List.<String[]>of(new String[]{"pedido_id", "pedidos"})))')
+    expect(doc).toContain('bpm.attachHeldOps(rootTask')
+    expect(doc).toContain('bpm.registerDocumentWriter(')
+    expect(doc).toContain('bpm.runSkipBefore(() -> saveOps(mapper.valueToTree(ops), true))')
+    expect(doc).toContain('childLock(t, data, idText)')
+    // o controlador do mestre devolve a chave da tarefa junto com o aviso
+    expect(java(files, 'controllers/PedidosController.java')).toContain('"taskId", String.valueOf(bpmBefore.held.get("taskId"))')
+    const svc = java(files, 'bpm/BpmService.java')
+    expect(svc).toContain('public void registerDocumentWriter(DocumentWriter writer)')
+    expect(svc).toContain('"document".equals(opsKind)')
+  })
+
+  it('sem aprovações no app, o DocumentController não ganha nada disto', async () => {
+    const doc = java(await gen(FLOWS, { jwtEnabled: false }, false, true), 'controllers/DocumentController.java')
+    expect(doc).not.toContain('attachHeldOps')
+    expect(doc).not.toContain('ChildLink')
+  })
+})
+
 describe.skipIf(!jdk || !mvn)('app Java exportado: o backend com automações (Maven offline, JDK real)', () => {
+  it('pedido com itens e aprovações: compila (PostgreSQL e Oracle)', async () => {
+    for (const db of ['postgres', 'oracle'] as const) {
+      const files = await gen(FLOWS_APPROVAL, db === 'oracle' ? { dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/s' } : {}, true, true)
+      const dir = mkdtempSync(join(tmpdir(), 'mb-java-doc-'))
+      try {
+        writeProject(files, dir)
+        const r = maven(dir, ['compile', '-DskipTests'])
+        const failures = r.out.split(/\r?\n/).filter(l => /FAIL|ERROR\]|error:/.test(l)).slice(0, 12).join('\n')
+        expect(failures, db + ': ' + r.out.slice(-3000)).toBe('')
+        expect(r.status).toBe(0)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }, 600000)
+
   for (const db of ['postgres', 'oracle'] as const) {
     it(`${db}: compila`, async () => {
       const files = await gen(FLOWS, db === 'oracle' ? { dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/s' } : {})

@@ -1,4 +1,6 @@
 import type { AppAST } from '../../ast'
+import { approvalsEnabledFor } from '../approvals'
+import { bpmTableName } from '../../bpmExport'
 
 /**
  * Gravação atômica do documento (mestre + itens + subitens) no app exportado (H1, fatia 3).
@@ -16,8 +18,39 @@ export function documentSaveEnabled(ast: AppAST): boolean {
   return ast.dbStack === 'postgres' || ast.dbStack === 'oracle'
 }
 
+/**
+ * Tabelas filhas (itens e subitens) de uma tabela que tem fluxo "Antes de..." (onde um bloco de aprovação pode reter o registro): { filha: { pk, links: [{ fk, parent }] } }.
+ * Enquanto o pai aguarda aprovação com a trava ligada, o servidor recusa gravar os itens dele (a interface só esconde os botões).
+ */
+export function childLockLinks(ast: AppAST): Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> {
+  const hooked = new Set((ast.bpm?.hookedTables || []).map(t => String(t).toLowerCase()))
+  const out: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> = {}
+  const modelOf = (table: string) => ast.models.find(m => m.dbTable && bpmTableName(m.dbTable).toLowerCase() === table.toLowerCase())
+  const add = (child: string, fk: string, parent: string) => {
+    const c = String(child || '').split('.').pop()!.toLowerCase()
+    const p = String(parent || '').split('.').pop()!.toLowerCase()
+    if (!c || !p || !fk || !hooked.has(p) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fk)) return
+    const m = modelOf(c)
+    if (!m) return
+    const pk = m.fields.find(f => f.isPrimary)?.dbColumn || 'id'
+    const e = (out[c] ||= { table: m.dbTable, pk, links: [] })
+    // o nome do pai como o gatilho o grava na tarefa (a caixa original da tabela: no Oracle é MAIÚSCULA)
+    const parentName = (ast.bpm?.hookedTables || []).find(t => String(t).toLowerCase() === p) || p
+    if (!e.links.some(l => l.fk === fk && l.parent === parentName)) e.links.push({ fk, parent: parentName })
+  }
+  for (const r of ast.routes || []) {
+    for (const tab of r.relationTabs || []) {
+      add(tab.relatedTable, tab.foreignKey, r.modelTable)
+      for (const sub of tab.subDetails || []) add(sub.relatedTable, sub.foreignKey, tab.relatedTable)
+    }
+  }
+  return out
+}
+
 export function generateDocumentBatch(ast: AppAST, files: Map<string, string>) {
   const enabled = documentSaveEnabled(ast)
+  const appr = approvalsEnabledFor(ast) && ast.backendStack !== 'java-spring'
+  const childLinks = appr ? childLockLinks(ast) : {}
   files.set('lib/document-batch.ts', `// ARQUIVO GERADO pelo MetaBuilder — fila de gravação do documento (mestre + itens + subitens em uma transação).
 export const DOCUMENT_SAVE = ${enabled}
 
@@ -116,7 +149,7 @@ export async function saveDocument(_input: { ops: any[] }): Promise<any> {
   files.set('app/actions/document.ts', `'use server'
 // ARQUIVO GERADO pelo MetaBuilder — grava o documento (mestre + itens + subitens) numa transação do banco: tudo ou nada.
 import { runInTransaction } from './db'
-${models.map(m => `import { create${m.name} as create_${fileOf(m)}, update${m.name} as update_${fileOf(m)} } from './${fileOf(m)}'`).join('\n')}
+${appr ? "import { bpmAttachHeldOps, bpmApplyingApproved, bpmParentLock } from '@/lib/bpm/runtime'\n" : ''}${models.map(m => `import { create${m.name} as create_${fileOf(m)}, update${m.name} as update_${fileOf(m)} } from './${fileOf(m)}'`).join('\n')}
 
 type Op = { ref: string; kind: 'create' | 'update'; table: string; id?: any; data?: Record<string, any> }
 
@@ -126,7 +159,7 @@ ${models.map(m => `  ${JSON.stringify(m.dbTable.split('.').pop()!.toLowerCase())
 ${models.filter(m => m.name.toLowerCase() !== m.dbTable.split('.').pop()!.toLowerCase()).map(m => `  ${JSON.stringify(m.name.toLowerCase())}: { create: create_${fileOf(m)}, update: update_${fileOf(m)}, pk: ${JSON.stringify(pkOf(m))} },`).join('\n')}
 }
 
-const REF = /^__mbref__\\d+$/
+${appr ? '// itens de uma tabela com aprovação: enquanto o pai aguarda aprovação (trava ligada), o servidor não os grava\nconst CHILD_LINKS: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> = ' + JSON.stringify(childLinks) + '\n\n' : ''}const REF = /^__mbref__\\d+$/
 class HeldRef extends Error {}
 
 /** Troca a referência do pai pelo id que o banco gerou; se o pai ficou retido para aprovação, o item não é gravado. */
@@ -148,10 +181,10 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
     if (ops.length > 5000) return { ok: false, error: 'Documento grande demais.' }
     let heldMessage = ''
     let savedCount = 0
-    const ids = await runInTransaction(async () => {
+${appr ? "    let rootTask = ''\n    // gravando um documento JÁ aprovado: o pai não está mais travado e nenhum \"Antes de...\" roda (mestre e itens)\n    const approved = bpmApplyingApproved()\n" : ''}    const ids = await runInTransaction(async () => {
       const ids: Record<string, any> = {}
       const held = new Set<string>()
-      for (const op of ops) {
+      for (const [opIndex, op] of ops.entries()) {
         const t = TABLES[String(op?.table || '').toLowerCase()]
         if (!t || (op.kind !== 'create' && op.kind !== 'update')) throw new Error('Operação inválida no documento.')
         let data: Record<string, any>
@@ -163,10 +196,11 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
           if (e instanceof HeldRef) { held.add(op.ref); continue }
           throw e
         }
-        const res: any = op.kind === 'create' ? await t.create(data) : await t.update(targetId, data)
+${appr ? "        // itens de um pedido que aguarda aprovação (trava ligada) não são gravados\n        const link = CHILD_LINKS[String(op.table || '').toLowerCase()]\n        if (link && !approved) {\n          const lockMsg = await bpmParentLock(link, data, targetId)\n          if (lockMsg) throw new Error(lockMsg)\n        }\n" : ''}        const run = () => (op.kind === 'create' ? t.create(data) : t.update(targetId, data))
+        const res: any = await run()
         // "Antes de..." que bloqueia volta como resultado (o Next esconde a mensagem de um erro lançado): aqui vira erro e desfaz tudo
         if (res && res.__bpmError) throw new Error(String(res.__bpmError))
-        if (res && res['__bpm' + 'Held']) { held.add(op.ref); heldMessage = heldText(res); continue }
+${appr ? "        // o mestre (primeira operação) ficou retido: o documento INTEIRO fica guardado na tarefa e nada mais é gravado agora\n        if (opIndex === 0 && res && res['__bpm' + 'Held'] && res['__bpm' + 'TaskId']) { rootTask = String(res['__bpm' + 'TaskId']); heldMessage = heldText(res); break }\n" : ''}        if (res && res['__bpm' + 'Held']) { held.add(op.ref); heldMessage = heldText(res); continue }
         savedCount++
         if (op.kind === 'create') {
           const id = res?.[t.pk] ?? res?.id ?? res?.ID
@@ -174,7 +208,7 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
           if (id !== undefined && id !== null && id !== '') ids[op.ref] = id
         }
       }
-      return ids
+${appr ? "      if (rootTask) await bpmAttachHeldOps(rootTask, ops)\n" : ''}      return ids
     })
     return heldMessage ? { ok: true, ids, held: heldMessage, saved: savedCount } : { ok: true, ids }
   } catch (e: any) {

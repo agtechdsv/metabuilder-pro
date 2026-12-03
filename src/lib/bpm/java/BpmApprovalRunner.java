@@ -174,7 +174,7 @@ public class BpmApprovalRunner {
             public boolean needsOps() { return needsOps; }
 
             @SuppressWarnings("unchecked")
-            public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception {
+            public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, String opsKind, BpmEngine.Actor actor) throws Exception {
                 if (fail) throw new IllegalStateException("falha do banco");
                 Map<String, Object> w = new LinkedHashMap<>();
                 w.put("action", action);
@@ -182,6 +182,7 @@ public class BpmApprovalRunner {
                 w.put("pk", pk);
                 w.put("proposal", proposal);
                 w.put("ops", ops);
+                w.put("opsKind", opsKind);
                 writes.add(w);
                 List<Map<String, Object>> rows = db.tables.computeIfAbsent(table, k -> new ArrayList<>());
                 List<BpmPorts.Written> out = new ArrayList<>();
@@ -320,13 +321,26 @@ public class BpmApprovalRunner {
                     d.put("pk", step.get("pk").asText());
                     result = M.valueToTree(engine.approvalOp("approval_history", d, null));
                 } else if (op.equals("sync")) {
-                    BpmEngine.SyncResult sr = engine.processSyncEvent(step.get("table").asText(), step.get("type").asText(), M.convertValue(step.get("row"), Map.class), step.has("oldRow") ? M.convertValue(step.get("oldRow"), Map.class) : null, actor);
+                    final BpmEngine.Actor syncActor = actor;
+                    final JsonNode syncStep = step;
+                    java.util.concurrent.Callable<BpmEngine.SyncResult> runSync = () -> engine.processSyncEvent(syncStep.get("table").asText(), syncStep.get("type").asText(), M.convertValue(syncStep.get("row"), Map.class), syncStep.has("oldRow") ? M.convertValue(syncStep.get("oldRow"), Map.class) : null, syncActor);
+                    BpmEngine.SyncResult sr = step.has("skipBefore") && step.get("skipBefore").asBoolean() ? engine.runSkipBefore(runSync) : runSync.call();
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("success", sr.success);
                     m.put("data", sr.data);
                     m.put("message", sr.message);
                     m.put("error", sr.error);
                     if (sr.held != null) m.put("held", sr.held);
+                    result = M.valueToTree(m);
+                } else if (op.equals("attach")) {
+                    List<Map<String, Object>> aops = new ArrayList<>();
+                    for (JsonNode o : step.get("ops")) aops.add(M.convertValue(o, Map.class));
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("ok", engine.attachHeldOps(taskId, aops));
+                    result = M.valueToTree(m);
+                } else if (op.equals("parentLock")) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("message", engine.parentLockMessage(step.get("table").asText(), M.convertValue(step.get("pk"), Object.class)));
                     result = M.valueToTree(m);
                 } else if (op.equals("intercept")) {
                     Map<String, Object> got = engine.interceptWrite(step.get("table").asText(), step.get("action").asText(), step.has("pk") ? M.convertValue(step.get("pk"), Object.class) : null,

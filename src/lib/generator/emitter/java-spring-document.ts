@@ -1,5 +1,8 @@
 import type { AppAST } from '../ast'
 import { getPkFields, hasCompositePk, getPkJavaType, getEffectivePkField, javaParseExpr } from './java-spring-backend'
+import { javaApprovalsEnabled } from './java-spring-bpm'
+import { childLockLinks } from '../layers/components/document-batch'
+import { bpmTableName } from '../bpmExport'
 
 /**
  * Gravação atômica do documento (mestre + itens + subitens) no backend Java: POST /api/documents recebe a lista de operações do formulário
@@ -35,6 +38,49 @@ export function generateJavaDocument(ast: AppAST, files: Map<string, string>, ba
                 ${hasCompositePk(m) ? 'String' : getPkJavaType(m)} key = ${keyOf(m)};
                 return ${ctl(m)}.update(key, data);
             }`).join('\n')
+  // pedido retido COM os itens (aprovações): o mestre retido leva o documento inteiro para a tarefa, aprovar grava o conjunto e os itens ficam travados
+  const appr = javaApprovalsEnabled(ast)
+  const links = appr ? childLockLinks(ast) : {}
+  const childEntries = Object.entries(links).map(([t, l]) =>
+    `            Map.entry(${JSON.stringify(t)}, new ChildLink(${JSON.stringify(bpmTableName(l.table))}, ${JSON.stringify(l.pk)}, List.<String[]>of(${l.links.map(x => `new String[]{${JSON.stringify(x.fk)}, ${JSON.stringify(x.parent)}}`).join(', ')})))`)
+  const apprHelpers = appr ? `
+    /** Itens de uma tabela com aprovação: enquanto o pai aguarda aprovação (trava ligada), o servidor não os grava. */
+    private record ChildLink(String table, String pk, List<String[]> parents) { }
+
+    private static final Map<String, ChildLink> CHILD_LINKS = Map.ofEntries(
+${childEntries.join(',\n')}
+    );
+
+    /** O pai deste item aguarda aprovação com a trava ligada? Devolve a mensagem de bloqueio ou null. */
+    private String childLock(String t, JsonNode data, String idText) throws Exception {
+        ChildLink link = CHILD_LINKS.get(t);
+        if (link == null) return null;
+        for (String[] p : link.parents()) {
+            JsonNode v = data.get(p[0]);
+            Object parentId = v == null || v.isNull() || v.asText().isEmpty() ? null : (v.isNumber() ? (Object) v.numberValue() : v.asText());
+            if (parentId == null && idText != null) {
+                // edição de um item existente sem a coluna do pai no corpo: o pai é o que o item tem no banco
+                Object key = idText.matches("-?\\\\d+") ? (Object) Long.valueOf(idText) : idText;
+                Map<String, Object> row = bpm.reload(link.table(), link.pk(), key, null);
+                if (row != null) for (Map.Entry<String, Object> e : row.entrySet()) if (e.getKey().equalsIgnoreCase(p[0])) parentId = e.getValue();
+            }
+            String msg = bpm.parentLockMessage(p[1], parentId);
+            if (msg != null) return msg;
+        }
+        return null;
+    }
+
+    /** Depois da aprovação: grava o documento inteiro (mestre + itens + subitens) que ficou na tarefa, sem nenhum "Antes de...". */
+    @PostConstruct
+    void registerApprovedDocument() {
+        bpm.registerDocumentWriter(ops -> {
+            ResponseEntity<?> r = bpm.runSkipBefore(() -> saveOps(mapper.valueToTree(ops), true));
+            Object body = r.getBody();
+            if (r.getStatusCode().value() >= 400) throw new IllegalStateException(messageOf(body, "Não foi possível gravar o documento aprovado."));
+            if (body instanceof Map<?, ?> m && m.get("held") != null) throw new IllegalStateException(String.valueOf(m.get("held")));
+        });
+    }
+` : ''
   const pkCases = models.map(m => `            ${names(m).map(n => `case ${JSON.stringify(n)}:`).join(' ')} return ${JSON.stringify(pkCol(m))};`).join('\n')
 
   files.set(`${basePkg}/controllers/DocumentController.java`, `package ${groupId}.controllers;
@@ -43,7 +89,10 @@ import ${groupId}.entities.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import jakarta.validation.ConstraintViolation;
+${appr ? `import ${groupId}.bpm.BpmService;
+import com.fasterxml.jackson.core.type.TypeReference;
+import jakarta.annotation.PostConstruct;
+` : ''}import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -66,8 +115,8 @@ public class DocumentController {
     private final ObjectMapper mapper;
     private final Validator validator;
     private final PlatformTransactionManager txManager;
-${models.map(m => `    private final ${m.name}Controller ${ctl(m)};`).join('\n')}
-
+${appr ? '    private final BpmService bpm;\n' : ''}${models.map(m => `    private final ${m.name}Controller ${ctl(m)};`).join('\n')}
+${apprHelpers}
     /** Recusa que desfaz a transação e volta ao formulário com a mensagem. */
     private static class DocFail extends RuntimeException {
         DocFail(String message) { super(message); }
@@ -146,6 +195,11 @@ ${pkCases}
         if (ops == null || !ops.isArray()) return ResponseEntity.badRequest().body(Map.of("message", "Corpo inválido: esperado { ops: [...] }."));
         if (ops.isEmpty()) return ResponseEntity.ok(Map.of("ids", Map.of()));
         if (ops.size() > 5000) return ResponseEntity.badRequest().body(Map.of("message", "Documento grande demais."));
+        return saveOps(ops, false);
+    }
+
+    /** Grava as operações numa transação. approved = o documento que o aprovador já decidiu (veio da tarefa): nenhum "Antes de..." roda e o pai não trava os itens. */
+    private ResponseEntity<?> saveOps(JsonNode ops, boolean approved) {
         Map<String, Object> out = new LinkedHashMap<>();
         try {
             new TransactionTemplate(txManager).executeWithoutResult(status -> {
@@ -153,9 +207,9 @@ ${pkCases}
                 Set<String> held = new HashSet<>();
                 String heldMessage = "";
                 int saved = 0;
-                try {
+${appr ? '                String rootTask = null;\n                int opIndex = -1;\n' : ''}                try {
                     for (JsonNode op : ops) {
-                        String ref = op.path("ref").asText("");
+${appr ? '                        opIndex++;\n' : ''}                        String ref = op.path("ref").asText("");
                         String kind = op.path("kind").asText("");
                         String t = table(op.path("table").asText(""));
                         JsonNode raw = op.get("data");
@@ -176,12 +230,23 @@ ${pkCases}
                             if (rid == null) skip = true; else idText = rid.asText();
                         }
                         if (skip) { held.add(ref); continue; }
-                        ResponseEntity<?> res;
+${appr ? `                        // itens de um pedido que aguarda aprovação (trava ligada) não são gravados
+                        if (!approved) {
+                            String lockMsg = childLock(t, data, idText);
+                            if (lockMsg != null) throw new DocFail(lockMsg);
+                        }
+` : ''}                        ResponseEntity<?> res;
                         if ("create".equals(kind)) res = doCreate(t, data);
                         else if ("update".equals(kind)) res = doUpdate(t, idText, data);
                         else throw new DocFail("Operação inválida no documento.");
                         int code = res.getStatusCode().value();
-                        if (code == 202) { held.add(ref); heldMessage = messageOf(res.getBody(), "Enviado para aprovação."); continue; }
+${appr ? `                        // o mestre (primeira operação) ficou retido: o documento INTEIRO fica guardado na tarefa e nada mais é gravado agora
+                        if (code == 202 && opIndex == 0 && res.getBody() instanceof Map<?, ?> hb && hb.get("taskId") != null) {
+                            rootTask = String.valueOf(hb.get("taskId"));
+                            heldMessage = messageOf(res.getBody(), "Enviado para aprovação.");
+                            break;
+                        }
+` : ''}                        if (code == 202) { held.add(ref); heldMessage = messageOf(res.getBody(), "Enviado para aprovação."); continue; }
                         if (code >= 400) throw new DocFail(messageOf(res.getBody(), "A operação foi recusada (" + code + ")."));
                         saved++;
                         if ("create".equals(kind)) {
@@ -190,7 +255,7 @@ ${pkCases}
                             ids.put(ref, id);
                         }
                     }
-                } catch (DocFail e) {
+${appr ? '                    if (rootTask != null) bpm.attachHeldOps(rootTask, mapper.convertValue(ops, new TypeReference<List<Map<String, Object>>>() { }));\n' : ''}                } catch (DocFail e) {
                     throw e;
                 } catch (Exception e) {
                     throw new DocFail(e.getMessage() == null ? "Erro ao salvar o documento." : e.getMessage());

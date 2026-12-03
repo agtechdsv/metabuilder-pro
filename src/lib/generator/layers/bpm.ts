@@ -174,7 +174,7 @@ export async function create${M}(formData: FormData | Record<string, any>) {
   // "Antes de criar": o fluxo pode bloquear ou mudar os dados. O bloqueio volta como resultado (o navegador não vê a mensagem de um erro lançado em produção)
   let b: { data: Record<string, any>; message: string | null; held: { taskId: string } | null }
   try { b = await bpmBefore(__bpmTable, 'INSERT', parsePayload(formData)) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
-  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.' } as any // retido: nada é gravado até a aprovação
+  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.', __bpmTaskId: b.held.taskId } as any // retido: nada é gravado até a aprovação (a chave da tarefa deixa o documento anexar os itens)
   const res: any = await __bpm_create${M}(b.data)
   const newId = res ? res[${JSON.stringify(pk)}] : undefined
   const full = newId != null ? await __bpmRow(newId) : null
@@ -190,7 +190,7 @@ export async function update${M}(id: string, formData: FormData | Record<string,
   // "Antes de editar": o fluxo vê o registro inteiro (o atual com as mudanças) e pode bloquear ou mudar campos
   let b: { data: Record<string, any>; message: string | null; held: { taskId: string } | null }
   try { b = await bpmBefore(__bpmTable, 'UPDATE', merged, Object.keys(before).length ? before : null) } catch (err: any) { return { __bpmError: err?.message || 'Ação bloqueada pelo fluxo.' } as any }
-  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.' } as any // retido: nada é gravado até a aprovação
+  if (b.held) return { __bpmHeld: b.message || 'Enviado para aprovação.', __bpmTaskId: b.held.taskId } as any // retido: nada é gravado até a aprovação
   const out: Record<string, any> = { ...parsed }
   for (const k of Object.keys(b.data)) if (b.data[k] !== merged[k] && allowedColumns.has(k)) out[k] = b.data[k]
   const res: any = await __bpm_update${M}(id, out)
@@ -413,7 +413,15 @@ const HELD_ACTIONS: Record<string, { load: () => Promise<any>; model: string }> 
 ${held.map(h => '  ' + JSON.stringify(h.table) + ': { load: () => import(' + JSON.stringify('@/app/actions/' + h.file) + '), model: ' + JSON.stringify(h.model) + ' },').join('\n')}
 }
 
-async function applyHeld(w: { action: 'create' | 'update' | 'delete'; table: string; pk: string | null; proposal: Record<string, any> }) {
+async function applyHeld(w: { action: 'create' | 'update' | 'delete'; table: string; pk: string | null; proposal: Record<string, any>; ops?: any[]; opsKind?: string }) {
+  // pedido retido COM os itens: grava o documento inteiro (mestre + itens + subitens) numa transação, como foi enviado; nenhum "Antes de..." roda (o aprovador decidiu sobre o conjunto)
+  if (w.opsKind === 'document' && Array.isArray(w.ops) && w.ops.length) {
+    const { saveDocument } = await import('@/app/actions/document')
+    const doc: any = await getBpm().runSkipBefore(() => saveDocument({ ops: w.ops as any }))
+    if (!doc || doc.ok !== true) throw new Error(String((doc && doc.error) || 'Não foi possível gravar o documento aprovado.'))
+    if (doc.held) throw new Error(String(doc.held))
+    return { results: [] as any[] } // as próprias ações disparam "Ao criar/editar"
+  }
   const target = HELD_ACTIONS[w.table]
   if (!target) throw new Error('A tabela ' + w.table + ' não tem ações de gravação neste app.')
   const mod: any = await target.load()
@@ -589,6 +597,34 @@ ${approvals
   actor.then(a => getBpm().processEvent(table, type, row, oldRow, a)).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message))`
   : "  getBpm().processEvent(table, type, row, oldRow).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message))"}
 }${approvals ? `
+
+/** O documento (mestre + itens) ficou retido: guarda as operações inteiras na tarefa, para a aprovação gravar o conjunto. */
+export async function bpmAttachHeldOps(taskId: string, ops: any[]): Promise<void> {
+  await getBpm().attachHeldOps(taskId, ops)
+}
+
+/** Estamos gravando um documento já aprovado? (nenhum "Antes de..." roda e o pai deixou de estar travado) */
+export function bpmApplyingApproved(): boolean { return getBpm().isApplyingApproved() }
+
+/**
+ * Itens de um pedido que aguarda aprovação (com a trava ligada) não são gravados. "link" vem do gerador (tabela, chave e as colunas que ligam ao pai);
+ * o pai é lido do que o documento traz ou, na edição de um item existente, do próprio item no banco. Devolve a mensagem de bloqueio ou null.
+ */
+export async function bpmParentLock(link: { table: string; pk: string; links: { fk: string; parent: string }[] }, data: Record<string, any>, id: any): Promise<string | null> {
+  for (const l of link.links) {
+    let parentId: any = data[l.fk]
+    if ((parentId === undefined || parentId === null || parentId === '') && id !== undefined && id !== null && !(typeof id === 'string' && id.startsWith('__mbref__'))) {
+      const rows = await dbQuery('SELECT "' + l.fk + '" AS "fk" FROM "' + link.table + '" WHERE "' + link.pk + '" = ' + ${JSON.stringify(oracle ? ':1' : '$1')}, [id])
+      const r = rows[0]
+      const k = r ? Object.keys(r).find(x => x.toLowerCase() === 'fk') : undefined
+      parentId = k ? r[k] : undefined
+    }
+    if (typeof parentId === 'string' && parentId.startsWith('__mbref__')) continue // o pai nasce neste mesmo documento
+    const msg = await getBpm().parentLockMessage(l.parent, parentId)
+    if (msg) return msg
+  }
+  return null
+}
 
 /** Quem está logado no app: a sessão assinada (mb_session) e, na tabela de usuários, o id que as aprovações usam. Nunca vem do navegador. */
 export async function approvalActor(): Promise<BpmActor | null> {

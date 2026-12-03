@@ -75,10 +75,11 @@ public final class BpmPorts {
     /**
      * Grava a alteração retida DEPOIS da aprovação ("só gravar após aprovar"): uma transação, tudo ou nada. action = "create" | "update" | "delete".
      * needsOps = a gravação real é montada pela tela depois do pedido e chega em ops (modo Agente); sem isso, aplica direto de proposal.
+     * opsKind = "document" quando ops é o documento inteiro (mestre + itens + subitens) de um app exportado: grava o conjunto numa transação.
      */
     public interface Writer {
         boolean needsOps();
-        List<Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception;
+        List<Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, String opsKind, BpmEngine.Actor actor) throws Exception;
     }
 
     public interface Job {

@@ -110,7 +110,7 @@ function fakeWriter(sc: any, db: ReturnType<typeof fakeDb>, writes: any[]) {
     needsOps: !!sc.writer.needsOps,
     async apply(w: any) {
       if (sc.writer.fail) throw new Error('falha do banco')
-      writes.push({ action: w.action, table: w.table, pk: w.pk, proposal: w.proposal, ops: w.ops })
+      writes.push({ action: w.action, table: w.table, pk: w.pk, proposal: w.proposal, ops: w.ops, opsKind: w.opsKind })
       const rows = (db.tables[w.table] = db.tables[w.table] || [])
       if (w.action === 'create') {
         const row = { id: 100 + rows.length, ...plain(w.proposal) }
@@ -164,8 +164,10 @@ async function runScenario(sc: any) {
       else if (step.op === 'history') result = await core.approvalOp('approval_history', { table: step.table, pk: step.pk }, null)
       else if (step.op === 'sync') {
         const run = () => core.processSyncEvent(step.table, step.type, step.row, step.oldRow || null, actor)
-        result = await (step.unheld ? core.runUnheld(run) : run()) // unheld: só o app Node exportado (grava a alteração aprovada pela própria ação da tabela)
+        result = await (step.unheld ? core.runUnheld(run) : step.skipBefore ? core.runSkipBefore(run) : run()) // unheld/skipBefore: gravação já aprovada (app exportado)
       }
+      else if (step.op === 'attach') result = { ok: await core.attachHeldOps(db.tasks[step.task]?.id, step.ops) }
+      else if (step.op === 'parentLock') result = { message: await core.parentLockMessage(step.table, step.pk) }
       else if (step.op === 'intercept') result = await core.interceptWrite({ table: step.table, action: step.action, pk: step.pk, data: step.data }, actor)
       else if (step.op === 'write') await core.assertWriteAllowed(step.table, step.data || {}, step.id)
       else if (step.op === 'locks') result = await core.approvalOp('approval_locks', { table: step.table, pk: step.pk }, actor)

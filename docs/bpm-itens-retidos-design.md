@@ -1,6 +1,6 @@
 # Itens retidos com o pedido (nível 2) nos apps Node e Java: desenho
 
-Estado: **desenho para decisão do dono (03/12/2026). Nada codado.** Complementa a seção H3 de `docs/bpm-plano-evolucao.md`.
+Estado: **IMPLEMENTADO (03/12/2026) nos apps Node e Java, com as sugestões aceitas pelo dono; falta o teste real (roteiro, seção M).** Desvio: o aviso na tela para tarefas antigas (decisão 3) não foi feito; elas aprovam só o mestre, como antes. Complementa a seção H3 de `docs/bpm-plano-evolucao.md`.
 
 ## O problema (confirmado no código)
 

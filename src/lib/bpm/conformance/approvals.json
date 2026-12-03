@@ -3744,6 +3744,290 @@
           }
         }
       ]
+    },
+    {
+      "name": "pedido retido COM os itens (app exportado): o documento inteiro fica na tarefa, o detalhe conta os itens e aprovar grava o conjunto",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Novo",
+            "total": 10
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "attach",
+          "task": 0,
+          "ops": [
+            {
+              "ref": "__mbref__0",
+              "kind": "create",
+              "table": "pedidos",
+              "data": {
+                "status": "Novo",
+                "total": 10
+              }
+            },
+            {
+              "ref": "__mbref__1",
+              "kind": "create",
+              "table": "pedido_itens",
+              "data": {
+                "produto": "A",
+                "pedido_id": "__mbref__0"
+              }
+            },
+            {
+              "ref": "__mbref__2",
+              "kind": "create",
+              "table": "pedido_itens",
+              "data": {
+                "produto": "B",
+                "pedido_id": "__mbref__0"
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "mode": "hold",
+                  "opsKind": "document",
+                  "ops": [
+                    {
+                      "table": "pedidos"
+                    },
+                    {
+                      "table": "pedido_itens"
+                    },
+                    {
+                      "table": "pedido_itens"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "list",
+          "taskId": 0,
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "tasks": [
+                {
+                  "hold": {
+                    "kind": "hold",
+                    "details": [
+                      {
+                        "table": "pedido_itens",
+                        "count": 2
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "writes": [
+              {
+                "action": "create",
+                "table": "pedidos",
+                "opsKind": "document",
+                "ops": [
+                  {
+                    "table": "pedidos"
+                  },
+                  {
+                    "table": "pedido_itens"
+                  },
+                  {
+                    "table": "pedido_itens"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "documento sem itens (ops vazias) não é anexado: a tarefa segue só com o mestre",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Novo",
+            "total": 10
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "attach",
+          "task": 0,
+          "ops": [],
+          "expect": {
+            "result": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "writes": [
+              {
+                "action": "create",
+                "table": "pedidos",
+                "proposal": {
+                  "status": "Novo",
+                  "total": 10
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pai que aguarda aprovação trava os itens no servidor (mensagem de bloqueio); outro pedido não trava",
+      "dialect": "postgres",
+      "flow": "reter_editar",
+      "tables": {
+        "pedidos": [
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          },
+          {
+            "id": 10,
+            "status": "Em análise",
+            "total": 5
+          }
+        ]
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_UPDATE",
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "actor": "gil",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "parentLock",
+          "table": "pedidos",
+          "pk": 9,
+          "expect": {
+            "result": {
+              "message": "Este registro aguarda aprovação (pedido por Gil) e não pode ser alterado até a decisão."
+            }
+          }
+        },
+        {
+          "op": "parentLock",
+          "table": "pedidos",
+          "pk": 10,
+          "expect": {
+            "result": {
+              "message": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "documento já aprovado (skipBefore): nenhum \"Antes de...\" roda, nem retém de novo",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Novo",
+            "total": 10
+          },
+          "actor": "gil",
+          "skipBefore": true,
+          "expect": {
+            "sync": {
+              "success": true,
+              "data": {
+                "status": "Novo"
+              }
+            },
+            "tasks": []
+          }
+        }
+      ]
     }
   ],
   "jsOnlyScenarios": [

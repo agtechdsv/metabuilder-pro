@@ -97,6 +97,14 @@ public class BpmService {
         BpmPorts.Written write(String action, String pk, Map<String, Object> proposal) throws Exception;
     }
 
+    /** Pedido retido COM os itens: grava, depois da aprovação, o documento inteiro (mestre + itens + subitens) numa transação. Quem implementa é o DocumentController. */
+    @FunctionalInterface
+    public interface DocumentWriter {
+        void write(List<Map<String, Object>> ops) throws Exception;
+    }
+
+    private volatile DocumentWriter documentWriter;
+
     public BpmService(JdbcTemplate jdbc,
                       ObjectMapper mapper,
                       ObjectProvider<JavaMailSender> mailProvider,
@@ -260,7 +268,14 @@ public class BpmService {
             // "Só gravar após aprovar": aprovar grava a proposta pelo gravador da tabela (o mesmo caminho do controlador, sem os "Antes de...")
             p.writer = new BpmPorts.Writer() {
                 public boolean needsOps() { return false; }
-                public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, BpmEngine.Actor actor) throws Exception {
+                public List<BpmPorts.Written> apply(String action, String table, String pk, Map<String, Object> proposal, List<Map<String, Object>> ops, String opsKind, BpmEngine.Actor actor) throws Exception {
+                    // pedido retido COM os itens: o documento inteiro, como a tela mandou, numa transação; nenhum "Antes de..." roda
+                    if ("document".equals(opsKind) && ops != null && !ops.isEmpty()) {
+                        DocumentWriter d = documentWriter;
+                        if (d == null) throw new IllegalStateException("Este app não grava documentos depois da aprovação.");
+                        d.write(ops);
+                        return new ArrayList<>(); // as próprias gravações disparam "Ao criar/editar"
+                    }
                     HeldWriter w = heldWriters.get(table);
                     if (w == null) throw new IllegalStateException("A tabela " + table + " não tem gravação depois da aprovação neste app.");
                     List<BpmPorts.Written> out = new ArrayList<>();
@@ -474,6 +489,31 @@ __ACTOR_BODY__
     /** Chamado pelo controlador da tabela ao subir: como gravar a alteração aprovada dela. */
     public void registerHeldWriter(String table, HeldWriter writer) {
         heldWriters.put(table, writer);
+    }
+
+    /** Chamado pelo DocumentController ao subir: como gravar o documento inteiro (mestre + itens) que a aprovação liberou. */
+    public void registerDocumentWriter(DocumentWriter writer) {
+        this.documentWriter = writer;
+    }
+
+    /** Roda `fn` sem nenhum "Antes de..." (o documento, com os itens, que o aprovador já decidiu). */
+    public <T> T runSkipBefore(java.util.concurrent.Callable<T> fn) throws Exception {
+        return engine.runSkipBefore(fn);
+    }
+
+    /** Estamos gravando um documento já aprovado? */
+    public boolean isApplyingApproved() {
+        return engine.isApplyingApproved();
+    }
+
+    /** O pedido do mestre ficou retido: guarda o documento inteiro (mestre + itens) na tarefa. */
+    public void attachHeldOps(String taskId, List<Map<String, Object>> ops) throws Exception {
+        engine.attachHeldOps(taskId, ops);
+    }
+
+    /** O registro `pk` da tabela `table` aguarda aprovação (com a trava ligada)? Devolve a mensagem de bloqueio ou null: trava os itens de um pedido pendente. */
+    public String parentLockMessage(String table, Object pk) throws Exception {
+        return engine.parentLockMessage(table, pk);
     }
 
     /** O gravador registrado da tabela (null se não houver): é o que a aprovação usa para gravar; os testes o chamam direto. */

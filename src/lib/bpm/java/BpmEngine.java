@@ -117,6 +117,8 @@ public class BpmEngine {
     protected final ThreadLocal<RunCtx> runCtx = new ThreadLocal<>();
     protected final ThreadLocal<Actor> actorCtx = new ThreadLocal<>();
     protected final ThreadLocal<Map<String, Object>> oldRowCtx = new ThreadLocal<>();
+    /** Dentro de runSkipBefore: nenhum "Antes de..." roda (o documento, com os itens, que o aprovador já decidiu). */
+    protected final ThreadLocal<Boolean> skipBeforeCtx = new ThreadLocal<>();
     protected volatile List<Flow> workflows = new ArrayList<>();
     private final List<BpmPorts.Job> scheduledJobs = new ArrayList<>();
 
@@ -2065,8 +2067,45 @@ public class BpmEngine {
         }
     }
 
+    /** Roda `fn` sem nenhum "Antes de..." (só os "Ao criar/editar/excluir" disparam depois): o documento (mestre e itens) que o aprovador já decidiu. */
+    public <T> T runSkipBefore(java.util.concurrent.Callable<T> fn) throws Exception {
+        Boolean prev = skipBeforeCtx.get();
+        skipBeforeCtx.set(Boolean.TRUE);
+        try {
+            return fn.call();
+        } finally {
+            if (prev == null) skipBeforeCtx.remove(); else skipBeforeCtx.set(prev);
+        }
+    }
+
+    /** Estamos gravando um documento JÁ aprovado (dentro de runSkipBefore)? O pai deixou de estar travado e nenhum "Antes de..." roda. */
+    public boolean isApplyingApproved() { return Boolean.TRUE.equals(skipBeforeCtx.get()); }
+
+    /** App exportado: anexa à tarefa retida o documento inteiro (mestre + itens), para a aprovação gravar o conjunto. */
+    public boolean attachHeldOps(String taskId, List<Map<String, Object>> ops) throws Exception {
+        return retain.attachOps(taskId, ops);
+    }
+
+    /**
+     * App exportado: o registro `pk` da tabela `table` aguarda aprovação com a trava ligada? Devolve a mensagem de bloqueio ou null. É como os itens de
+     * um pedido ficam travados no servidor enquanto o pedido espera.
+     */
+    public String parentLockMessage(String table, Object pk) throws Exception {
+        if (!ports.approvals || pk == null || String.valueOf(pk).isEmpty()) return null;
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put("id", pk);
+        BpmApprovalHold.Lock lock = hold.lockFor(table, key);
+        return lock == null ? null : hold.lockMessage(lock);
+    }
+
     /** "Antes de criar/editar/excluir": pode bloquear (success=false, error=mensagem) ou mudar os dados. */
     public SyncResult processSyncEvent(String tableName, String actionType, Map<String, Object> row, Map<String, Object> oldRow, Actor actor) {
+        // documento já aprovado: os "Antes de..." não rodam, nem no mestre nem nos itens (o aprovador decidiu sobre o conjunto)
+        if (Boolean.TRUE.equals(skipBeforeCtx.get())) {
+            SyncResult pass = new SyncResult();
+            pass.data = new LinkedHashMap<>(row);
+            return pass;
+        }
         Actor prevActor = actorCtx.get();
         Map<String, Object> prevOld = oldRowCtx.get();
         actorCtx.set(actor);

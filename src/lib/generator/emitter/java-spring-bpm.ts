@@ -278,7 +278,8 @@ export function javaBpmControllerParts(groupId: string, model: ModelNode, pkColu
   // bloqueado pelo fluxo: 422 com a mensagem. Retido ("só gravar após aprovar"): nada é gravado. Hoje o app Java não tem como gravar depois da aprovação (o bloco
   // falha fechado antes), mas se algum dia vier retido, o controlador NÃO grava
   const blocked = (v: string) => `        if (!${v}.success) return ResponseEntity.status(422).body(Map.of("message", ${v}.error));\n`
-    + `        if (${v}.held != null) return ResponseEntity.status(202).body(Map.of("heldMessage", ${v}.message == null ? "Enviado para aprovação." : ${v}.message));\n`
+    // taskId: o DocumentController guarda nela o documento inteiro (mestre + itens) quando o mestre fica retido
+    + `        if (${v}.held != null) return ResponseEntity.status(202).body(Map.of("heldMessage", ${v}.message == null ? "Enviado para aprovação." : ${v}.message, "taskId", String.valueOf(${v}.held.get("taskId"))));\n`
   return {
     imports: [
       `import ${groupId}.bpm.BpmEngine;`,
