@@ -2,6 +2,7 @@ import type { AppAST, BpmExport, ModelNode } from '../ast'
 import { BPM_RUNTIME_FILES } from '../bpmRuntimeFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsLayer, APPROVAL_TABLES } from './approvals'
+import { bpmNeedsFiles, downloadsEnabledFor } from './downloads'
 
 /**
  * Automações (BPM) no app Node exportado (docs/bpm-exportacao-desenho.md):
@@ -16,12 +17,17 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   const bpm = ast.bpm
   if (!bpm) return
 
-  for (const [path, content] of Object.entries(BPM_RUNTIME_FILES)) files.set(path, content)
+  // o gerador de arquivos (xlsx, pdf...) só vai no app quando algum fluxo anexa arquivo ao e-mail ou tem a ação Download
+  const needsFiles = bpmNeedsFiles(bpm)
+  for (const [path, content] of Object.entries(BPM_RUNTIME_FILES)) {
+    if (!needsFiles && path.startsWith('lib/bpm/attachments.')) continue
+    files.set(path, content)
+  }
 
   files.set('lib/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
   // "Aguardar aprovação": tarefas no banco do app, tela Minhas tarefas e ações de servidor (só com fluxo de aprovação e login)
   const approvals = approvalsEnabledFor(ast)
-  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null, approvals ? heldActionTargets(ast) : [], approvals ? null : approvalAuthConfig(ast)))
+  files.set('lib/bpm/runtime.ts', bpmRuntimeSource(bpm, approvals ? (approvalAuthConfig(ast) || {}) : null, approvals ? heldActionTargets(ast) : [], approvals ? null : approvalAuthConfig(ast), { files: needsFiles, downloads: downloadsEnabledFor(ast) }))
   if (approvals) generateApprovalsLayer(ast, files)
   files.set('instrumentation.ts', INSTRUMENTATION)
   // para o cliente: as tabelas de apoio (script para o DBA e plano que o  npm run db:setup  executa)
@@ -31,7 +37,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
 
   // dependências: e-mail (SMTP do cliente) e agendador
   const pkg = JSON.parse(files.get('package.json') ?? '{}')
-  pkg.dependencies = { ...(pkg.dependencies || {}), nodemailer: '^6.9.15', 'node-cron': '^3.0.3' }
+  pkg.dependencies = { ...(pkg.dependencies || {}), nodemailer: '^6.9.15', 'node-cron': '^3.0.3', ...(needsFiles ? { xlsx: '^0.18.5', jspdf: '^4.2.1' } : {}) }
   pkg.devDependencies = { ...(pkg.devDependencies || {}), '@types/nodemailer': '^6.4.17', '@types/node-cron': '^3.0.11' }
   files.set('package.json', JSON.stringify(pkg, null, 2))
 }
@@ -363,7 +369,7 @@ function heldActionTargets(ast: AppAST): { table: string; file: string; model: s
   return out
 }
 
-function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null, held: { table: string; file: string; model: string }[] = [], recipientsAuth: Record<string, any> | null = null): string {
+function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | null, held: { table: string; file: string; model: string }[] = [], recipientsAuth: Record<string, any> | null = null, opts: { files: boolean; downloads: boolean } = { files: false, downloads: false }): string {
   // e-mail para "usuários e grupos do sistema": precisa só da tabela de usuários do app (login), com ou sem aprovações
   const authCfg = approvalAuth ?? recipientsAuth
   const hasAuth = authCfg !== null
@@ -397,7 +403,7 @@ import { BpmCore } from './core'
 import { wrapEmailInTemplate } from './emailTemplates'
 import data from './workflows.json'
 ${approvals ? "import { randomUUID } from 'crypto'\nimport { getSessionUser } from '@/lib/session-server'\nimport type { BpmActor } from './core'\n" : ''}${hasAuth ? "import { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'\n" : ''}
-const g = globalThis as any
+${opts.files ? "import { buildAttachment } from './attachments'\n" : ''}${opts.downloads ? "import { saveExport } from '@/lib/export-store'\n" : ''}const g = globalThis as any
 const WORKFLOWS: any[] = (data as any).workflows || []
 const MODELS: Record<string, string> = (data as any).models || {}
 const KNOWN_TABLES = new Set(Object.values(MODELS))
@@ -445,7 +451,7 @@ function ensureTables(): Promise<void> {
 }
 
 // ── e-mail (SMTP do cliente, no .env) ──
-async function sendMail(msg: { to: string; subject: string; body: string; template: string }) {
+async function sendMail(msg: { to: string; subject: string; body: string; template: string; attachments?: { format: string; filename: string; dataset: any }[] }) {
   const host = process.env.SMTP_HOST
   if (!host) throw new Error('SMTP não configurado: defina SMTP_HOST, SMTP_PORT, SMTP_USER e SMTP_PASSWORD no .env.')
   if (!g.__mbBpmMailer) {
@@ -462,7 +468,7 @@ async function sendMail(msg: { to: string; subject: string; body: string; templa
     to: msg.to,
     subject: msg.subject,
     html: wrapEmailInTemplate(msg.template, msg.body),
-  })
+${opts.files ? "    // anexos do resultado de uma consulta (xlsx, csv, pdf, json ou ofx)\n    attachments: (msg.attachments || []).map(a => { const f = buildAttachment(a); return { filename: f.filename, content: Buffer.from(f.content, 'base64'), contentType: f.contentType } }),\n" : ''}  })
 }
 
 // ── agendador: só liga em startBpm() e só uma instância executa cada disparo (trava na tabela mb_bpm_locks) ──
@@ -517,7 +523,26 @@ ${approvals ? `      // "Aguardar aprovação": as tarefas moram no banco do app
       writer: { apply: applyHeld },
 ` : ''}${hasAuth ? `      recipients: {
         resolveSystem: (d: any) => resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
-        resolveIds: (d: any) => resolveSystemRecipientIds({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
+${opts.downloads
+  ? "        // quem recebe o arquivo do Download: na Central do app o dono é o e-mail do usuário\n        resolveIds: async (d: any) => String((await resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: " + JSON.stringify(bpm.dialect) + ", log: { warn: (m: string) => console.warn(m) } })) || '').split(',').map(x => x.trim()).filter(Boolean),"
+  : "        resolveIds: (d: any) => resolveSystemRecipientIds({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: " + JSON.stringify(bpm.dialect) + ", log: { warn: (m: string) => console.warn(m) } }),"}
+      },
+` : ''}${opts.downloads ? `      // ação "Download": cada destinatário recebe uma cópia na Central de Downloads (pasta EXPORT_DIR, a mesma das exportações das telas)
+      downloads: {
+        requireUuid: false,
+        async deliver({ dataset, format, fileName, recipientIds, title }: any) {
+          const built = buildAttachment({ format, filename: fileName, dataset })
+          const body = Buffer.from(built.content, 'base64')
+          if (body.length > 20 * 1024 * 1024) throw new Error('o arquivo passa de 20 MB: reduza o limite da consulta')
+          const base = String(fileName).replace(/\\.[^.]+$/, '')
+          let delivered = 0
+          for (const owner of recipientIds) {
+            const rec = saveExport(body, { ext: format, screen: base, screenTitle: title, recordCount: Array.isArray(dataset && dataset.rows) ? dataset.rows.length : 0, owner: String(owner) })
+            if (!rec) throw new Error('não foi possível gravar na pasta de exportações (EXPORT_DIR)')
+            delivered++
+          }
+          return { delivered }
+        },
       },
 ` : ''}      scheduler,
       runs: {

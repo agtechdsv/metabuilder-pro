@@ -1,4 +1,5 @@
-import type { AppAST } from '../ast'
+import type { AppAST, BpmExport, NavigationItem } from '../ast'
+import { approvalAuthConfig } from './approvals'
 import { getGeneratorDictionary } from '../i18n'
 
 /**
@@ -130,6 +131,8 @@ const TYPES: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   csv: 'text/csv; charset=utf-8',
   json: 'application/json; charset=utf-8',
+  pdf: 'application/pdf',
+  ofx: 'application/x-ofx',
 }
 
 async function load(params: Promise<{ id: string }>) {
@@ -303,4 +306,49 @@ ${authOn ? "  const user = await getSessionUser()\n  const jobs = listExports(us
   )
 }
 `)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ação "Download" das automações: o arquivo do resultado de uma consulta entra nesta MESMA Central (pasta + .meta.json), com o e-mail do
+// destinatário como dono. No app Node quem grava é o runtime das automações (saveExport); no app Java, o backend grava no mesmo formato
+// (EXPORT_DIR precisa ser a mesma pasta do frontend: o docker-compose de produção já a compartilha).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const DOWNLOADS_SLUG = 'downloads'
+
+function flowNodes(bpm: BpmExport | undefined): any[] {
+  return (bpm?.flows || []).flatMap(f => (f.flow_data?.nodes || []) as any[])
+}
+
+/** Algum fluxo tem a ação Download? */
+export function bpmHasDownload(bpm: BpmExport | undefined): boolean {
+  return flowNodes(bpm).some(n => n?.type === 'action' && n?.data?.actionType === 'download')
+}
+
+/** Algum fluxo anexa o resultado de uma consulta ao e-mail? */
+export function bpmHasEmailAttachment(bpm: BpmExport | undefined): boolean {
+  return flowNodes(bpm).some(n => n?.type === 'action' && n?.data?.actionType === 'email' && !!n?.data?.emailAttachDataset)
+}
+
+/** O runtime do app Node precisa gerar arquivos (xlsx, pdf...): só então leva o gerador e as bibliotecas dele. */
+export function bpmNeedsFiles(bpm: BpmExport | undefined): boolean {
+  return bpmHasDownload(bpm) || bpmHasEmailAttachment(bpm)
+}
+
+/** A ação Download funciona no app exportado: há a ação e login (o dono do arquivo é o e-mail do usuário; a Central mostra cada um só o seu). */
+export function downloadsEnabledFor(ast: AppAST): boolean {
+  if (!bpmHasDownload(ast.bpm)) return false
+  const t = ast.authConfig?.authType
+  return !!ast.authConfig && !!t && t !== 'none' && approvalAuthConfig(ast) !== null
+}
+
+/** Acrescenta o item Central de Downloads ao menu (antes de gerar o menu) quando há ação Download: sem isso ninguém acharia o arquivo. */
+export function addDownloadsNavigation(ast: AppAST): void {
+  if (!downloadsEnabledFor(ast)) return
+  const has = (items: NavigationItem[]): boolean => items.some(i => i.id === DOWNLOADS_SLUG || i.target === DOWNLOADS_SLUG || (i.children ? has(i.children) : false))
+  if (has(ast.navigation)) return
+  if (ast.navigation.length === 0) {
+    ast.navigation = ast.routes.map(r => ({ id: r.viewSlug, label: r.title, icon: r.icon || 'Layout', type: 'view' as const, target: r.viewSlug }))
+  }
+  ast.navigation = [...ast.navigation, { id: DOWNLOADS_SLUG, label: 'Central de Downloads', icon: 'Download', type: 'view', target: DOWNLOADS_SLUG }]
 }
