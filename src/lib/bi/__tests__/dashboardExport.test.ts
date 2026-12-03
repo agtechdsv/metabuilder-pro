@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildExportSheets, exportFileName, sheetName } from '../dashboardExport'
+import { buildDashboardFile, buildExportSheets, exportFileName, luminanceOf, sheetName, sheetsToCsv, sheetsToJson } from '../dashboardExport'
 
 const L = { summary: 'Resumo', indicator: 'Indicador', value: 'Valor', name: 'Nome', untitled: 'Sem título' }
 
@@ -46,6 +46,44 @@ describe('exportação do painel de BI', () => {
   it('indicador sem título usa o texto padrão', () => {
     const sheets = buildExportSheets([{ id: 'a' }], { a: 5 }, {}, L)
     expect(sheets[0].rows[1]).toEqual(['Sem título', 5])
+  })
+
+  it('cada aba de indicador carrega o id do gráfico (para a imagem no PDF); o Resumo não', () => {
+    const sheets = buildExportSheets([{ id: 'a', title: 'Total' }, { id: 'b', title: 'Por mês' }], { a: 1, b: [{ name: 'x', value: 2 }] }, {}, L)
+    expect(sheets[0].widgetId).toBeUndefined()
+    expect(sheets[1].widgetId).toBe('b')
+  })
+
+  it('CSV: ponto e vírgula, BOM, aspas quando precisa e um quadro depois do outro', () => {
+    const csv = sheetsToCsv([
+      { name: 'Resumo', rows: [['Indicador', 'Valor'], ['Total; geral', 1500.5]] },
+      { name: 'Por mês', rows: [['Nome', 'Valor'], ['diz "oi"', 2]] },
+    ])
+    expect(csv.charCodeAt(0)).toBe(0xfeff)
+    expect(csv.slice(1).split('\r\n')).toEqual(['Resumo', 'Indicador;Valor', '"Total; geral";1500.5', '', 'Por mês', 'Nome;Valor', '"diz ""oi""";2', ''])
+  })
+
+  it('JSON: indicadores com colunas e linhas por nome de coluna', () => {
+    const json = JSON.parse(sheetsToJson('Painel', '2026-12-03T10:00:00.000Z', [{ name: 'Por mês', rows: [['Nome', 'Valor'], ['jan', 10], ['fev', 20]] }]))
+    expect(json).toEqual({ title: 'Painel', generatedAt: '2026-12-03T10:00:00.000Z', indicators: [{ name: 'Por mês', columns: ['Nome', 'Valor'], rows: [{ Nome: 'jan', Valor: 10 }, { Nome: 'fev', Valor: 20 }] }] })
+  })
+
+  it('buildDashboardFile gera CSV e JSON com o tipo e o nome certos', async () => {
+    const sheets = [{ name: 'Por mês', rows: [['Nome', 'Valor'], ['jan', 10]] as (string | number)[][] }]
+    const csv = await buildDashboardFile('csv', { title: 'Painel', subtitle: '', generatedAt: 'x', sheets })
+    expect(csv.fileName).toMatch(/^Painel-\d{8}\.csv$/)
+    expect(csv.mime).toContain('text/csv')
+    expect((await csv.blob.text()).includes('Nome;Valor')).toBe(true)
+    const json = await buildDashboardFile('json', { title: 'Painel', subtitle: '', generatedAt: 'x', sheets })
+    expect(json.fileName).toMatch(/\.json$/)
+    expect(JSON.parse(await json.blob.text()).indicators).toHaveLength(1)
+  })
+
+  it('luminância: texto claro (tema escuro) é detectado para escurecer no PDF', () => {
+    expect(luminanceOf('rgb(255, 255, 255)')).toBeGreaterThan(0.9)
+    expect(luminanceOf('rgba(229, 231, 235, 1)')).toBeGreaterThan(0.75)
+    expect(luminanceOf('rgb(55, 65, 81)')).toBeLessThan(0.4)
+    expect(luminanceOf('none')).toBe(0)
   })
 
   it('nome do arquivo: sem acento nem símbolo, com a data', () => {

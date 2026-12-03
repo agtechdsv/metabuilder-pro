@@ -8,7 +8,7 @@ import {
 import { 
   TrendingUp, Users, DollarSign, Activity, Loader2, 
   AlertCircle, ChevronDown, Plus, Pencil, Trash2, Maximize2, Minimize2, ZoomIn, LayoutGrid, Grid3x3, Gauge,
-  GripVertical, MousePointer2, Save, Search, BarChart3, X, Filter, CornerUpLeft, Table2, RefreshCw, FileSpreadsheet, FileText
+  GripVertical, MousePointer2, Save, Search, BarChart3, X, Filter, CornerUpLeft, Table2, RefreshCw
 } from 'lucide-react'
 import { 
   DndContext, 
@@ -29,7 +29,8 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
-import { buildExportSheets, exportDashboardPdf, exportDashboardXlsx, exportFileName } from '@/lib/bi/dashboardExport'
+import { BI_CENTRAL_MAX_BYTES, buildDashboardFile, buildExportSheets, captureWidgetCharts, saveBlob, type BuiltFile, type ExportFormat } from '@/lib/bi/dashboardExport'
+import { BiExportDropdown } from './BiExportDropdown'
 import { cn } from '@/lib/utils'
 
 // O esquema do widget é único e vive em lib/bi/widget.ts (painel, Studio e app exportado usam o mesmo)
@@ -132,7 +133,7 @@ function SortableCard({ id, widthClass, compact, box, renderHeader, children }: 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 50 : 'auto', opacity: isDragging ? 0.5 : 1 }
   return (
-    <div ref={setNodeRef} data-tour="widget" style={style} className={cn("group bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2.5rem] flex flex-col transition-all hover:shadow-2xl hover:shadow-indigo-500/5 hover:-translate-y-1 relative overflow-hidden", box.pad, compact ? box.compact : box.full, widthClass)}>
+    <div ref={setNodeRef} data-tour="widget" data-widget-id={id} style={style} className={cn("group bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2.5rem] flex flex-col transition-all hover:shadow-2xl hover:shadow-indigo-500/5 hover:-translate-y-1 relative overflow-hidden", box.pad, compact ? box.compact : box.full, widthClass)}>
       <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 blur-3xl rounded-full -mr-16 -mt-16 group-hover:bg-indigo-500/10 transition-all" />
       {renderHeader({ attributes, listeners })}
       <div className="flex-1 flex flex-col relative z-10">{children}</div>
@@ -292,8 +293,33 @@ export default function AnalyticsDashboard({
 
   // Fase 6: exportar o painel como está na tela (Excel: uma aba por indicador; PDF: um relatório)
   const { toast } = useToast()
-  const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null)
-  const exportDashboard = async (kind: 'xlsx' | 'pdf') => {
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  // Entrega o arquivo na Central de Downloads (o servidor o passa ao Agente); se não der (Agente desligado, arquivo grande), baixa direto
+  const deliverExport = async (file: BuiltFile, format: ExportFormat, title: string, count: number) => {
+    const projectId = (project as any)?.id
+    let reason = ''
+    if (projectId && file.blob.size <= BI_CENTRAL_MAX_BYTES) {
+      try {
+        const qs = new URLSearchParams({ projectId: String(projectId), fileName: file.fileName, fileType: format, title, count: String(count) })
+        const res = await fetch('/api/bi/export?' + qs.toString(), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file.blob })
+        const body = await res.json().catch(() => ({} as any))
+        if (res.ok && body?.ok) {
+          const downloadsUrl = `/${body.workspaceSlug}/${body.projectSlug}/downloads`
+          toast(t('runtime.bi_export_central_ok').replace('{name}', title), 'success', {
+            label: t('runtime.bi_export_central_link'),
+            onClick: () => { if (window.top) { window.top.location.href = downloadsUrl } else { window.location.href = downloadsUrl } },
+          })
+          return
+        }
+        reason = String(body?.error || '')
+      } catch (e: any) { reason = String(e?.message || '') }
+    } else if (projectId) {
+      reason = t('runtime.bi_export_too_big')
+    }
+    saveBlob(file)
+    toast(t('runtime.bi_export_direct').replace('{reason}', reason || '—'), 'info')
+  }
+  const exportDashboard = async (kind: ExportFormat) => {
     const sheets = buildExportSheets(localWidgets as any[], data, seriesData, {
       summary: t('runtime.bi_export_summary'), indicator: t('runtime.bi_export_indicator'), value: t('runtime.bi_export_value'),
       name: t('runtime.bi_export_name'), untitled: t('runtime.bi_export_untitled'),
@@ -302,8 +328,11 @@ export default function AnalyticsDashboard({
     const title = String((config as any).title || (project as any)?.name || t('runtime.bi_perf'))
     setExporting(kind)
     try {
-      if (kind === 'xlsx') await exportDashboardXlsx(sheets, exportFileName(title, 'xlsx'))
-      else await exportDashboardPdf(title, t('runtime.bi_export_generated').replace('{time}', new Date().toLocaleString(biLocale)), sheets, exportFileName(title, 'pdf'))
+      const now = new Date()
+      // PDF: fotografa os gráficos que estão na tela (os que não der ficam só com a tabela)
+      const charts = kind === 'pdf' ? await captureWidgetCharts(document, sheets.map(s => s.widgetId).filter((x): x is string => !!x)) : {}
+      const file = await buildDashboardFile(kind, { title, subtitle: t('runtime.bi_export_generated').replace('{time}', now.toLocaleString(biLocale)), generatedAt: now.toISOString(), sheets, charts })
+      await deliverExport(file, kind, title, sheets.length)
     } catch (e: any) {
       toast(e?.message || t('runtime.bi_export_error'), 'error')
     } finally {
@@ -1447,12 +1476,7 @@ export default function AnalyticsDashboard({
         <div className="flex items-center gap-2 ml-auto text-[9px] font-bold text-neutral-400">
           {lastUpdated && <span className="hidden sm:inline">{t('runtime.bi_updated_at').replace('{time}', new Date(lastUpdated).toLocaleTimeString(biLocale))}</span>}
           {perf.refreshSeconds > 0 && <span className="hidden md:inline" title={t('runtime.bi_auto_refresh').replace('{every}', perf.refreshSeconds >= 3600 ? `${perf.refreshSeconds / 3600} h` : perf.refreshSeconds >= 60 ? `${Math.round(perf.refreshSeconds / 60)} min` : `${perf.refreshSeconds} s`)}>⟳</span>}
-          <button type="button" onClick={() => void exportDashboard('xlsx')} disabled={exporting !== null} title={t('runtime.bi_export_xlsx')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-emerald-600 transition-all disabled:opacity-50">
-            {exporting === 'xlsx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
-          </button>
-          <button type="button" onClick={() => void exportDashboard('pdf')} disabled={exporting !== null} title={t('runtime.bi_export_pdf')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-red-600 transition-all disabled:opacity-50">
-            {exporting === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-          </button>
+          <BiExportDropdown busy={exporting} onExport={(format) => void exportDashboard(format)} />
           <button type="button" onClick={refreshAll} title={t('runtime.bi_refresh')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-indigo-600 transition-all">
             <RefreshCw className={cn('w-3.5 h-3.5', Object.values(loading).some(Boolean) && 'animate-spin')} />
           </button>

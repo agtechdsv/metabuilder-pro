@@ -34,7 +34,7 @@ export interface DeliverDeps {
  * Avisa as telas abertas que há arquivo novo. O aviso NÃO leva dados do arquivo: só os ids de quem deve recarregar a lista (a lista em si
  * vem da API, com a autorização de sempre). Nunca derruba a entrega: se o aviso falhar, o arquivo já está gravado e aparece ao abrir a tela.
  */
-async function notifyDownloadsScreens(projectId: string, userIds: string[]): Promise<void> {
+export async function notifyDownloadsScreens(projectId: string, userIds: string[]): Promise<void> {
   const channel = serviceClient().channel(`tunnel_manager:${projectId}`)
   try {
     await channel.httpSend(DOWNLOAD_REFRESH_EVENT, { userIds })

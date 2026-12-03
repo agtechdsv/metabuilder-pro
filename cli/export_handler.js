@@ -6,6 +6,7 @@ const { jsPDF } = require('jspdf');
 const chalk = require('chalk');
 const { authorizeCommand, NonceCache, isPathInside } = require('./security');
 const { applyToSelect } = require('./sqlPolicy');
+const { storeExportFile } = require('./storeExport');
 
 function registerExportHandlers(channel, pgClient, oracleConnection, dbType, secretToken, projectId, configData, supabase, extra = {}) {
   // mesma verificação dos comandos de dados (assinatura ou token); sem ela os eventos abaixo ficariam abertos a qualquer um no canal
@@ -435,6 +436,26 @@ NEWFILEUID:NONE
        await send({ error: 'Erro ao ler arquivo do HD corporativo.' });
     });
   });
+  // 2b. Exportação do painel de BI: o servidor entrega o arquivo (montado no navegador) e o Agente o guarda na pasta de exportações
+  channel.on('broadcast', { event: 'store_export_file' }, async (payloadEvent) => {
+    const p = payloadEvent.payload || {};
+    const auth = authorizeCommand('store_export_file', p, security);
+    if (!auth.ok) {
+      console.log(chalk.red(`[ BLOQUEADO ] Gravação de arquivo de BI recusada (${auth.reason}).`));
+      return;
+    }
+    const replyTo = router ? router.accept(p.replyTo) : null;
+    const answer = async (body) => { if (router && replyTo && p.queryId) await router.reply(replyTo, `query_result_${p.queryId}`, { queryId: p.queryId, ...body }); };
+    const stored = storeExportFile({ baseDir: baseDownloadPath, fileName: p.fileName, fileType: p.fileType, data: p.data });
+    if (!stored.ok) {
+      console.error(chalk.red(`[ EXPORT ] Arquivo de BI recusado: ${stored.error}`));
+      await answer({ success: false, error: stored.error });
+      return;
+    }
+    console.log(chalk.green(`[ EXPORT ] Arquivo de BI guardado: ${stored.localPath} (${stored.size} bytes)`));
+    await answer({ success: true, localPath: stored.localPath });
+  });
+
   // 3. Ouvinte para exclusão local
   channel.on('broadcast', { event: 'delete_export_file' }, async (payloadEvent) => {
     const { localPath } = payloadEvent.payload;
