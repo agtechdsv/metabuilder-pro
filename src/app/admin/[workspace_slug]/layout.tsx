@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { Navbar } from '@/components/layout/Navbar'
 import { Footer } from '@/components/layout/Footer'
 import { TunnelMode } from '@/components/runtime/TunnelMode'
-import { relayEnabled } from '@/lib/tunnel/server'
 import { signingEnabled } from '@/lib/tunnel/commandSigning'
 
 interface WorkspaceLayoutProps {
@@ -136,5 +135,5 @@ export default async function WorkspaceLayout({ children, params }: WorkspaceLay
   }
 
   // com o relay ligado o Studio também fala com o túnel pelo servidor (e, com a assinatura, por tópico privado)
-  return <><TunnelMode relay={relayEnabled()} privateTunnel={relayEnabled() && signingEnabled()} />{children}</>
+  return <><TunnelMode relay={true} privateTunnel={signingEnabled()} />{children}</>
 }

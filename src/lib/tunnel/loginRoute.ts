@@ -3,7 +3,7 @@ import { loadLoginSetup } from './loginSetup'
 import { completeLogin, performLogin, performPasskeyLogin, type LoginResult } from './loginFlow'
 import { clearEndUserCookies, setEndUserCookies } from './endUserAuth'
 import { RateLimiter } from './relayPolicy'
-import { relayEnabled, tunnelCallAuto } from './server'
+import { tunnelCallAuto } from './server'
 
 /** Peças compartilhadas pelas rotas de login/logout do usuário final (a lógica em si está em loginFlow.ts). */
 
@@ -20,10 +20,6 @@ export const realLoginDeps = {
   call: (projectId: string, payload: Record<string, any>) => tunnelCallAuto(projectId, payload as any, { timeoutMs: 12_000 }),
 }
 
-export function relayOffResponse() {
-  return NextResponse.json({ error: 'relay_off' }, { status: 503 })
-}
-
 /** Resposta HTTP de um resultado de login (e os cookies, quando há sessão). */
 export function loginResponse(result: LoginResult, projectId: string): NextResponse {
   if (result.kind === 'error') {
@@ -37,4 +33,4 @@ export function loginResponse(result: LoginResult, projectId: string): NextRespo
   return res
 }
 
-export { relayEnabled, performLogin, performPasskeyLogin, completeLogin, clearEndUserCookies }
+export { performLogin, performPasskeyLogin, completeLogin, clearEndUserCookies }

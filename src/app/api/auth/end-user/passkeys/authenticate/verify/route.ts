@@ -3,7 +3,6 @@ import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import { cookies } from 'next/headers'
 import { createClient } from '@supabase/supabase-js'
 import { loginResponse, performPasskeyLogin, realLoginDeps } from '@/lib/tunnel/loginRoute'
-import { relayEnabled } from '@/lib/tunnel/server'
 
 export async function POST(request: Request) {
   try {
@@ -95,16 +94,9 @@ export async function POST(request: Request) {
     // Clear challenge
     cookieStore.delete('enduser_webauthn_auth_challenge')
 
-    // Relay ligado: o servidor mesmo busca o usuário pelo túnel e emite a sessão (o navegador não tem mais o token)
-    if (relayEnabled()) {
-      const result = await performPasskeyLogin(realLoginDeps, { projectId, externalUserId: String(matchedUser.external_user_id) })
-      return loginResponse(result, projectId)
-    }
-
-    return NextResponse.json({ 
-      success: true, 
-      externalUserId: matchedUser.external_user_id 
-    })
+    // O servidor mesmo busca o usuário pelo túnel e emite a sessão (o navegador não tem o token)
+    const result = await performPasskeyLogin(realLoginDeps, { projectId, externalUserId: String(matchedUser.external_user_id) })
+    return loginResponse(result, projectId)
   } catch (error: any) {
     console.error('Auth verification error (end-user):', error)
     return NextResponse.json({ error: error.message }, { status: 500 })

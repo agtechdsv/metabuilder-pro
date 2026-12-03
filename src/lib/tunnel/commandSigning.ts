@@ -93,12 +93,11 @@ export function commandTopic(projectId: string, secret: string): string {
 }
 
 /**
- * Onde os comandos assinados são publicados: o tópico PRIVADO do projeto. `TUNNEL_COMMAND_TOPIC=public` volta ao canal
- * público de sempre, só para o intervalo em que o Agente ainda não foi atualizado. Sem token (comando antigo, sem
- * assinatura) só existe o canal público.
+ * Onde os comandos assinados são publicados: o tópico PRIVADO do projeto. Sem token (comando sem assinatura, que o Agente
+ * recusa) só existe o canal público.
  */
-export function commandTopicFor(projectId: string, secret?: string, env: Record<string, string | undefined> = process.env): string {
-  if (!secret || String(env.TUNNEL_COMMAND_TOPIC || '').trim().toLowerCase() === 'public') return `tunnel:${projectId}`
+export function commandTopicFor(projectId: string, secret?: string): string {
+  if (!secret) return `tunnel:${projectId}`
   return commandTopic(projectId, secret)
 }
 

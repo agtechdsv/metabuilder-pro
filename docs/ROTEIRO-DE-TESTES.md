@@ -9,7 +9,6 @@ Cenário: projeto **Vendas PG** (Postgres) e, onde indicado, **Vendas ORA** (Ora
 ## 0. Preparação (ordem obrigatória)
 - [ ] Commit e push feitos.
 - [ ] **1º** gerar a release da IDE (CLI **1.3.2**) e atualizar a IDE. **2º** deploy do app na Vercel.
-- [ ] (Só se o app foi ao ar antes da IDE) `TUNNEL_COMMAND_TOPIC=public` na Vercel; remover depois.
 - [ ] Console do CLI mostra: `comandos em tópico privado: ativos` e `acesso por tabela do usuário final: ativo`.
 - [ ] Migrações do Supabase aplicadas (RLS + correção do gatilho) — já feito.
 - [ ] Opcional: migração `models.audit_config` (só se quiser trocar os nomes das colunas de auditoria no Studio).

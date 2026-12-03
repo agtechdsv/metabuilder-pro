@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ChunkAssembler, TunnelTimeoutError, chunkMessages, clearTokenCache, getProjectSecretToken, relayEnabled, tunnelCall, tunnelSend, type TunnelTransport } from '../server'
+import { ChunkAssembler, TunnelTimeoutError, chunkMessages, clearTokenCache, getProjectSecretToken, tunnelCall, tunnelSend, type TunnelTransport } from '../server'
 
 /** Transporte falso: guarda o que foi enviado e deixa o teste "responder" como se fosse o Agente CLI. */
 function fakeTransport(onSend?: (topic: string, event: string, payload: any, emit: (event: string, payload: any) => void) => void) {
@@ -18,13 +18,6 @@ function fakeTransport(onSend?: (topic: string, event: string, payload: any, emi
   }
   return { transport, sent, get unsubscribed() { return unsubscribed }, emit: (e: string, p: any) => listener?.(e, p) }
 }
-
-describe('relayEnabled', () => {
-  it('o relay não tem chave: é sempre o caminho', () => {
-    expect(relayEnabled()).toBe(true)
-    expect(relayEnabled({ TUNNEL_RELAY: 'off' })).toBe(true)
-  })
-})
 
 describe('chunkMessages / ChunkAssembler', () => {
   it('comando pequeno vai inteiro', () => {
@@ -218,9 +211,15 @@ describe('tópico privado de comandos', () => {
     expect(cli(PID2, 'token-a-0123456789')).toBe(commandTopic(PID2, 'token-a-0123456789'))
   })
 
-  it('sem token só existe o canal público; TUNNEL_COMMAND_TOPIC=public volta a ele (período de transição)', () => {
-    expect(commandTopicFor(PID2, undefined, {})).toBe('tunnel:' + PID2)
-    expect(commandTopicFor(PID2, 'token-a-0123456789', {})).toBe(commandTopic(PID2, 'token-a-0123456789'))
-    expect(commandTopicFor(PID2, 'token-a-0123456789', { TUNNEL_COMMAND_TOPIC: 'public' })).toBe('tunnel:' + PID2)
+  it('com token o comando vai ao tópico privado; a variável TUNNEL_COMMAND_TOPIC=public não existe mais', () => {
+    const prev = process.env.TUNNEL_COMMAND_TOPIC
+    process.env.TUNNEL_COMMAND_TOPIC = 'public'
+    try {
+      expect(commandTopicFor(PID2, undefined)).toBe('tunnel:' + PID2)
+      expect(commandTopicFor(PID2, 'token-a-0123456789')).toBe(commandTopic(PID2, 'token-a-0123456789'))
+    } finally {
+      if (prev === undefined) delete process.env.TUNNEL_COMMAND_TOPIC
+      else process.env.TUNNEL_COMMAND_TOPIC = prev
+    }
   })
 })

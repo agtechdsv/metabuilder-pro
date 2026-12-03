@@ -232,7 +232,6 @@ async function startTunnel(projectId, secretToken, connectionName, connectionStr
   const ws = require('ws');
   const { wrapChannelWithChunking } = require('./chunkedChannel');
   const { authorizeCommand, NonceCache, DEFAULT_TOLERANCE_SECONDS, commandTopic } = require('./security');
-  const { fanIn } = require('./commandChannel');
   const { checkDbPrivileges, describePrivileges } = require('./dbPrivileges');
   const { ReplyRouter } = require('./replies');
   const { applyToSelect, guardCustom, enforceWrite } = require('./sqlPolicy');
@@ -332,11 +331,8 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
   }
 
   const channelName = `tunnel:${projectId}`;
-  const publicChannel = wrapChannelWithChunking(supabase.channel(channelName));
-  // Comandos chegam ao tópico PRIVADO (nome derivado do token: só o servidor e este Agente o conhecem). O canal público
-  // segue ouvido apenas para um servidor ainda não atualizado; um servidor atualizado não publica mais nele.
-  const commandChannel = wrapChannelWithChunking(supabase.channel(commandTopic(projectId, secretToken)));
-  const channel = fanIn([commandChannel, publicChannel], publicChannel);
+  // Comandos chegam SÓ ao tópico PRIVADO (nome derivado do token: só o servidor e este Agente o conhecem).
+  const channel = wrapChannelWithChunking(supabase.channel(commandTopic(projectId, secretToken)));
 
   // Segurança dos comandos: o servidor ASSINA cada comando (o token não trafega no canal público) e o Agente só
   // executa comandos com assinatura válida. O formato antigo (token dentro do comando) é sempre recusado.

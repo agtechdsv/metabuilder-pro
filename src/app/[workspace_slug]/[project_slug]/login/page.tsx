@@ -5,7 +5,6 @@ import { getTranslations } from '@/i18n/get-translations'
 import { LoginPortalClient } from '@/components/auth/LoginPortalClient'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
-import { relayEnabled } from '@/lib/tunnel/server'
 import { publicLoginAuth, publicLoginProject, publicLoginVisual } from '@/lib/auth/loginPublic'
 
 export default async function LoginPage({ params, searchParams }: any) {
@@ -113,9 +112,9 @@ export default async function LoginPage({ params, searchParams }: any) {
   return (
     <LoginPortalClient
       // só o que a tela de login usa: ela é pública, e a página monta tudo com a chave de serviço (ver lib/auth/loginPublic.ts)
-      project={publicLoginProject(project, relayEnabled()) as any}
-      relay={relayEnabled()}
-      authConfig={publicLoginAuth(auth, relayEnabled())}
+      project={publicLoginProject(project, true) as any}
+      relay={true}
+      authConfig={publicLoginAuth(auth, true)}
       visualConfig={publicLoginVisual(visual)}
       locale={locale}
       workspaceSlug={workspace_slug}

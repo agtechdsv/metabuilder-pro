@@ -13,14 +13,6 @@ import { commandTopicFor, newReplyTopic, signCommand } from './commandSigning'
  * nas rotas que o usam.
  */
 
-/**
- * O relay é SEMPRE o caminho: o navegador nunca recebe o token do projeto; o servidor confere quem pede e envia o
- * comando assinado ao Agente. Não há mais chave para desligar.
- */
-export function relayEnabled(_env?: Record<string, string | undefined>): boolean {
-  return true
-}
-
 export interface TunnelTransport {
   /** envia um broadcast para o tópico */
   broadcast(topic: string, event: string, payload: any): Promise<void>

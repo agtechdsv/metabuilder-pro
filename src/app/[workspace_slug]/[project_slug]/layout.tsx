@@ -4,7 +4,6 @@ import { RuntimeLayoutClient } from '@/components/runtime/RuntimeLayoutClient'
 import { I18nProvider } from '@/i18n/I18nContext'
 import { Metadata } from 'next'
 import { clientSessionCookie, browserProject } from '@/lib/tunnel/runtimeServer'
-import { relayEnabled } from '@/lib/tunnel/server'
 import { signingEnabled } from '@/lib/tunnel/commandSigning'
 import { collectHelpCenter, withHelpCenterMenu } from '@/lib/helpText'
 import { projectHasApprovals } from '@/lib/approvalsFlag'
@@ -331,8 +330,8 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
     <I18nProvider initialLocale={locale as any}>
       <RuntimeLayoutClient
         project={{ ...browserProject(project), approvalsHref }}
-        relay={relayEnabled()}
-        privateTunnel={relayEnabled() && signingEnabled()}
+        relay={true}
+        privateTunnel={signingEnabled()}
         serverSession={!!sessionCookie}
         workspaceSlug={workspace_slug}
         projectSlug={project_slug}
