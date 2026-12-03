@@ -3730,7 +3730,7 @@
       "download_recipients_desc": "Escolha grupos de acesso (todos os usuários do grupo) ou usuários específicos. O arquivo só aparece na Central de Downloads deles, e eles precisam ter acesso a ela. Usuários cujo id não seja UUID não recebem.",
       "download_notify": "Avisar os destinatários por e-mail quando o arquivo chegar na Central de Downloads",
       "export_warn_approval": "Aguardar aprovação vai no app exportado (tela Minhas tarefas). Aprovar por perfil exige a opção Gestão de acesso na exportação; sem ela, só valem usuários específicos.",
-      "export_warn_download": "Download não funciona no app exportado: o fluxo para nesse passo."
+      "export_warn_download": "Download no app exportado precisa de login (tabela de usuários): o arquivo vai para a Central de Downloads de cada destinatário. Sem login, o fluxo para nesse passo."
     },
     "approval": {
       "panel_title": "Aguardar aprovação",

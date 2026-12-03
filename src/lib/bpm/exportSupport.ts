@@ -34,7 +34,7 @@ export function bpmExportSupport(nodes: any[] | null | undefined): ExportSupport
     // "Aguardar aprovação" vai no app exportado (Minhas tarefas no app). Aprovar por PERFIL precisa da opção Gestão de acesso na exportação
     // (é ela que diz quem é de cada perfil); só usuários específicos funcionam sem ela. Por isso o aviso só aparece quando o bloco escolhe perfis.
     if (node?.type === 'approval' && Object.values(node.data?.emailGroupsUsers || {}).some(v => v === 'all')) warnings.add('approval')
-    // "Download" só existe no Agente CLI (Central de Downloads): no app exportado o fluxo para nesse passo, com aviso
+    // "Download" no app exportado precisa de login (o dono do arquivo na Central é o e-mail do usuário): sem login o fluxo para nesse passo, com aviso
     if (node?.type === 'action' && node.data?.actionType === 'download') warnings.add('download')
     if (node?.type === 'action' && node.data?.actionType === 'email' && (node.data.emailRecipientType || 'system') === 'system') warnings.add('email_system_recipients')
   }

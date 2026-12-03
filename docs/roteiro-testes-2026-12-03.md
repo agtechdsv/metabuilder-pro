@@ -35,7 +35,7 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 12. **C3** "Parar se vazio" ligado e consulta sem linhas: o fluxo não segue (sem e-mail).
 13. **C4** Condição usando `nome.total` depois da consulta.
 14. **C5** Consulta antes de **Aguardar aprovação**: aprovar e conferir que o e-mail depois da aprovação ainda enxerga `{{nome.tabela}}`.
-15. **C6** Ação **Download** no app Java continua parando o fluxo com aviso na execução (esperado).
+15. **C6** Ação **Download** no app Java **sem login** continua parando o fluxo com aviso na execução (esperado); com login, ver a seção G.
 
 ## D. Java: anexos no e-mail
 16. **D1** E-mail com anexo **CSV**, **JSON** e **OFX** do resultado da consulta: abrir cada arquivo (CSV no Excel: acentos, `;` como separador, datas e números).
@@ -43,6 +43,15 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 
 ## E. Auditoria de dependências
 18. **E1** `npm audit --omit=dev` sem vulnerabilidades altas/críticas. Restam 4 só de desenvolvimento/teste (vitest 3 e `xlsx`, que agora está em devDependencies; o `xlsx` de produção é o do CLI, só escrita).
+
+## G. Ação Download nos apps exportados (Node e Java)
+19. **G1** App **Node** com login (PostgreSQL): fluxo Consultar dados → **Download** (xlsx) para um usuário e um grupo. Entrar como cada um, abrir **Downloads** no menu e baixar o arquivo; quem não foi escolhido não vê nada.
+20. **G2** Mesmo teste no Node com **Oracle**.
+21. **G3** App **Java** com login (PostgreSQL e Oracle): mesmo fluxo. Conferir que backend e frontend usam a **mesma pasta** (`EXPORT_DIR`; no docker-compose de produção é o volume `exports`).
+22. **G4** Os 5 formatos (xlsx, csv, pdf, json, ofx) abrem corretamente na Central, nos dois apps.
+23. **G5** E-mail com **anexo** no app Node (antes o anexo era descartado em silêncio): chega com o arquivo.
+24. **G6** App **sem login** com Download: o fluxo para com aviso; o menu não ganha o item Downloads.
+25. **G7** O arquivo vence após `EXPORT_RETENTION_HOURS` e some da Central.
 
 ## F. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
@@ -53,4 +62,5 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 ## O que NÃO foi testado (honestidade)
 - Nenhum destes itens rodou contra **banco real** nem no navegador: os testes automáticos usam banco de mentira e o Spring sem banco; o Maven compilou o backend Java e o motor passou nas fixtures (PG e Oracle) no JDK.
 - A transação do documento no Node só tem teste de geração (texto e sintaxe), não de execução com `pg`.
+- A Central do app exportado com os arquivos da ação Download rodando de verdade (nenhum app exportado foi executado); o Java só foi compilado (a gravação do arquivo e do .meta.json pelo serviço não tem teste de execução; o gerador de arquivos tem).
 - Envio real de e-mail com anexo (SMTP) e abertura dos arquivos num cliente de e-mail.
