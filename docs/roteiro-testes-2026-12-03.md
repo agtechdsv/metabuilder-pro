@@ -83,7 +83,20 @@ O app Node exportado deixou de depender da biblioteca `xlsx` (SheetJS, com alert
 38. **K2** Exportar de novo e conferir no `package.json` do app que **não** há mais `xlsx` e que `npm audit --omit=dev` não aponta o SheetJS.
 > O Agente (IDE) ainda usa `xlsx` na exportação de dados das telas (`export_handler.js`); fica para uma próxima etapa.
 
-## L. Já codado antes e ainda sem teste seu (resumo)
+## L. Painel e contador de processos em andamento (03/12/2026)
+Painel **somente leitura** das aprovações pendentes: em que **etapa** (o rótulo do bloco "Aguardar aprovação") cada processo está, quem está sendo esperado, quem pediu e **há quanto tempo**, com o **contador**. Mesma resposta no motor JavaScript e no Java (nova ação `approval_overview`, 2 cenários de conformidade PG e Oracle). **Quem vê é o dono quem decide**, por perfil, **padrão NEGADO**:
+- **Plataforma (Agente/runtime):** aba **"Processos em andamento"** em "Minhas tarefas"; o dono do projeto vê sempre; o usuário final só se o perfil estiver ligado na tela de Permissões do Studio (nova linha "Processos em andamento", interruptor como o de Automações; a linha aparece só em projeto com fluxo ativo de aprovação).
+- **App Node e app Java exportados:** nova tela **Processos em andamento** no menu (com contador), que entra na matriz de **Permissões de Telas** do app (padrão nenhum). **Só existe se o app tem gestão de acesso** (sem perfis não há quem decida).
+39. **L1** No Studio, abrir **Permissões** do projeto que tem aprovação: conferir a linha **Processos em andamento** (interruptor desligado para todos os perfis). Com ela desligada, entrar no app como usuário final desse perfil: a aba **não aparece** em Minhas tarefas.
+40. **L2** Ligar o interruptor de um perfil e entrar com um usuário dele: a aba **Processos em andamento** aparece com o **número** de processos; conferir os cartões **por etapa** (nome do bloco, fluxo, quantidade, "mais antigo") e a tabela (processo, etapa, aguardando quais perfis, quem pediu, parado há quanto tempo, prazo). Decidir uma aprovação em outra janela e clicar **Atualizar**: o contador e a lista diminuem.
+41. **L3** Entrar como **dono do projeto**: a aba aparece sem precisar ligar nada. Com o Agente desligado, a aba mostra o erro de sempre e o resto da tela segue funcionando.
+42. **L4** Conferir que o painel é **só leitura** (nenhum botão de aprovar, rejeitar ou cancelar) e que os textos aparecem em **português, inglês e espanhol** (troque o idioma).
+43. **L5** Exportar o app **Node** com gestão de acesso e aprovação: subir o app, conferir o item **Processos em andamento** no menu **somente** depois de liberar o perfil em **Gestão de Acesso > Permissões de Telas** (vale no próximo login), a tela com cartões e tabela, o contador no menu, e que um usuário **sem** a permissão, digitando o endereço, volta ao início.
+44. **L6** Repetir no app **Java** (frontend + backend): mesma tela, mesmo contador. Se um perfil que **você** já tinha desligado na plataforma estiver no app exportado, conferir que a escolha acompanhou a exportação.
+45. **L7** Oracle: repetir L2 em um projeto em Oracle (a consulta usa `FETCH FIRST`; só o motor foi conferido com o SQL do Oracle, em banco de mentira).
+> Limites desta entrega: a lista mostra até **500** processos (os mais antigos; o painel avisa quando há mais) e só cobre as **tarefas de aprovação pendentes** (o motor não registra o andamento de outros fluxos). Não há filtros, ordenação por coluna nem exportação. No app **Java** a permissão é conferida pelo **frontend** (como nas demais telas do app); a API do backend confia no JWT que o frontend assina.
+
+## M. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.
@@ -91,7 +104,7 @@ O app Node exportado deixou de depender da biblioteca `xlsx` (SheetJS, com alert
 
 ## O que NÃO foi testado (honestidade)
 - **Itens retidos junto do pedido (apps Node e Java):** só há desenho (`docs/bpm-itens-retidos-design.md`), aguardando suas respostas. Hoje, se o fluxo retém o pedido, os itens enviados no mesmo documento **não** ficam guardados.
-- **Painel e contador de processos em andamento:** não começou.
+- **Painel e contador de processos em andamento:** codado e testado só com fixtures, testes de geração e o Spring sem banco; **não** foi aberto no navegador, nem rodou em app exportado, nem com banco real (itens L1 a L7).
 - Nenhum destes itens rodou contra **banco real** nem no navegador: os testes automáticos usam banco de mentira e o Spring sem banco; o Maven compilou o backend Java e o motor passou nas fixtures (PG e Oracle) no JDK.
 - A transação do documento no Node só tem teste de geração (texto e sintaxe), não de execução com `pg`.
 - A Central do app exportado com os arquivos da ação Download rodando de verdade (nenhum app exportado foi executado); o Java só foi compilado (a gravação do arquivo e do .meta.json pelo serviço não tem teste de execução; o gerador de arquivos tem).

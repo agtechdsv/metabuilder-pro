@@ -1797,6 +1797,7 @@ class BpmCore {
       case 'approval_decide': return await this.decideApproval({ ...(data || {}), actor: a })
       case 'approval_history': return await this.approvalHistory(data || {})
       case 'approval_admin_list': return await this.adminListApprovals(data || {})
+      case 'approval_overview': return await this.approvalOverview(data || {})
       case 'approval_locks': return await hold.listLocks(this, data || {}, a)
       case 'approval_cancel': return await this.cancelApproval(data || {}, a)
       default: throw new Error('Ação de aprovação desconhecida.')
@@ -1835,6 +1836,40 @@ class BpmCore {
       if (countOnly) return { count: out.length }
       return { tasks: out }
     }, countOnly ? { count: 0 } : { tasks: [] })
+  }
+
+  /**
+   * Painel de processos em andamento (SOMENTE LEITURA): as tarefas de aprovação pendentes, em que etapa (bloco "Aguardar aprovação" do fluxo)
+   * estão e desde quando. Quem pode ver é decidido por quem chama (servidor da plataforma, app Node ou controlador Java), não por aqui.
+   * `countOnly` devolve só a quantidade (o contador). Mais antigas primeiro; até 500 tarefas (`truncated` avisa quando há mais).
+   */
+  async approvalOverview({ countOnly }) {
+    return await this.approvalRead(async () => {
+      const rows = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at ASC ${this.limitSql(501)}`)
+      const truncated = rows.length > 500
+      const list = rows.slice(0, 500)
+      if (countOnly) return { count: list.length, truncated }
+      const tasks = []
+      const byStage = new Map()
+      for (const r of list) {
+        const t = await this.normRow(r)
+        const flow = (this.workflows || []).find(w => w.id === t.workflow_id)
+        const node = flow && flow.flow_data && Array.isArray(flow.flow_data.nodes) ? flow.flow_data.nodes.find(n => n.id === t.node_id && n.type === 'approval') : null
+        const label = node && node.data && typeof node.data.label === 'string' ? node.data.label.trim() : ''
+        const stage = label || 'Aprovação'
+        const assignees = parseJson(t.assignees, {})
+        tasks.push({
+          id: t.id, title: t.title, workflow: t.workflow_name || '', stage, table: t.table_name, recordPk: t.record_pk,
+          requestedBy: t.requested_by_name || t.requested_by || '', createdAt: t.created_at, dueAt: t.due_at || null,
+          waitingGroups: (assignees.groups || []).map(String).slice(0, 20), waitingUsers: (assignees.users || []).length,
+        })
+        const key = `${t.workflow_name || ''}\u0001${stage}`
+        const cur = byStage.get(key)
+        if (cur) cur.count += 1
+        else byStage.set(key, { workflow: t.workflow_name || '', stage, count: 1, oldestAt: t.created_at })
+      }
+      return { count: tasks.length, truncated, stages: [...byStage.values()].sort((a, b) => b.count - a.count || String(a.oldestAt).localeCompare(String(b.oldestAt))), tasks }
+    }, countOnly ? { count: 0, truncated: false } : { count: 0, truncated: false, stages: [], tasks: [] })
   }
 
   async approvalHistory({ table, pk }) {

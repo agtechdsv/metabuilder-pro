@@ -279,6 +279,35 @@ describe('aprovação: listas, histórico e cancelamento', () => {
     expect((await c.approvalOp('approval_list', { view: 'requested' }, solic)).tasks).toHaveLength(2)
   })
 
+  it('painel de processos em andamento: só pendentes, a etapa vem do rótulo do bloco, mais antigos primeiro e o contador só a quantidade', async () => {
+    const s = setup({ nodes: NODES({ label: 'Gerência' }) })
+    await s.c.processEvent('pedidos', 'INSERT', { id: 7, valor: 500 }, null, solic)
+    await s.c.processEvent('pedidos', 'INSERT', { id: 8, valor: 600 }, null, solic)
+    s.db.tasks[0].created_at = '2026-01-01T00:00:00.000Z'
+    s.db.tasks[1].created_at = '2026-02-01T00:00:00.000Z'
+    const o = await s.c.approvalOp('approval_overview', {}, gerente)
+    expect(o.count).toBe(2)
+    expect(o.truncated).toBe(false)
+    expect(o.stages).toEqual([{ workflow: 'Aprovar pedido', stage: 'Gerência', count: 2, oldestAt: '2026-01-01T00:00:00.000Z' }])
+    expect(o.tasks.map((t: any) => t.title)).toEqual(['Pedido 7 de 500', 'Pedido 8 de 600'])
+    expect(o.tasks[0]).toMatchObject({ stage: 'Gerência', table: 'pedidos', waitingGroups: ['Gerente'], waitingUsers: 0, requestedBy: 'Ana' })
+    expect(o.tasks[0].record).toBeUndefined() // o painel não leva o registro
+    expect(await s.c.approvalOp('approval_overview', { countOnly: true }, gerente)).toEqual({ count: 2, truncated: false })
+    // decidida deixa de estar em andamento
+    await s.c.decideApproval({ taskId: s.db.tasks[0].id, decision: 'approved', actor: gerente })
+    expect((await s.c.approvalOp('approval_overview', { countOnly: true }, gerente)).count).toBe(1)
+  })
+
+  it('painel de processos: bloco sem rótulo vira "Aprovação"; sem as tabelas devolve vazio, sem criar nada', async () => {
+    const s = setup()
+    await s.c.processEvent('pedidos', 'INSERT', { id: 7, valor: 500 }, null, solic)
+    expect((await s.c.approvalOp('approval_overview', {}, gerente)).stages[0]).toMatchObject({ stage: 'Aprovação', count: 1 })
+    const ports = { db: { dialect: 'postgres', query: async (sql: string) => { if (/mb_approval/.test(sql)) { const e: any = new Error('relation "mb_approval_tasks" does not exist'); e.code = '42P01'; throw e } return [] } }, models: { tableOf: async () => 'pedidos' }, features: { approvals: true }, verbose: false }
+    const vazio = new BpmCore(ports)
+    expect(await vazio.approvalOp('approval_overview', {}, null)).toEqual({ count: 0, truncated: false, stages: [], tasks: [] })
+    expect(await vazio.approvalOp('approval_overview', { countOnly: true }, null)).toEqual({ count: 0, truncated: false })
+  })
+
   it('o detalhe leva o registro inteiro, mas só para quem pode ver a tarefa', async () => {
     const { c, db } = await two()
     const ok = await c.approvalOp('approval_list', { taskId: db.tasks[0].id }, gerente)

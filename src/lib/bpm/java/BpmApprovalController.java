@@ -90,6 +90,17 @@ public class BpmApprovalController {
         return run(request, "approval_list", d);
     }
 
+    /**
+     * Painel de processos em andamento (SOMENTE LEITURA): as aprovações pendentes, em que etapa estão e desde quando. Quem pode ver é decidido pelo
+     * frontend (permissão do perfil na tela Permissões, padrão negado); aqui vale só o JWT do usuário, como nas demais telas do app.
+     */
+    @PostMapping("/overview")
+    public ResponseEntity<?> overview(HttpServletRequest request, @RequestBody(required = false) JsonNode body) {
+        Map<String, Object> d = new LinkedHashMap<>();
+        if (body != null && body.path("countOnly").asBoolean(false)) d.put("countOnly", true);
+        return run(request, "approval_overview", d);
+    }
+
     @PostMapping("/decide")
     public ResponseEntity<?> decide(HttpServletRequest request, @RequestBody JsonNode body) {
         String taskId = text(body, "taskId");

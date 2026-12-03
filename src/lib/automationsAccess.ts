@@ -64,6 +64,29 @@ export async function endUserMayEditAutomations(
   supabase: Pick<SupabaseClient, 'from'>,
   args: { projectId: string; session: { sub: string; row?: Record<string, unknown> } | null | undefined },
 ): Promise<boolean> {
+  return sessionHasViewRead(supabase, args, 'automations')
+}
+
+/** Tela de sistema "Processos em andamento" (painel somente leitura das aprovações pendentes): o dono liga por perfil na matriz de permissões. */
+export const PROCESSES_VIEW_SLUG = 'processes'
+
+/**
+ * VER o painel de processos em andamento como usuário final: o interruptor do perfil na matriz (tela "processes"), PADRÃO NEGADO,
+ * conferido com a sessão assinada (projeto sem login configurado e visitante anônimo nunca veem; só o membro do projeto, à parte).
+ */
+export async function endUserMayViewProcesses(
+  supabase: Pick<SupabaseClient, 'from'>,
+  args: { projectId: string; session: { sub: string; row?: Record<string, unknown> } | null | undefined },
+): Promise<boolean> {
+  return sessionHasViewRead(supabase, args, PROCESSES_VIEW_SLUG)
+}
+
+/** Algum perfil do usuário (da sessão assinada) tem "pode ler" explícito na tela de sistema `slug`? Falhou ao ler: nega. */
+async function sessionHasViewRead(
+  supabase: Pick<SupabaseClient, 'from'>,
+  args: { projectId: string; session: { sub: string; row?: Record<string, unknown> } | null | undefined },
+  slug: string,
+): Promise<boolean> {
   try {
     const session = args.session
     if (!session || !session.sub || String(session.sub).startsWith('anon:')) return false
@@ -80,7 +103,7 @@ export async function endUserMayEditAutomations(
     for (const l of ((links as any[]) || [])) if (l?.role_id) roleIds.add(String(l.role_id))
     if (roleIds.size === 0) return false
 
-    const { data: view } = await supabase.from('ui_views').select('id').eq('project_id', args.projectId).eq('slug', 'automations').maybeSingle()
+    const { data: view } = await supabase.from('ui_views').select('id').eq('project_id', args.projectId).eq('slug', slug).maybeSingle()
     if (!view) return false
     const { data: allowed } = await supabase
       .from('project_role_permissions')

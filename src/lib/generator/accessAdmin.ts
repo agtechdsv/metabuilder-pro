@@ -14,6 +14,9 @@ export const ACCESS_SLUGS = {
   permissions: 'acesso-permissoes',
 } as const
 
+/** Painel "Processos em andamento" no app exportado: tela com permissão por perfil, padrão NEGADO (no MetaBuilder é a tela de sistema "processes"). */
+export const PROCESSES_EXPORT_SLUG = 'processos-andamento'
+
 const ADMIN_NAME = /admin/i
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase()
@@ -130,11 +133,13 @@ export function buildAccessAdmin(args: {
   const slugOfView = new Map<string, string>(rawViews.map((v: any) => [String(v.id), String(v.slug)]))
   const permissions: AccessAdminConfig['seed']['permissions'] = []
   for (const p of Array.isArray(raw?.permissions) ? raw.permissions : []) {
-    const slug = slugOfView.get(String(p.view_id))
-    if (!slug) continue
+    const platformSlug = slugOfView.get(String(p.view_id))
+    if (!platformSlug) continue
+    // a escolha do dono para "Processos em andamento" acompanha a exportação (a tela só existe no app quando há aprovação; sobra uma linha inofensiva)
+    const slug = platformSlug === 'processes' ? PROCESSES_EXPORT_SLUG : platformSlug
     const v = views.find(x => x.slug === slug)
-    if (!v) continue
-    const level: AccessLevel = accessLevelOf(p, { defaultDeny: slug === 'automations' })
+    if (!v && slug !== PROCESSES_EXPORT_SLUG) continue
+    const level: AccessLevel = accessLevelOf(p, { defaultDeny: platformSlug === 'automations' || platformSlug === 'processes' })
     if (level === 'write') continue // é o padrão das telas normais: sem linha
     permissions.push({ roleId: String(p.role_id), viewSlug: slug, level })
   }

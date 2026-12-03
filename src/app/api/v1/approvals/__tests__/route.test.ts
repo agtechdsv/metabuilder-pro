@@ -5,6 +5,7 @@ const tunnelCall = vi.fn()
 const getToken = vi.fn()
 const groups = vi.fn()
 const tableAccess = vi.fn()
+const mayView = vi.fn()
 
 const authorizeMember = vi.fn()
 vi.mock('@/lib/tunnel/authorize', () => ({
@@ -14,8 +15,10 @@ vi.mock('@/lib/tunnel/authorize', () => ({
 vi.mock('@/lib/tunnel/server', () => ({
   getProjectSecretToken: (...a: any[]) => getToken(...a),
   tunnelCall: (...a: any[]) => tunnelCall(...a),
+  serviceClient: () => ({}),
   TunnelTimeoutError: class TunnelTimeoutError extends Error {},
 }))
+vi.mock('@/lib/automationsAccess', () => ({ endUserMayViewProcesses: (...a: any[]) => mayView(...a) }))
 vi.mock('@/lib/rowPolicy/server', () => ({
   groupNamesForSession: (...a: any[]) => groups(...a),
   loadTableAccess: (...a: any[]) => tableAccess(...a),
@@ -29,7 +32,8 @@ const call = (body: any) => POST(new Request('http://x/api/v1/approvals', { meth
 const gerente = { kind: 'end_user', session: { pid: PID, sub: '20', name: 'Gil' } }
 
 beforeEach(() => {
-  for (const m of [authorize, tunnelCall, getToken, groups, tableAccess, authorizeMember]) m.mockReset()
+  for (const m of [authorize, tunnelCall, getToken, groups, tableAccess, authorizeMember, mayView]) m.mockReset()
+  mayView.mockResolvedValue(false)
   authorizeMember.mockResolvedValue(null)
   getToken.mockResolvedValue('token-real')
   groups.mockResolvedValue(['Gerente'])
@@ -130,5 +134,51 @@ describe('POST /api/v1/approvals', () => {
     authorize.mockResolvedValue(gerente)
     getToken.mockResolvedValue(null)
     expect((await call({ projectId: PID, op: 'list' })).status).toBe(502)
+  })
+})
+
+describe('POST /api/v1/approvals — painel de processos em andamento (overview)', () => {
+  it('usuário final sem a permissão do perfil: 403, sem tocar no túnel (padrão negado)', async () => {
+    authorize.mockResolvedValue(gerente)
+    const res = await call({ projectId: PID, op: 'overview' })
+    expect(res.status).toBe(403)
+    expect(tunnelCall).not.toHaveBeenCalled()
+    expect(mayView).toHaveBeenCalledWith(expect.anything(), { projectId: PID, session: gerente.session })
+  })
+
+  it('usuário final com o perfil liberado na matriz: lê; o ator vem da sessão', async () => {
+    authorize.mockResolvedValue(gerente)
+    mayView.mockResolvedValue(true)
+    tunnelCall.mockResolvedValue({ success: true, data: [{ count: 2, truncated: false, stages: [], tasks: [] }] })
+    const res = await call({ projectId: PID, op: 'overview' })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.count).toBe(2)
+    expect(tunnelCall.mock.calls[0][2]).toMatchObject({ action: 'approval_overview', data: {}, actor: { id: '20' } })
+  })
+
+  it('o contador pede só a quantidade, com o prazo curto', async () => {
+    authorize.mockResolvedValue(gerente)
+    mayView.mockResolvedValue(true)
+    await call({ projectId: PID, op: 'overview', countOnly: true })
+    expect(tunnelCall.mock.calls[0][2]).toMatchObject({ action: 'approval_overview', data: { countOnly: true } })
+    expect(tunnelCall.mock.calls[0][3].timeoutMs).toBe(8000)
+  })
+
+  it('o dono do projeto vê sempre (sem consultar a matriz); o dono que entrou como usuário final também', async () => {
+    authorize.mockResolvedValue({ kind: 'member', userId: 'u1' })
+    expect((await call({ projectId: PID, op: 'overview' })).status).toBe(200)
+    expect(mayView).not.toHaveBeenCalled()
+    tunnelCall.mockClear()
+    authorize.mockResolvedValue(gerente)
+    authorizeMember.mockResolvedValue({ kind: 'member', userId: 'u1' })
+    expect((await call({ projectId: PID, op: 'overview' })).status).toBe(200)
+    expect(tunnelCall.mock.calls[0][2]).toMatchObject({ actor: { id: 'member:u1' } })
+    expect(mayView).not.toHaveBeenCalled()
+  })
+
+  it('sem sessão: 401', async () => {
+    authorize.mockResolvedValue(null)
+    expect((await call({ projectId: PID, op: 'overview' })).status).toBe(401)
+    expect(tunnelCall).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,6 @@
 import type { AppAST, BpmExport, NavigationItem } from '../ast'
+import { PROCESSES_EXPORT_SLUG } from '../accessAdmin'
+import { getAccessDictionary } from '../accessI18n'
 
 /**
  * "Aguardar aprovação" no app Node exportado (docs/bpm-plano-evolucao.md, item 3.2).
@@ -14,6 +16,7 @@ import type { AppAST, BpmExport, NavigationItem } from '../ast'
  */
 
 export const APPROVALS_SLUG = 'minhas-tarefas'
+export const PROCESSES_SLUG = PROCESSES_EXPORT_SLUG
 export const APPROVAL_TABLES = ['mb_approval_tasks', 'mb_approval_history']
 
 /** Algum fluxo do app tem o bloco "Aguardar aprovação"? */
@@ -112,8 +115,17 @@ export function approvalAuthConfig(ast: AppAST): Record<string, any> | null {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Acrescenta o item Minhas tarefas ao menu (antes de gerar o menu). Sem menu definido, parte das telas do projeto. */
+/**
+ * O painel "Processos em andamento" existe quando as aprovações estão ligadas E o app tem gestão de acesso: quem vê é decidido por perfil na tela
+ * de Permissões (padrão NEGADO). Sem gestão de acesso não há perfis para decidir, então o painel não é gerado.
+ */
+export function processesPanelEnabledFor(ast: AppAST): boolean {
+  return approvalsEnabledFor(ast) && !!ast.accessAdmin
+}
+
 export function addApprovalsNavigation(ast: AppAST): void {
   if (!approvalsEnabledFor(ast)) return
+  addProcessesPanel(ast)
   const has = (items: NavigationItem[]): boolean => items.some(i => i.id === APPROVALS_SLUG || (i.children ? has(i.children) : false))
   if (has(ast.navigation)) return
   const item: NavigationItem = { id: APPROVALS_SLUG, label: 'Minhas tarefas', icon: 'ClipboardCheck', type: 'view', target: APPROVALS_SLUG }
@@ -122,6 +134,18 @@ export function addApprovalsNavigation(ast: AppAST): void {
     ast.navigation = ast.routes.map(r => ({ id: r.viewSlug, label: r.title, icon: r.icon || 'Layout', type: 'view' as const, target: r.viewSlug }))
   }
   ast.navigation = [...ast.navigation, item]
+}
+
+/** Põe o painel de processos na matriz de permissões (padrão negado) e no menu. Chamado antes de gerar a gestão de acesso e o menu. */
+function addProcessesPanel(ast: AppAST): void {
+  if (!processesPanelEnabledFor(ast)) return
+  const title = getAccessDictionary(ast.targetLanguage).processes_title
+  const a = ast.accessAdmin!
+  if (!a.views.some(v => v.slug === PROCESSES_SLUG)) a.views = [...a.views, { slug: PROCESSES_SLUG, title, path: '/' + PROCESSES_SLUG, table: null, denyByDefault: true }]
+  const has = (items: NavigationItem[]): boolean => items.some(i => i.id === PROCESSES_SLUG || (i.children ? has(i.children) : false))
+  if (has(ast.navigation)) return
+  if (ast.navigation.length === 0) ast.navigation = ast.routes.map(r => ({ id: r.viewSlug, label: r.title, icon: r.icon || 'Layout', type: 'view' as const, target: r.viewSlug }))
+  ast.navigation = [...ast.navigation, { id: PROCESSES_SLUG, label: title, icon: 'Workflow', type: 'view', target: PROCESSES_SLUG }]
 }
 
 /** Bolinha com a quantidade de tarefas pendentes no item do menu. Só mexe no menu quando as âncoras existem (senão, sem bolinha, nunca quebrado). */
@@ -134,13 +158,17 @@ export function patchApprovalsSidebar(ast: AppAST, files: Map<string, string>): 
   const stateAnchor = '  const visibleItems = filterNav(navItems)\n'
   const labelAnchor = '        {!isCollapsed && <span className="text-sm font-bold truncate">{item.label}</span>}\n'
   if (![importAnchor, stateAnchor, labelAnchor].every(a => src!.split(a).length === 2)) return
-  src = src.replace(importAnchor, () => importAnchor + "import { countApprovals } from '@/app/actions/approvals'\n")
+  // o painel de processos (só com gestão de acesso) ganha o próprio contador; quem não tem permissão recebe 0 (a ação confere no servidor)
+  const withProcesses = processesPanelEnabledFor(ast)
+  src = src.replace(importAnchor, () => importAnchor + "import { countApprovals" + (withProcesses ? ', countProcesses' : '') + " } from '@/app/actions/approvals'\n")
   src = src.replace(stateAnchor, () => stateAnchor + `
   // Minhas tarefas: quantas aprovações aguardam a decisão de quem está logado (atualiza a cada minuto e ao trocar de tela)
   const [pendingApprovals, setPendingApprovals] = useState(0)
-  useEffect(() => {
+${withProcesses ? '  const [processCount, setProcessCount] = useState(0)\n' : ''}  useEffect(() => {
     let alive = true
-    const load = () => countApprovals().then(n => { if (alive) setPendingApprovals(n) }).catch(() => {})
+    const load = () => {
+      countApprovals().then(n => { if (alive) setPendingApprovals(n) }).catch(() => {})
+${withProcesses ? '      countProcesses().then(n => { if (alive) setProcessCount(n) }).catch(() => {})\n' : ''}    }
     load()
     const timer = setInterval(load, 60000)
     return () => { alive = false; clearInterval(timer) }
@@ -151,7 +179,12 @@ export function patchApprovalsSidebar(ast: AppAST, files: Map<string, string>): 
             ? <span className="absolute top-2 right-4 w-2.5 h-2.5 rounded-full bg-red-500" />
             : <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center">{pendingApprovals > 99 ? '99+' : pendingApprovals}</span>
         )}
-`)
+` + (withProcesses ? `        {item.id === '${PROCESSES_SLUG}' && processCount > 0 && (
+          isCollapsed
+            ? <span className="absolute top-2 right-4 w-2.5 h-2.5 rounded-full bg-violet-500" />
+            : <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-violet-600 text-white text-[10px] font-black flex items-center justify-center">{processCount > 99 ? '99+' : processCount}</span>
+        )}
+` : ''))
   files.set(path, src)
 }
 
@@ -276,7 +309,11 @@ export function generateApprovalsScreens(files: Map<string, string>): void {
 
 export function generateApprovalsLayer(ast: AppAST, files: Map<string, string>): void {
   if (!approvalsEnabledFor(ast)) return
-  files.set('app/actions/approvals.ts', APPROVALS_ACTIONS)
+  files.set('app/actions/approvals.ts', withProcessesActions(ast, APPROVALS_ACTIONS, "import { approvalActor, getBpm } from '@/lib/bpm/runtime'\n", {
+    list: "    return { ok: true, data: await getBpm().approvalOp('approval_overview', {}, await needActor()) }",
+    count: "    const r: any = await getBpm().approvalOp('approval_overview', { countOnly: true }, await needActor())\n    return Number(r && r.count) || 0",
+  }))
+  generateProcessesPanel(ast, files)
   files.set(`app/(protected)/${APPROVALS_SLUG}/page.tsx`, TASKS_PAGE)
   files.set(`app/(protected)/${APPROVALS_SLUG}/TasksClient.tsx`, TASKS_CLIENT)
 }
@@ -757,6 +794,204 @@ export default function TasksClient() {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+`
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Painel "Processos em andamento" (somente leitura)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Painel de processos em andamento: as aprovações pendentes, em que etapa (bloco "Aguardar aprovação") estão e há quanto tempo, com o contador.
+ * SOMENTE LEITURA. Quem vê é decidido por perfil na tela de Permissões do app (padrão NEGADO): a ação confere a sessão no servidor antes de ler.
+ * No app Java o frontend confere o perfil; o backend só confia no JWT que o frontend assina (como nas demais telas do app).
+ */
+export function generateProcessesPanel(ast: AppAST, files: Map<string, string>): void {
+  if (!processesPanelEnabledFor(ast)) return
+  files.set('lib/processes-access.ts', PROCESSES_ACCESS)
+  files.set(`app/(protected)/${PROCESSES_SLUG}/page.tsx`, PROCESSES_PAGE)
+  files.set(`app/(protected)/${PROCESSES_SLUG}/ProcessesClient.tsx`, PROCESSES_CLIENT)
+}
+
+/** Acrescenta ao arquivo de ações os trechos do painel (import no topo e funções no fim). `impl` é a chamada que lê os dados. */
+export function withProcessesActions(ast: AppAST, actionsSrc: string, importAfter: string, impl: { list: string; count: string }): string {
+  if (!processesPanelEnabledFor(ast)) return actionsSrc
+  const idx = actionsSrc.indexOf(importAfter)
+  if (idx < 0) return actionsSrc
+  const at = idx + importAfter.length
+  const withImport = actionsSrc.slice(0, at) + "import { mayViewProcesses } from '@/lib/processes-access'\n" + actionsSrc.slice(at)
+  return withImport + `
+/** Painel de processos em andamento (somente leitura): só quem tem a tela liberada na tela de Permissões. */
+export async function listProcesses(): Promise<Result<any>> {
+  try {
+    if (!(await mayViewProcesses())) return { ok: false, error: 'Você não tem permissão para ver os processos em andamento.' }
+${impl.list}
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? String(e.message) : 'Não foi possível concluir.' }
+  }
+}
+
+/** Só a quantidade de processos em andamento (o contador). Nunca lança: sem permissão, sem sessão ou sem tabelas, zero. */
+export async function countProcesses(): Promise<number> {
+  try {
+    if (!(await mayViewProcesses())) return 0
+${impl.count}
+  } catch {
+    return 0
+  }
+}
+`
+}
+
+const PROCESSES_ACCESS = `// ARQUIVO GERADO pelo MetaBuilder — quem pode ver o painel Processos em andamento (somente leitura).
+// A permissão é da tela na gestão de acesso do app: nenhum perfil vê enquanto não for liberado em Permissões de Telas.
+import { getSessionUser } from '@/lib/session-server'
+
+export const PROCESSES_SLUG = '${PROCESSES_SLUG}'
+
+/** O perfil do usuário logado tem a tela liberada (leitura ou escrita)? Sem sessão ou sem permissões carregadas na sessão: não. */
+export async function mayViewProcesses(): Promise<boolean> {
+  const user: any = await getSessionUser()
+  if (!user || !user.acc) return false
+  return !(user.acc.no || []).includes(PROCESSES_SLUG)
+}
+`
+
+const PROCESSES_PAGE = `// ARQUIVO GERADO pelo MetaBuilder — Processos em andamento (aprovações pendentes, somente leitura).
+import { redirect } from 'next/navigation'
+import { mayViewProcesses } from '@/lib/processes-access'
+import ProcessesClient from './ProcessesClient'
+
+export const dynamic = 'force-dynamic'
+
+export default async function ProcessosEmAndamentoPage() {
+  if (!(await mayViewProcesses())) redirect('/')
+  return <ProcessesClient />
+}
+`
+
+const PROCESSES_CLIENT = `'use client'
+// ARQUIVO GERADO pelo MetaBuilder — Processos em andamento: as aprovações pendentes, em que etapa estão e há quanto tempo. Somente leitura.
+import { useCallback, useEffect, useState } from 'react'
+import { listProcesses } from '@/app/actions/approvals'
+
+function when(v: any): string {
+  if (!v) return ''
+  const d = new Date(v)
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR')
+}
+
+/** Há quanto tempo (texto curto): minutos, horas ou dias. */
+function since(v: any): string {
+  const d = new Date(v)
+  if (!v || isNaN(d.getTime())) return ''
+  const min = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000))
+  if (min < 60) return min + ' min'
+  const h = Math.round(min / 60)
+  if (h < 48) return h + ' h'
+  return Math.round(h / 24) + ' dias'
+}
+
+export default function ProcessesClient() {
+  const [data, setData] = useState<any | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    const r = await listProcesses()
+    if (r.ok) setData(r.data)
+    else { setData(null); setError(r.error) }
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const tasks: any[] = (data && data.tasks) || []
+  const stages: any[] = (data && data.stages) || []
+
+  return (
+    <div className="p-6 md:p-10 max-w-6xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black text-neutral-900 dark:text-white flex items-center gap-3">
+            Processos em andamento
+            {data && data.count > 0 && <span className="min-w-7 h-7 px-2 rounded-full bg-violet-600 text-white text-sm font-black flex items-center justify-center">{data.count}</span>}
+          </h1>
+          <p className="text-sm text-neutral-500 mt-1">Aprovações pendentes: em que etapa estão e há quanto tempo. Somente leitura.</p>
+        </div>
+        <button onClick={load} disabled={loading} className="px-4 py-2 rounded-xl text-sm font-bold bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50">Atualizar</button>
+      </div>
+
+      {error && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm px-4 py-3">{error}</div>}
+
+      {loading ? (
+        <div className="text-sm text-neutral-500 py-10 text-center">Carregando...</div>
+      ) : !error && tasks.length === 0 ? (
+        <div className="text-sm text-neutral-500 py-10 text-center rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700">Nenhum processo em andamento.</div>
+      ) : !error && (
+        <>
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-3">Por etapa</div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {stages.map((s, i) => (
+                <div key={i} className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-bold text-neutral-900 dark:text-white truncate">{s.stage}</div>
+                      <div className="text-xs text-neutral-500 truncate">{s.workflow || '—'}</div>
+                    </div>
+                    <span className="min-w-7 h-7 px-2 rounded-full bg-violet-600 text-white text-xs font-black flex items-center justify-center shrink-0">{s.count}</span>
+                  </div>
+                  <div className="text-xs text-neutral-500 mt-3" title={when(s.oldestAt)}>Mais antigo: há {since(s.oldestAt)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-3">Todos os processos</div>
+            <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-neutral-100 dark:border-neutral-800 text-[10px] font-black uppercase tracking-widest text-neutral-400">
+                    <th className="px-4 py-3">Processo</th>
+                    <th className="px-4 py-3">Etapa</th>
+                    <th className="px-4 py-3">Aguardando</th>
+                    <th className="px-4 py-3">Pedido por</th>
+                    <th className="px-4 py-3">Parado há</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {tasks.map(t => {
+                    const waiting = (t.waitingGroups || []).concat(t.waitingUsers > 0 ? [t.waitingUsers + ' usuário(s)'] : [])
+                    const late = t.dueAt && new Date(t.dueAt).getTime() < Date.now()
+                    return (
+                      <tr key={t.id}>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-neutral-900 dark:text-white">{t.title}</div>
+                          <div className="text-[11px] text-neutral-500">{t.workflow || '—'}{t.table ? ' · ' + t.table : ''}</div>
+                        </td>
+                        <td className="px-4 py-3 text-neutral-700 dark:text-neutral-200">{t.stage}</td>
+                        <td className="px-4 py-3 text-neutral-600 dark:text-neutral-300">{waiting.join(', ') || '—'}</td>
+                        <td className="px-4 py-3 text-neutral-600 dark:text-neutral-300">{t.requestedBy || '—'}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span title={when(t.createdAt)} className="text-neutral-700 dark:text-neutral-200">{since(t.createdAt)}</span>
+                          {t.dueAt && <div className={'font-semibold ' + (late ? 'text-red-600' : 'text-amber-600')} title={when(t.dueAt)}>Prazo: {when(t.dueAt)}</div>}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {data && data.truncated && <div className="mt-2 text-[11px] text-neutral-400">Mostrando os 500 processos mais antigos.</div>}
+          </div>
+        </>
       )}
     </div>
   )

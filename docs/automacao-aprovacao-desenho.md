@@ -63,6 +63,7 @@ Ações novas do CLI e sua classe:
 | `approval_decide` | livre p/ usuário final | Quem decide vem de `actor`, nunca do corpo. O CLI confere que o ator é o aprovador (pessoa) ou tem o perfil. |
 | `approval_history` (por registro) | livre p/ usuário final | Só se o ator pode ver o registro (regras por linha já existentes em `access`). |
 | `approval_admin_list` (todas as tarefas) | só desenvolvedor | Para o Studio. |
+| `approval_overview` (painel de processos em andamento, somente leitura) | só servidor | O servidor confere antes: dono do projeto, ou perfil ligado na matriz (tela "processes", padrão negado). |
 | `approval_cancel` | só desenvolvedor | Cancelar tarefa travada. |
 
 - **Perfis do ator:** o servidor resolve os perfis da sessão (`loadAccessContext`) e os envia **assinados** no comando, junto de `actor` (campo novo `actor.roles`, descartado se vier do navegador, como `access` hoje). O CLI nunca confia em perfil enviado pelo navegador.

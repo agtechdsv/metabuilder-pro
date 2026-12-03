@@ -2678,6 +2678,7 @@ public class BpmEngine {
             case "approval_decide": return decideApproval(String.valueOf(d.get("taskId")), String.valueOf(d.get("decision")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a, Boolean.TRUE.equals(d.get("confirmConflict")));
             case "approval_history": return approvalHistory(d.get("table") == null ? null : String.valueOf(d.get("table")), d.get("pk") == null ? null : String.valueOf(d.get("pk")));
             case "approval_admin_list": return adminListApprovals(d.get("status") == null ? null : String.valueOf(d.get("status")));
+            case "approval_overview": return approvalOverview(Boolean.TRUE.equals(d.get("countOnly")));
             case "approval_cancel": return cancelApproval(String.valueOf(d.get("taskId")), a);
             case "approval_locks": return hold.listLocks(d, a);
             default: throw new IllegalArgumentException("Ação de aprovação desconhecida.");
@@ -2756,6 +2757,85 @@ public class BpmEngine {
             }
             return mapOf("events", events);
         }, mapOf("events", new ArrayList<>()));
+    }
+
+    /**
+     * Painel de processos em andamento (SOMENTE LEITURA): as tarefas de aprovação pendentes, em que etapa (bloco "Aguardar aprovação" do fluxo)
+     * estão e desde quando. Quem pode ver é decidido por quem chama (o controlador), não por aqui. Mesma resposta do núcleo JS (approvalOverview).
+     */
+    protected Map<String, Object> approvalOverview(boolean countOnly) throws Exception {
+        Map<String, Object> empty = new LinkedHashMap<>();
+        empty.put("count", 0);
+        empty.put("truncated", false);
+        if (!countOnly) { empty.put("stages", new ArrayList<>()); empty.put("tasks", new ArrayList<>()); }
+        return approvalRead(() -> {
+            List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at ASC " + limitSql(501), new ArrayList<>());
+            boolean truncated = rows.size() > 500;
+            List<Map<String, Object>> list = truncated ? rows.subList(0, 500) : rows;
+            Map<String, Object> res = new LinkedHashMap<>();
+            if (countOnly) {
+                res.put("count", list.size());
+                res.put("truncated", truncated);
+                return res;
+            }
+            List<Object> tasks = new ArrayList<>();
+            Map<String, Map<String, Object>> byStage = new LinkedHashMap<>();
+            for (Map<String, Object> r : list) {
+                Map<String, Object> t = normRow(r);
+                Flow flow = null;
+                for (Flow f : workflows) if (f.id.equals(String.valueOf(t.get("workflow_id")))) flow = f;
+                String label = "";
+                if (flow != null && arr(flow.data, "nodes") != null) {
+                    for (JsonNode n : arr(flow.data, "nodes")) {
+                        if (String.valueOf(t.get("node_id")).equals(str(n, "id")) && "approval".equals(str(n, "type"))) {
+                            String l = str(n.get("data"), "label");
+                            label = l == null ? "" : l.trim();
+                        }
+                    }
+                }
+                String stage = label.isEmpty() ? "Aprovação" : label;
+                String wf = t.get("workflow_name") == null ? "" : String.valueOf(t.get("workflow_name"));
+                Map<String, Object> assignees = parseJsonMap(t.get("assignees"));
+                List<Object> groups = new ArrayList<>();
+                Object g = assignees.get("groups");
+                if (g instanceof List<?> gl) for (Object x : gl) if (groups.size() < 20) groups.add(String.valueOf(x));
+                Object u = assignees.get("users");
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("id", t.get("id"));
+                v.put("title", t.get("title"));
+                v.put("workflow", wf);
+                v.put("stage", stage);
+                v.put("table", t.get("table_name"));
+                v.put("recordPk", t.get("record_pk"));
+                v.put("requestedBy", t.get("requested_by_name") != null && !String.valueOf(t.get("requested_by_name")).isEmpty() ? t.get("requested_by_name") : (t.get("requested_by") == null ? "" : t.get("requested_by")));
+                v.put("createdAt", t.get("created_at"));
+                v.put("dueAt", t.get("due_at"));
+                v.put("waitingGroups", groups);
+                v.put("waitingUsers", u instanceof List<?> ul ? ul.size() : 0);
+                tasks.add(v);
+                String key = wf + "\u0001" + stage;
+                Map<String, Object> cur = byStage.get(key);
+                if (cur != null) cur.put("count", ((Integer) cur.get("count")) + 1);
+                else {
+                    Map<String, Object> s = new LinkedHashMap<>();
+                    s.put("workflow", wf);
+                    s.put("stage", stage);
+                    s.put("count", 1);
+                    s.put("oldestAt", t.get("created_at"));
+                    byStage.put(key, s);
+                }
+            }
+            List<Map<String, Object>> stages = new ArrayList<>(byStage.values());
+            stages.sort((a, b) -> {
+                int c = Integer.compare((Integer) b.get("count"), (Integer) a.get("count"));
+                return c != 0 ? c : String.valueOf(a.get("oldestAt")).compareTo(String.valueOf(b.get("oldestAt")));
+            });
+            res.put("count", tasks.size());
+            res.put("truncated", truncated);
+            res.put("stages", stages);
+            res.put("tasks", tasks);
+            return res;
+        }, empty);
     }
 
     protected Map<String, Object> adminListApprovals(String status) throws Exception {

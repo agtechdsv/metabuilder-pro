@@ -299,6 +299,10 @@ public class BpmApprovalRunner {
                     if (step.has("view")) d.put("view", step.get("view").asText());
                     if (step.has("countOnly")) d.put("countOnly", step.get("countOnly").asBoolean());
                     result = M.valueToTree(engine.approvalOp("approval_list", d, actor));
+                } else if (op.equals("overview")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    if (step.has("countOnly")) d.put("countOnly", step.get("countOnly").asBoolean());
+                    result = M.valueToTree(engine.approvalOp("approval_overview", d, actor));
                 } else if (op.equals("decide")) {
                     Map<String, Object> d = new LinkedHashMap<>();
                     d.put("taskId", taskId);

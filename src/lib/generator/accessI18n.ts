@@ -9,6 +9,8 @@ export interface AccessDictionary {
   users_title: string
   groups_title: string
   perms_title: string
+  /** painel somente leitura de processos em andamento (aprovações pendentes) */
+  processes_title: string
   users_subtitle: string
   groups_subtitle: string
   perms_subtitle: string
@@ -79,6 +81,7 @@ const DICTIONARIES: Record<GeneratorLanguage, AccessDictionary> = {
     users_title: 'Usuários',
     groups_title: 'Grupos de Acesso',
     perms_title: 'Permissões de Telas',
+    processes_title: 'Processos em andamento',
     users_subtitle: 'Quem entra no sistema e a qual grupo de acesso pertence.',
     groups_subtitle: 'Os grupos a que os usuários pertencem. As telas de cada grupo ficam em Permissões de Telas.',
     perms_subtitle: 'Nenhum: a tela some do menu e a rota é bloqueada. Leitura: abre a tela, mas não cria, edita nem exclui. Escrita: faz tudo. Vale no próximo login de cada usuário.',
@@ -147,6 +150,7 @@ const DICTIONARIES: Record<GeneratorLanguage, AccessDictionary> = {
     users_title: 'Users',
     groups_title: 'Access Groups',
     perms_title: 'Screen Permissions',
+    processes_title: 'Processes in progress',
     users_subtitle: 'Who signs in to the system and which access group they belong to.',
     groups_subtitle: 'The groups users belong to. The screens of each group are set in Screen Permissions.',
     perms_subtitle: 'None: the screen disappears from the menu and its route is blocked. Read: opens the screen but cannot create, edit or delete. Write: full access. Applies at each user next sign-in.',
@@ -215,6 +219,7 @@ const DICTIONARIES: Record<GeneratorLanguage, AccessDictionary> = {
     users_title: 'Usuarios',
     groups_title: 'Grupos de Acceso',
     perms_title: 'Permisos de Pantallas',
+    processes_title: 'Procesos en curso',
     users_subtitle: 'Quién ingresa al sistema y a qué grupo de acceso pertenece.',
     groups_subtitle: 'Los grupos a los que pertenecen los usuarios. Las pantallas de cada grupo se definen en Permisos de Pantallas.',
     perms_subtitle: 'Ninguno: la pantalla desaparece del menú y la ruta se bloquea. Lectura: abre la pantalla, pero no crea, edita ni elimina. Escritura: hace todo. Vale desde el próximo inicio de sesión de cada usuario.',

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { APPROVAL_CLI_ACTION, approvalActor, approvalCommandData, parseApprovalRequest } from '../approvals'
+import { APPROVAL_CLI_ACTION, MEMBER_ONLY_OPS, approvalActor, approvalCommandData, parseApprovalRequest } from '../approvals'
 import { APPROVAL_ACTIONS, actionAllowed, buildCommand } from '../tunnel/relayPolicy'
 
 const PID = '123e4567-e89b-42d3-a456-426614174000'
@@ -71,7 +71,7 @@ describe('relay: as ações de aprovação só o servidor envia', () => {
       expect(actionAllowed('end_user', a).ok).toBe(false)
       expect(actionAllowed('member', a).ok).toBe(false)
     }
-    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_history', 'approval_list', 'approval_locks'])
+    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_history', 'approval_list', 'approval_locks', 'approval_overview'])
   })
   it('ator e perfis forjados no corpo do relay são descartados; só valem os que o servidor põe', () => {
     const req = { projectId: PID, event: 'sql_query', payload: { queryId: 'q', action: 'select', actor: { id: '1', roles: ['Gerente'] } } }
@@ -97,5 +97,19 @@ describe('travas da tabela (approval_locks)', () => {
     expect(parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos; drop table x' })).toMatchObject({ ok: false })
     expect(parseApprovalRequest({ projectId: project, op: 'locks', table: 'pedidos', pk: "1'; --" })).toMatchObject({ ok: false })
     expect(parseApprovalRequest({ projectId: project, op: 'locks' })).toMatchObject({ ok: false })
+  })
+})
+
+describe('painel de processos em andamento (overview)', () => {
+  const project = '11111111-1111-4111-8111-111111111111'
+  it('vira o comando approval_overview, com ou sem o contador', () => {
+    const all = parseApprovalRequest({ projectId: project, op: 'overview' })
+    expect(all.ok && APPROVAL_CLI_ACTION[all.req.op]).toBe('approval_overview')
+    expect(all.ok && approvalCommandData(all.req)).toEqual({})
+    const count = parseApprovalRequest({ projectId: project, op: 'overview', countOnly: true })
+    expect(count.ok && approvalCommandData(count.req)).toEqual({ countOnly: true })
+  })
+  it('não é uma operação "só do membro": quem vê é decidido pela permissão do perfil, no servidor', () => {
+    expect(MEMBER_ONLY_OPS).not.toContain('overview')
   })
 })

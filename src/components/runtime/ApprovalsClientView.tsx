@@ -1,16 +1,17 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, XCircle, Clock, Ban, Loader2, UserCheck, ArrowLeft, RefreshCw, Inbox, Send, History, ListChecks, MousePointerClick, X, CalendarClock, Bell } from 'lucide-react'
+import { CheckCircle2, XCircle, Clock, Ban, Loader2, UserCheck, ArrowLeft, RefreshCw, Inbox, Send, History, ListChecks, MousePointerClick, X, CalendarClock, Bell, Workflow } from 'lucide-react'
 import { useI18n } from '@/i18n/I18nContext'
 import { useToast } from '@/components/ui/Toast'
 import { askDialog } from '@/utils/askDialog'
 import { localeOf } from '@/lib/billing/localeFormat'
 import { ApprovalHoldChanges } from '@/components/runtime/ApprovalHoldChanges'
+import { ProcessesPanel } from '@/components/runtime/ProcessesPanel'
 import { announceApprovalsCount, approvalsCall, requestApprovalsRecheck, type ApprovalEvent, type ApprovalTask } from '@/lib/approvalsClient'
 import { formatRecordValue, initials, isOverdue, prettyKey, relativeTime } from '@/lib/approvalsView'
 
-type Tab = 'pending' | 'requested' | 'decided' | 'all'
+type Tab = 'pending' | 'requested' | 'decided' | 'all' | 'processes'
 
 const STATUS_STYLE: Record<string, string> = {
   pending: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400',
@@ -32,9 +33,10 @@ const EMPTY: Record<Tab, { icon: typeof Inbox; titleKey: string; title: string; 
   requested: { icon: Send, titleKey: 'approvals.empty_requested_title', title: 'Nenhum pedido seu', hintKey: 'approvals.empty_requested_hint', hint: 'Quando um fluxo pedir aprovação de algo que você criou, ele aparece aqui, com o andamento.' },
   decided: { icon: History, titleKey: 'approvals.empty_decided_title', title: 'Nada decidido ainda', hintKey: 'approvals.empty_decided_hint', hint: 'As aprovações que você aprovar ou rejeitar ficam registradas aqui.' },
   all: { icon: ListChecks, titleKey: 'approvals.empty_all_title', title: 'Nenhuma tarefa', hintKey: 'approvals.empty_all_hint', hint: 'Ainda não há tarefas de aprovação neste projeto.' },
+  processes: { icon: Workflow, titleKey: 'approvals.processes_empty_title', title: 'Nenhum processo em andamento', hintKey: 'approvals.processes_empty_hint', hint: 'Quando um fluxo pedir uma aprovação, ele aparece aqui até ser decidido.' },
 }
 
-const TAB_ICON: Record<Tab, typeof Inbox> = { pending: Inbox, requested: Send, decided: History, all: ListChecks }
+const TAB_ICON: Record<Tab, typeof Inbox> = { pending: Inbox, requested: Send, decided: History, all: ListChecks, processes: Workflow }
 
 /**
  * "Minhas tarefas": as aprovações que dependem do usuário (e o andamento dos pedidos dele). Quem decide vem da sessão no servidor;
@@ -56,12 +58,17 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   // quantas pendências o usuário tem (vem da lista "A decidir"): aparece na aba mesmo com outra aba aberta e alimenta a bolinha do cabeçalho
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [needComment, setNeedComment] = useState(false)
+  // painel de processos em andamento: null = ainda não sabe ou o perfil não tem permissão (a aba some); número = quantos processos há
+  const [processesCount, setProcessesCount] = useState<number | null>(null)
+  const [processesKey, setProcessesKey] = useState(0)
   const detailRef = useRef<HTMLDivElement>(null)
 
   const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(localeOf(language)) : '')
   const statusLabel = (s: string) => t(`approvals.status_${s}`, s)
 
   const load = useCallback(async () => {
+    // o painel de processos carrega os próprios dados
+    if (tab === 'processes') { setProcessesKey(k => k + 1); setTasks([]); setLoadedAt(new Date()); setLoading(false); return }
     setLoading(true)
     setError(null)
     try {
@@ -85,6 +92,15 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   }, [projectId, tab, t])
 
   useEffect(() => { void load() }, [load])
+
+  // o contador do painel: o servidor diz 403 a quem não tem permissão, e então a aba nem aparece
+  useEffect(() => {
+    let alive = true
+    approvalsCall<{ count: number }>(projectId, { op: 'overview', countOnly: true })
+      .then(d => { if (alive && d && Number.isFinite(d.count)) setProcessesCount(d.count) })
+      .catch(() => { if (alive) setProcessesCount(null) })
+    return () => { alive = false }
+  }, [projectId])
 
   const close = () => { setOpenId(null); setDetail(null); setNeedComment(false) }
 
@@ -185,6 +201,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     { id: 'requested', label: t('approvals.tab_requested', 'Meus pedidos') },
     { id: 'decided', label: t('approvals.tab_decided', 'Que decidi') },
     ...(isAdmin ? [{ id: 'all' as Tab, label: t('approvals.tab_all', 'Todas (administrador)') }] : []),
+    ...(processesCount !== null ? [{ id: 'processes' as Tab, label: t('approvals.tab_processes', 'Processos em andamento') }] : []),
   ]
   const canDecide = detail?.status === 'pending' && tab === 'pending'
   // o dono cancela qualquer tarefa pendente (aba Todas); quem pediu cancela o próprio pedido (aba Meus pedidos)
@@ -238,7 +255,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
             const Icon = TAB_ICON[x.id]
             const active = tab === x.id
             // "A decidir" mostra sempre as pendências; as outras abas só o total da lista aberta
-            const badge = x.id === 'pending' ? pendingCount : (active && !loading && !error ? tasks.length : null)
+            const badge = x.id === 'pending' ? pendingCount : x.id === 'processes' ? processesCount : (active && !loading && !error ? tasks.length : null)
             return (
               <button
                 key={x.id}
@@ -257,7 +274,9 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
           })}
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start">
+        {tab === 'processes' && <ProcessesPanel projectId={projectId} refreshKey={processesKey} onCount={setProcessesCount} />}
+
+        <div className={`grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start ${tab === 'processes' ? 'hidden' : ''}`}>
           {/* lista */}
           <div className="space-y-3">
             {loading && [0, 1, 2].map(i => (

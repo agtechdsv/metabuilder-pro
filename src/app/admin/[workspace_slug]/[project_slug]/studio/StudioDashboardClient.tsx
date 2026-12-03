@@ -269,7 +269,7 @@ export function StudioDashboardClient({
   const [isCheckingAI, setIsCheckingAI] = useState(false)
   const [isAISettingsModalOpen, setIsAISettingsModalOpen] = useState(false)
   const [isCheckingLimit, setIsCheckingLimit] = useState(false)
-  const userViews = views?.filter(view => view.slug !== 'downloads' && view.slug !== 'automations') || []
+  const userViews = views?.filter(view => view.slug !== 'downloads' && view.slug !== 'automations' && view.slug !== 'processes') || []
   // o caso de uso mais recente da lista: o tour "Criar um caso de uso" o acompanha (rascunho, Publicar, versão publicada)
   // "o mais recente" = o que NÃO existia quando o assistente foi aberto OU mudou desde então (caso de uso editado: o rascunho novo conta).
   // Antes da lista atualizar, ninguém é marcado (o tour espera), em vez de apontar para o que foi editado por último
@@ -894,6 +894,7 @@ export function StudioDashboardClient({
                         .eq('project_id', project.id)
                         .neq('slug', 'downloads')
                         .neq('slug', 'automations')
+                        .neq('slug', 'processes')
                         
                       setIsCheckingLimit(false)
 

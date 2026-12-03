@@ -18,7 +18,7 @@ const DEVELOPER_ONLY_ACTIONS = new Set([
 /** O login do usuário final passa pelo servidor (que vê a resposta); nunca por este relay. */
 // As ações de aprovação (Aguardar aprovação) também: quem decide vem da sessão que o SERVIDOR conferiu e assinou (com os perfis dela);
 // o navegador nunca as envia, nem um membro pelo relay.
-export const APPROVAL_ACTIONS = ['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel', 'approval_locks'] as const
+export const APPROVAL_ACTIONS = ['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel', 'approval_locks', 'approval_overview'] as const
 const SERVER_ONLY_ACTIONS = new Set<string>(['validate_login', 'trigger_webhook', 'help_feedback', ...APPROVAL_ACTIONS])
 
 export const MAX_RELAY_BYTES = 4 * 1024 * 1024

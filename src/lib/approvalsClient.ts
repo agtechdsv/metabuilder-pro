@@ -47,6 +47,25 @@ export interface ApprovalLock {
   canCancel: boolean
 }
 
+/** Uma tarefa do painel de processos em andamento (op 'overview'): em que etapa está e desde quando. */
+export interface ProcessTask {
+  id: string
+  title: string
+  workflow: string
+  stage: string
+  table: string
+  recordPk: string | null
+  requestedBy: string
+  createdAt: string
+  dueAt: string | null
+  waitingGroups: string[]
+  waitingUsers: number
+}
+
+export interface ProcessStage { workflow: string; stage: string; count: number; oldestAt: string }
+
+export interface ProcessOverview { count: number; truncated: boolean; stages: ProcessStage[]; tasks: ProcessTask[] }
+
 export type ApprovalsBody =
   | { op: 'list'; view?: 'pending' | 'requested' | 'decided'; countOnly?: boolean }
   | { op: 'list'; taskId: string }
@@ -54,6 +73,7 @@ export type ApprovalsBody =
   | { op: 'history'; table: string; pk: string }
   | { op: 'locks'; table: string; pk?: string }
   | { op: 'admin_list'; status?: string }
+  | { op: 'overview'; countOnly?: boolean }
   | { op: 'cancel'; taskId: string; asRequester?: boolean }
 
 /** Devolve `data` da resposta; lança Error com a mensagem do servidor quando falha. No modo demonstração a chamada é simulada e vem vazia. */

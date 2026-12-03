@@ -51,7 +51,7 @@ export function writeRestrictedTables(
     const table = String(v.table || '').toLowerCase()
     if (!table) continue
     seen.add(table)
-    if (accessLevelOf(byView.get(v.id), { defaultDeny: v.slug === 'automations' }) === 'write') writable.add(table)
+    if (accessLevelOf(byView.get(v.id), { defaultDeny: v.slug === 'automations' || v.slug === 'processes' }) === 'write') writable.add(table)
   }
   return [...seen].filter(t => !writable.has(t))
 }

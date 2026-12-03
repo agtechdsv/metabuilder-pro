@@ -158,6 +158,7 @@ async function runScenario(sc: any) {
       const actor = step.actor ? actors[step.actor] : null
       if (step.op === 'event') result = await core.processEvent(step.table, step.type, step.row, null, actor)
       else if (step.op === 'list') result = await core.approvalOp('approval_list', { view: step.view, countOnly: step.countOnly || undefined, taskId: step.taskId !== undefined ? db.tasks[step.taskId]?.id : undefined }, actor)
+      else if (step.op === 'overview') result = await core.approvalOp('approval_overview', { countOnly: step.countOnly || undefined }, actor)
       else if (step.op === 'decide') result = await core.approvalOp('approval_decide', { taskId: db.tasks[step.task]?.id, decision: step.decision, comment: step.comment, confirmConflict: step.confirm || undefined }, actor)
       else if (step.op === 'cancel') result = await core.approvalOp('approval_cancel', { taskId: db.tasks[step.task]?.id }, actor)
       else if (step.op === 'history') result = await core.approvalOp('approval_history', { table: step.table, pk: step.pk }, null)

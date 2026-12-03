@@ -806,6 +806,18 @@
           }
         },
         {
+          "op": "overview",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "count": 1, "truncated": false,
+              "stages": [{ "workflow": "Fluxo", "stage": "Aprovação", "count": 1 }],
+              "tasks": [{ "title": "Pedido 7 de 50", "workflow": "Fluxo", "stage": "Aprovação", "table": "pedidos", "recordPk": "7", "requestedBy": "Ana", "waitingGroups": ["Gerente"], "waitingUsers": 0 }]
+            }
+          }
+        },
+        { "op": "overview", "actor": "gil", "countOnly": true, "expect": { "result": { "count": 1, "truncated": false } } },
+        {
           "op": "list",
           "actor": "gil",
           "view": "pending",
@@ -1235,6 +1247,18 @@
             ]
           }
         },
+        {
+          "op": "overview",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "count": 1, "truncated": false,
+              "stages": [{ "workflow": "Fluxo", "stage": "Aprovação", "count": 1 }],
+              "tasks": [{ "title": "Pedido 7 de 50", "workflow": "Fluxo", "stage": "Aprovação", "table": "pedidos", "recordPk": "7", "requestedBy": "Ana", "waitingGroups": ["Gerente"], "waitingUsers": 0 }]
+            }
+          }
+        },
+        { "op": "overview", "actor": "gil", "countOnly": true, "expect": { "result": { "count": 1, "truncated": false } } },
         {
           "op": "decide",
           "task": 0,

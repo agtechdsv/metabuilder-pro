@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { RateLimiter } from '@/lib/tunnel/relayPolicy'
 import { authorizeProjectActor, authorizeProjectMember } from '@/lib/tunnel/authorize'
-import { getProjectSecretToken, tunnelCall, TunnelTimeoutError } from '@/lib/tunnel/server'
+import { getProjectSecretToken, serviceClient, tunnelCall, TunnelTimeoutError } from '@/lib/tunnel/server'
+import { endUserMayViewProcesses } from '@/lib/automationsAccess'
 import { groupNamesForSession, loadTableAccess } from '@/lib/rowPolicy/server'
 import { APPROVAL_CLI_ACTION, MEMBER_ONLY_OPS, approvalActor, approvalCommandData, parseApprovalRequest } from '@/lib/approvals'
 
@@ -38,6 +39,14 @@ export async function POST(req: NextRequest) {
       else if (MEMBER_ONLY_OPS.includes(r.op)) return fail(403, 'Apenas membros do projeto.')
     }
 
+    // Painel de processos em andamento (somente leitura): o dono do projeto vê sempre; o usuário final só se o perfil dele estiver ligado
+    // na matriz de permissões (tela "processes", padrão NEGADO), conferido com a sessão assinada. Falhou ao conferir: nega.
+    if (r.op === 'overview' && actor.kind !== 'member') {
+      const member = await authorizeProjectMember(r.projectId)
+      if (member) actor = member
+      else if (!(await endUserMayViewProcesses(serviceClient(), { projectId: r.projectId, session: actor.session }))) return fail(403, 'O seu perfil não tem permissão para ver os processos em andamento.')
+    }
+
     // perfis do usuário (nomes dos grupos): só para quem é usuário final; falha ao ler = sem perfis (falha fechada: não aprova por perfil)
     const roles = actor.kind === 'end_user' ? await groupNamesForSession(r.projectId, actor.session) : []
     const identity = approvalActor(actor, roles)
@@ -58,7 +67,7 @@ export async function POST(req: NextRequest) {
       r.projectId,
       'sql_query',
       { queryId: crypto.randomUUID(), action: APPROVAL_CLI_ACTION[r.op], data: approvalCommandData(r), actor: identity },
-      { secret: token, timeoutMs: r.countOnly ? 8000 : 20000 }, // o contador do cabeçalho não pode segurar a página com o CLI desligado
+      { secret: token, timeoutMs: r.countOnly || r.overviewCountOnly ? 8000 : 20000 }, // o contador do cabeçalho não pode segurar a página com o CLI desligado
     )
     if (reply?.success === false) return fail(422, reply.error || 'Não foi possível concluir a operação.')
     return NextResponse.json({ success: true, data: reply?.data?.[0] ?? null })

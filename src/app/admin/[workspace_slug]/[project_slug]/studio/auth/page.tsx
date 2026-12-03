@@ -3,6 +3,8 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { accessLevelOf, rowForLevel, type AccessLevel } from '@/lib/viewAccess'
+import { PROCESSES_VIEW_SLUG } from '@/lib/automationsAccess'
+import { projectHasApprovals } from '@/lib/approvalsFlag'
 import { useParams, useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { 
@@ -242,6 +244,25 @@ export default function AuthSettingsPage() {
               } else if (insertError) {
                 console.error("Error inserting default downloads view:", insertError)
               }
+            }
+            // "Processos em andamento" (painel somente leitura das aprovações): entra na matriz de permissões como a tela de Automações
+            // (padrão NEGADO), só em projeto que tem fluxo ativo com "Aguardar aprovação"
+            if (!dbViews.some((v: any) => v.slug === PROCESSES_VIEW_SLUG) && await projectHasApprovals(supabase, proj.id)) {
+              const { data: pv, error: pvError } = await supabase
+                .from('ui_views')
+                .upsert({
+                  project_id: proj.id,
+                  model_id: null,
+                  name: 'Processos em andamento',
+                  slug: PROCESSES_VIEW_SLUG,
+                  logic_type: 'personalizado',
+                  view_type: 'system',
+                  layout_config: { is_active: true }
+                }, { onConflict: 'project_id, slug' })
+                .select('id, name, slug')
+                .single()
+              if (pv && !pvError) viewsData.push(pv)
+              else if (pvError) console.error('Error inserting processes view:', pvError)
             }
             setUiViews(viewsData)
           }
@@ -1912,7 +1933,7 @@ export default function AuthSettingsPage() {
                     </thead>
                     <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
                       {uiViews.length > 0 ? (() => {
-                        const SYSTEM_SLUGS = new Set(['login', 'downloads', 'automations', 'logs'])
+                        const SYSTEM_SLUGS = new Set(['login', 'downloads', 'automations', 'logs', PROCESSES_VIEW_SLUG])
                         const systemViews = [...uiViews]
                           .filter(v => SYSTEM_SLUGS.has(v.slug))
                           .sort((a, b) => a.name.localeCompare(b.name))
@@ -1921,11 +1942,13 @@ export default function AuthSettingsPage() {
                           .sort((a, b) => a.name.localeCompare(b.name))
 
                         const renderRow = (view: any) => {
-                          const isAutomations = view.slug === 'automations'
+                          const isProcesses = view.slug === PROCESSES_VIEW_SLUG
+                          // telas de sistema com interruptor e padrão NEGADO (Automações e Processos em andamento)
+                          const isAutomations = view.slug === 'automations' || isProcesses
                           return (
                             <tr key={view.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors">
                               <td className="px-6 py-4">
-                                <p className="text-sm font-bold text-neutral-900 dark:text-white">{isAutomations ? t('dashboard.projects.studio.automations') : view.name}</p>
+                                <p className="text-sm font-bold text-neutral-900 dark:text-white">{isProcesses ? t('approvals.processes_view_name', 'Processos em andamento') : isAutomations ? t('dashboard.projects.studio.automations') : view.name}</p>
                                 <p className="text-[10px] text-neutral-500">/{view.slug}</p>
                               </td>
                               {roles.map(role => {

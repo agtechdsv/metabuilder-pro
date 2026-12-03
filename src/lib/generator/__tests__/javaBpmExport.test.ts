@@ -140,6 +140,26 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(svc).not.toContain('CREATE TABLE IF NOT EXISTS')
   })
 
+  it('painel Processos em andamento no app Java: endpoint somente leitura, ações com a permissão conferida antes, tela, menu e matriz padrão negado', async () => {
+    const files = await gen(FLOWS_APPROVAL, { accessAdmin: true }, true)
+    const ctrl = java(files, 'bpm/BpmApprovalController.java')
+    expect(ctrl).toContain('@PostMapping("/overview")')
+    expect(ctrl).toContain('"approval_overview"')
+    const actions = files.get('frontend/app/actions/approvals.ts')!
+    expect(actions).toContain("apiPost('/api/bpm/approvals/overview'")
+    expect(actions).toContain('export async function listProcesses')
+    expect(actions).toContain('export async function countProcesses')
+    expect(actions.split('mayViewProcesses()').length - 1).toBe(2)
+    for (const p of ['frontend/lib/processes-access.ts', 'frontend/app/(protected)/processos-andamento/page.tsx', 'frontend/app/(protected)/processos-andamento/ProcessesClient.tsx']) expect(files.has(p), p).toBe(true)
+    expect(files.get('frontend/app/(protected)/layout.tsx')).toContain('"id": "processos-andamento"')
+    expect(files.get('frontend/app/components/AppSidebar.tsx')).toContain('countProcesses')
+    expect(files.get('frontend/lib/access-setup.ts')).toContain('"slug": "processos-andamento"')
+    // sem gestão de acesso não há perfis para decidir: nada do painel
+    const sem = await gen(FLOWS_APPROVAL, {}, true)
+    expect([...sem.keys()].some(k => k.includes('processos-andamento') || k.includes('processes-access'))).toBe(false)
+    expect(sem.get('frontend/app/actions/approvals.ts')).not.toContain('listProcesses')
+  })
+
   it('aprovações no app Java: API, destinatários, tabelas, tela Minhas tarefas, menu, bolinha e histórico no registro', async () => {
     const files = await gen(FLOWS_APPROVAL, { accessAdmin: true }, true)
     for (const n of ['BpmRecipients', 'BpmApprovalController']) {
@@ -364,6 +384,19 @@ class BpmApprovalTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.tasks").isArray());
         mvc.perform(call("/api/bpm/approvals/list", token("gil@x.com", "Gerentes"), "{\\"view\\":\\"pending\\",\\"countOnly\\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.count").value(0));
+    }
+
+    @Test
+    void painelDeProcessosEmAndamentoExigeUsuarioELeSemEscrever() throws Exception {
+        mvc.perform(call("/api/bpm/approvals/overview", null, "{}")).andExpect(status().is4xxClientError());
+        mvc.perform(call("/api/bpm/approvals/overview", token(null), "{}")).andExpect(status().isUnauthorized());
+        mvc.perform(call("/api/bpm/approvals/overview", token("gil@x.com", "Gerentes"), "{}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.count").value(0))
+            .andExpect(jsonPath("$.tasks").isArray());
+        mvc.perform(call("/api/bpm/approvals/overview", token("gil@x.com", "Gerentes"), "{\\"countOnly\\":true}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.count").value(0));
     }
@@ -647,7 +680,7 @@ describe.skipIf(!jdk || !mvn)('app Java exportado: o backend com automações (M
         expect(r.status).toBe(0)
         if (db === 'postgres') {
           const report = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.BpmApprovalTest.txt'), 'utf8')
-          expect(report).toMatch(/Tests run: 5, Failures: 0, Errors: 0/)
+          expect(report).toMatch(/Tests run: 6, Failures: 0, Errors: 0/)
           const held = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.BpmHeldWriterTest.txt'), 'utf8')
           expect(held).toMatch(/Tests run: 6, Failures: 0, Errors: 0/)
           const rec = readFileSync(join(dir, 'target', 'surefire-reports', 'com.vendas.bpm.BpmRecipientsTest.txt'), 'utf8')

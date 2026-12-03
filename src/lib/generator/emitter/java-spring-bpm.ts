@@ -3,7 +3,7 @@ import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../layers/bpm'
 import { downloadsEnabledFor } from '../layers/downloads'
-import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, patchApprovalsSidebar, patchApprovalsRecordHistory, patchApprovalsRecordLock } from '../layers/approvals'
+import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, generateProcessesPanel, withProcessesActions, patchApprovalsSidebar, patchApprovalsRecordHistory, patchApprovalsRecordLock } from '../layers/approvals'
 
 /**
  * Automações (BPM) no app Java exportado (docs/bpm-plano-evolucao.md, item 3.3):
@@ -406,7 +406,11 @@ export async function approvalLocks(table: string, pk?: string | number): Promis
 /** Frontend do app Java: ações REST, telas Minhas tarefas, bolinha no menu e botão de histórico no registro (arquivos sem o prefixo frontend/). */
 export function generateJavaApprovalsFrontend(ast: AppAST, files: Map<string, string>): void {
   if (!javaApprovalsEnabled(ast)) return
-  files.set('app/actions/approvals.ts', JAVA_APPROVALS_ACTIONS)
+  files.set('app/actions/approvals.ts', withProcessesActions(ast, JAVA_APPROVALS_ACTIONS, "import { apiPost } from '@/lib/api-client'\n", {
+    list: "    return { ok: true, data: (await apiPost('/api/bpm/approvals/overview', {})) as any }",
+    count: "    const r: any = await apiPost('/api/bpm/approvals/overview', { countOnly: true })\n    return Number(r && r.count) || 0",
+  }))
+  generateProcessesPanel(ast, files)
   generateApprovalsScreens(files)
   patchApprovalsSidebar(ast, files)
   patchApprovalsRecordHistory(ast, files)
