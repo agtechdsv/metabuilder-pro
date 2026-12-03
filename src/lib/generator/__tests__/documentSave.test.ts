@@ -54,11 +54,22 @@ describe('gravação do documento em uma transação (app Node)', () => {
     expect(rel).toContain('wrapCreate(relatedTable, createActionProp)')
   })
 
-  it('Oracle: desligado (create não devolve o id), a ação é um stub e nada muda', async () => {
+  it('Oracle: liga, com transação na conexão do pool e create que devolve a chave via RETURNING INTO', async () => {
     const files = await gen('oracle', { dbConnectionString: 'oracle://u:p@h:1521/svc' })
-    expect(files.get('lib/document-batch.ts')).toContain('export const DOCUMENT_SAVE = false')
-    expect(files.get('app/actions/document.ts')).toContain('não disponível')
-    expect(files.get('app/actions/db.ts')).not.toContain('runInTransaction')
+    expect(files.get('lib/document-batch.ts')).toContain('export const DOCUMENT_SAVE = true')
+    const db = files.get('app/actions/db.ts')!
+    expect(db).toContain('AsyncLocalStorage')
+    expect(db).toContain('export async function runInTransaction')
+    expect(db).toContain('connection.rollback()')
+    expect(db).toContain('autoCommit: !inTx')
+    expect(db).toContain('BIND_OUT')
+    const doc = files.get('app/actions/document.ts')!
+    expect(doc).toContain('runInTransaction')
+    expect(doc).not.toContain('não disponível')
+    const act = [...files.entries()].find(([k]) => /app\/actions\/clientes/i.test(k))?.[1] ?? ''
+    expect(act).toContain('RETURNING "id" INTO :__rid')
+    for (const p of ['app/actions/document.ts', 'lib/document-batch.ts', 'app/actions/db.ts']) expect(syntaxErrors(files.get(p)!, p), p).toEqual([])
+    if (act) expect(syntaxErrors(act, 'clientes.ts')).toEqual([])
   })
 })
 

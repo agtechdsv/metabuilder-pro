@@ -13,7 +13,7 @@ import type { AppAST } from '../../ast'
  */
 export function documentSaveEnabled(ast: AppAST): boolean {
   if (ast.backendStack === 'java-spring') return true // o backend grava pelo endpoint transacional (qualquer banco: o JPA devolve o id criado)
-  return ast.dbStack === 'postgres'
+  return ast.dbStack === 'postgres' || ast.dbStack === 'oracle'
 }
 
 export function generateDocumentBatch(ast: AppAST, files: Map<string, string>) {
@@ -168,8 +168,8 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
         if (res && res['__bpm' + 'Held']) { held.add(op.ref); heldMessage = heldText(res); continue }
         if (op.kind === 'create') {
           const id = res?.[t.pk] ?? res?.id ?? res?.ID
-          if (id === undefined || id === null || id === '') throw new Error('Não foi possível criar o registro em ' + op.table + '.')
-          ids[op.ref] = id
+          // sem chave devolvida só falha se um item depender dela (resolve() acusa a referência inválida)
+          if (id !== undefined && id !== null && id !== '') ids[op.ref] = id
         }
       }
       return ids

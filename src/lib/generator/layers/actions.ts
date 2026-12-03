@@ -2,6 +2,7 @@ import { AppAST, ModelNode, FieldNode } from '../ast'
 import { toPascalCase } from './routes/helpers'
 import { applyWriteGuard } from '../emitter/access-admin'
 import { applyBpmHooks } from './bpm'
+import { documentSaveEnabled } from './components/document-batch'
 
 
 /**
@@ -52,7 +53,7 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
     let actionContent = ast.dbStack === 'supabase'
       ? generateSupabaseActions(model, ast.models, secretCols)
       : ast.dbStack === 'oracle'
-        ? generateOracleActions(model, ast.models, secretCols)
+        ? generateOracleActions(model, ast.models, secretCols, documentSaveEnabled(ast))
         : ast.dbStack === 'mysql'
           ? generateMysqlActions(model, ast.models, secretCols)
           : ast.dbStack === 'sqlserver'
@@ -275,6 +276,7 @@ export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
 
 function generateOracleClient() {
   return `import oracledb from 'oracledb'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 // Fix de compatibilidade para Node.js 22/24:
 // O Node 24 otimiza streams/sockets chamando ArrayBuffer.prototype.transfer(), que lança
@@ -420,23 +422,61 @@ async function getPool(): Promise<oracledb.Pool> {
   return globalForOracle.oraclePoolPromise
 }
 
+// Transação do documento (mestre + itens + subitens): dentro de runInTransaction toda consulta do mesmo fluxo usa a MESMA conexão, sem autoCommit
+const txStore = new AsyncLocalStorage<{ connection: oracledb.Connection; active: boolean }>()
+
+/** Executa fn numa transação (COMMIT no fim; qualquer erro desfaz tudo). Dentro de outra transação, apenas continua nela. */
+export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  const current = txStore.getStore()
+  if (current && current.active) return fn()
+  const pool = await getPool()
+  const connection = await pool.getConnection()
+  const store = { connection, active: true }
+  try {
+    const result = await txStore.run(store, fn)
+    await connection.commit()
+    return result
+  } catch (err) {
+    try { await connection.rollback() } catch { /* a conexão já caiu */ }
+    throw err
+  } finally {
+    // quem ficou rodando depois (ex.: automações sem await) volta a usar o pool, nunca a conexão devolvida
+    store.active = false
+    try { await connection.close() } catch { /* já fechada */ }
+  }
+}
+
 export async function query(text: string, params: any = {}) {
+  const tx = txStore.getStore()
+  const inTx = !!(tx && tx.active)
   let connection: oracledb.Connection | undefined
   try {
-    const pool = await getPool()
-    connection = await pool.getConnection()
+    if (inTx) {
+      connection = tx!.connection
+    } else {
+      const pool = await getPool()
+      connection = await pool.getConnection()
+    }
 
-    const safeParams = normalizeOracleParams(params)
+    const safeParams: any = normalizeOracleParams(params)
+    // INSERT ... RETURNING "chave" INTO :__rid devolve a chave gerada pelo banco (o Oracle não tem RETURNING de linha como o PostgreSQL)
+    const returning = typeof text === 'string' && !Array.isArray(safeParams) && text.includes(' INTO :__rid')
+    if (returning) safeParams.__rid = { dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 200 }
 
     const startTime = Date.now()
-    const result = await connection.execute(text, safeParams, { 
+    const result = await connection.execute(text, safeParams, {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
-      autoCommit: true 
+      autoCommit: !inTx
     })
     const duration = Date.now() - startTime
     console.log('Executed query', { text, duration, rows: result.rows?.length || 0 })
 
-    const rawRows = (result.rows || []) as any[]
+    let rawRows = (result.rows || []) as any[]
+    if (returning) {
+      const out: any = (result.outBinds as any)?.__rid
+      const id = Array.isArray(out) ? out[0] : out
+      rawRows = id === undefined || id === null ? [] : [{ __rid: id }]
+    }
     const rows = rawRows.map((row: any) => {
       if (!row || typeof row !== 'object') return row
       const normalized: Record<string, any> = {}
@@ -456,7 +496,7 @@ export async function query(text: string, params: any = {}) {
     console.error('Database query error', err)
     throw err
   } finally {
-    if (connection) {
+    if (connection && !inTx) {
       try {
         await connection.close()
       } catch (err) {
@@ -1075,7 +1115,7 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
+function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], returnKey = false) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
@@ -1148,8 +1188,11 @@ export async function create${model.name}(formData: FormData | Record<string, an
   const placeholders = keys.map(k => \`:\${k}\`).join(', ')
   const columns = keys.map(k => \`"\${k}"\`).join(', ')
   
-  await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders})\`, clean)
+  ${returnKey && model.fields.some(f => f.isPrimary) ? `// a chave gerada volta para a gravação do documento (mestre + itens) ligar os itens ao pai
+  const created = await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders}) RETURNING "${pk}" INTO :__rid\`, clean)
   revalidatePath('/${model.name.toLowerCase()}')
+  return created[0] ? { "${pk}": created[0].__rid } : undefined` : `await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders})\`, clean)
+  revalidatePath('/${model.name.toLowerCase()}')`}
 }
 
 export async function update${model.name}(id: string, formData: FormData | Record<string, any>) {
