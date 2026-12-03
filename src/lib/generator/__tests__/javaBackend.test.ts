@@ -72,6 +72,22 @@ describe('backend Java gerado', () => {
     expect(java(f2, 'entities/ItensPedido.java')).toContain('private Integer qtd;')
   })
 
+  it('README do backend explica o Flyway só quando as migrations estão ligadas (desligadas por padrão)', async () => {
+    const com = (await gen({ generateMigrations: true })).get('backend/README.md')!
+    expect(com).toContain('## 🗄️ Migrations de Banco de Dados (Flyway)')
+    expect(com).toContain('vem **desligada** por padrão')
+    expect(com).toContain('baseline-on-migrate=true')
+    expect(com).toContain('flyway_schema_history')
+    expect(com).toContain('SPRING_FLYWAY_ENABLED=false')
+    expect(com).toContain('IF NOT EXISTS')
+    const ora = (await gen({ generateMigrations: true, dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/FREEPDB1' })).get('backend/README.md')!
+    expect(ora).not.toContain('IF NOT EXISTS')
+    expect((await gen({})).get('backend/README.md')!).not.toContain('Migrations de Banco de Dados')
+    const liq = (await gen({ generateMigrations: true, migrationEngine: 'liquibase' })).get('backend/README.md')!
+    expect(liq).toContain('(Liquibase)')
+    expect(liq).not.toContain('flyway_schema_history')
+  })
+
   it('pom sem preview e com o módulo do Flyway para o banco', async () => {
     const pom = (await gen({ generateMigrations: true })).get('backend/pom.xml')!
     expect(pom).not.toContain('enable-preview')

@@ -57,6 +57,11 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 26. **H1** Excluir um **pedido com itens e subitens** (sem `ON DELETE CASCADE` no banco) nos apps Node (PostgreSQL, Oracle, MySQL, SQL Server) e Java: agora apaga subitens, itens e o pedido numa transação só (até 3 níveis; o Supabase continua com um nível). Se algo falhar, nada some.
 27. **H2** Fluxo "Antes de criar/editar" com aprovação num **item** do modal (pai já gravado): o aviso aparece e a lista recarrega sozinha, mostrando o pai e os outros itens gravados (Node e Java).
 
+## I. Flyway no README do backend Java (03/12/2026)
+28. **I1** Exportar o app Java com "Gerar Migrations SQL" **desligado** (padrão): o README do backend não tem a seção de migrations e o `pom.xml` não tem Flyway.
+29. **I2** Exportar com a opção **ligada** (Flyway) e subir contra um banco **que já tem as tabelas**: o app sobe, cria `flyway_schema_history` e **não** roda o `V1__init.sql` (baseline). Contra um banco **vazio**: o V1 cria as tabelas.
+30. **I3** Criar um `V2__teste.sql` simples, subir de novo (roda uma vez) e depois editar o V1 já aplicado: o app deve recusar subir por checksum, como o README avisa. Conferir também `SPRING_FLYWAY_ENABLED=false` (sobe sem o Flyway).
+
 ## F. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.

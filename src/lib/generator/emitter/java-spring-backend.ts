@@ -1563,10 +1563,15 @@ ${ast.migrationEngine === 'liquibase'
   ? `O versionamento de banco é automatizado com **Liquibase**:
 - Changelog mestre: \`src/main/resources/db/changelog/db.changelog-master.yaml\`
 - As tabelas e constraints são aplicadas automaticamente no boot do Spring Boot.`
-  : `O versionamento de banco é automatizado com **Flyway**:
-- Scripts de migração: \`src/main/resources/db/migration/V1__init.sql\`
-- Para novas alterações de schema, crie arquivos seguindo o padrão \`V2__descricao.sql\`.
-- As migrações executam automaticamente na inicialização da aplicação.`
+  : `O versionamento de banco é automatizado com **Flyway** (opção "Gerar Migrations SQL" da exportação; vem **desligada** por padrão, e só quem a liga recebe estes arquivos):
+- **\`V1__init.sql\`** (\`src/main/resources/db/migration/\`): cria as tabelas do projeto, como estavam no MetaBuilder no momento da exportação${ast.dbStack === 'oracle' ? '' : ' (com \`IF NOT EXISTS\`)'}. Não traz índices, chaves estrangeiras nem dados.
+- **Banco que já existe** (o caso comum no MetaBuilder, que trabalha sobre o banco do cliente): o app sobe com \`spring.flyway.baseline-on-migrate=true\`. Se o esquema já tem tabelas e ainda não tem o histórico do Flyway, ele registra o estado atual como a versão 1 e **não executa** o \`V1__init.sql\`; só as migrações seguintes (\`V2\`, \`V3\`...) rodam.
+- **Banco vazio**: o \`V1__init.sql\` cria as tabelas na primeira subida.
+- **Novas alterações de schema**: crie arquivos \`V2__descricao.sql\`, \`V3__outra.sql\`... na mesma pasta. Eles rodam em ordem, uma única vez cada, na inicialização.
+- **Nunca edite** um arquivo que já rodou: o Flyway guarda o checksum de cada um e recusa subir se algo mudou. Corrija com uma migração nova.
+- O histórico fica na tabela \`flyway_schema_history\`. O Hibernate **não** altera o schema (\`ddl-auto=none\`): só o Flyway altera.
+- Para desligar sem remover nada: \`SPRING_FLYWAY_ENABLED=false\` no ambiente.
+- O \`pom.xml\` já inclui o módulo do Flyway do seu banco (obrigatório no Flyway 10; sem ele a subida falha com "Unsupported Database").`
 }
 ` : ''
 
