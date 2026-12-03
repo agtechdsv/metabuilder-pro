@@ -20,9 +20,11 @@ export const BPM_RUNTIME_FILES = [
   // destinatários "usuários e grupos do sistema" (aprovação por perfil e e-mail do sistema no app exportado)
   ['lib/bpm/recipients.js', 'cli/recipients.js'],
   ['lib/bpm/recipients.d.ts', 'src/lib/bpm/recipients.d.ts'],
-  // anexos do e-mail e ação Download (xlsx, csv, pdf, json, ofx): só vai no app quando algum fluxo anexa arquivo ou tem Download (precisa de xlsx e jspdf)
+  // anexos do e-mail e ação Download (xlsx, csv, pdf, json, ofx): só vai no app quando algum fluxo anexa arquivo ou tem Download (a planilha é escrita por xlsxWriter.js, sem biblioteca; o PDF precisa do jspdf)
   ['lib/bpm/attachments.js', 'cli/attachments.js', t => t.replace("require('./bpmCore')", "require('./core')")],
   ['lib/bpm/attachments.d.ts', 'src/lib/bpm/attachments.d.ts'],
+  // planilha xlsx escrita direto em OOXML (sem a biblioteca xlsx, que tem alertas de segurança sem correção); o attachments.js a carrega por require('./xlsxWriter')
+  ['lib/bpm/xlsxWriter.js', 'cli/xlsxWriter.js'],
 ]
 
 // motor em Java (app Java exportado): caminho dentro do pacote bpm → arquivo de origem. O pacote vem como __GROUP__ e o gerador o troca pelo groupId.

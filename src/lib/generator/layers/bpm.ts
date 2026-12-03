@@ -20,7 +20,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   // o gerador de arquivos (xlsx, pdf...) só vai no app quando algum fluxo anexa arquivo ao e-mail ou tem a ação Download
   const needsFiles = bpmNeedsFiles(bpm)
   for (const [path, content] of Object.entries(BPM_RUNTIME_FILES)) {
-    if (!needsFiles && path.startsWith('lib/bpm/attachments.')) continue
+    if (!needsFiles && (path.startsWith('lib/bpm/attachments.') || path.startsWith('lib/bpm/xlsxWriter.'))) continue
     files.set(path, content)
   }
 
@@ -37,7 +37,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
 
   // dependências: e-mail (SMTP do cliente) e agendador
   const pkg = JSON.parse(files.get('package.json') ?? '{}')
-  pkg.dependencies = { ...(pkg.dependencies || {}), nodemailer: '^6.9.15', 'node-cron': '^3.0.3', ...(needsFiles ? { xlsx: '^0.18.5', jspdf: '^4.2.1' } : {}) }
+  pkg.dependencies = { ...(pkg.dependencies || {}), nodemailer: '^6.9.15', 'node-cron': '^3.0.3', ...(needsFiles ? { jspdf: '^4.2.1' } : {}) }
   pkg.devDependencies = { ...(pkg.devDependencies || {}), '@types/nodemailer': '^6.4.17', '@types/node-cron': '^3.0.11' }
   files.set('package.json', JSON.stringify(pkg, null, 2))
 }

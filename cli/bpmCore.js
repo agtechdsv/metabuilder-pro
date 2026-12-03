@@ -673,7 +673,7 @@ class BpmCore {
    * Regras "Campo calculado" do nó (rule.source === 'calc', rule.calc = { fn, childTable, fk, localKey, expr }): calcula, no banco, o valor para o
    * registro atual (uma subconsulta correlacionada sobre a tabela filha, a mesma de "Consultar dados") e o guarda na execução para o avaliador.
    * Precisa do registro NO BANCO: vale nos gatilhos "Ao criar/editar/excluir" (a gravação do documento já terminou) e em "Antes de editar" (o valor
-   * de antes da gravação); em "Antes de criar" o registro ainda não existe e o campo vale "ausente".
+   * de antes da gravação); em "Antes de criar" o registro ainda não existe e o cálculo é feito sobre os itens em memória (calcInMemory).
    */
   async prepareCalcRules(node, triggerTable, triggerData) {
     const store = this.runCtx.getStore()
@@ -691,7 +691,7 @@ class BpmCore {
     try {
       const table = strictIdent(triggerTable)
       const id = this.rowField(triggerData, 'id')
-      if (!table || id === undefined || id === null || id === '') return undefined // registro ainda não existe
+      if (!table || id === undefined || id === null || id === '') return this.calcInMemory(spec, triggerData) // registro ainda não existe ("Antes de criar"): usa o documento em memória
       const sub = await this.virtualFieldSql(spec, 't')
       const sql = `SELECT ${sub} AS "v" FROM "${table}" "t" WHERE "t".${this.idCol()} = ${this.ph(1)} ${this.limitSql(1)}`
       const rows = await this.executeQuery(sql, [id])
@@ -705,6 +705,60 @@ class BpmCore {
       this.noteIssue(`Campo calculado: ${e.message}`)
       return undefined
     }
+  }
+
+  /**
+   * Campo calculado sobre o documento EM MEMÓRIA (gatilho "Antes de criar", em que o registro ainda não existe no banco): a mesma conta da subconsulta
+   * (Soma, Média, Máximo, Mínimo, Contagem) feita sobre os itens que a tela mandou em `_details` (linhas criadas sozinhas e não tocadas ficam de fora, como na
+   * gravação). Fórmula sem função usa os campos do próprio registro. Sem itens enviados (`_details` ausente), o campo vale "ausente", como antes.
+   * Vazio ou não numérico vale nulo (como o NULL do SQL); divisão por zero vale nulo.
+   */
+  calcInMemory(spec, triggerData) {
+    if (!spec || typeof spec !== 'object' || !Array.isArray(spec.expr) || spec.expr.length === 0 || spec.expr.length > 200) throw new Error('Campo calculado inválido.')
+    let depth = 0
+    for (const tk of spec.expr) {
+      if (tk && tk.t === 'col' && strictIdent(tk.v)) continue
+      if (tk && tk.t === 'num' && /^\d+(\.\d+)?$/.test(String(tk.v))) continue
+      if (tk && tk.t === 'op' && ['+', '-', '*', '/', '(', ')'].includes(tk.v)) {
+        if (tk.v === '(') depth++
+        if (tk.v === ')') depth--
+        if (depth < 0) break
+        continue
+      }
+      throw new Error('Campo calculado: fórmula com termo inválido.')
+    }
+    if (depth !== 0) throw new Error('Campo calculado: fórmula com parênteses errados.')
+    const round = (x) => (typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e8 ? Math.round(x * 1e10) / 1e10 : x)
+    const evalRow = (row) => {
+      let i = 0
+      const num = (v) => { if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) return null; const n = Number(v); return Number.isFinite(n) ? n : null }
+      const peek = () => spec.expr[i]
+      const isOp = (v) => { const t = peek(); return !!t && t.t === 'op' && t.v === v }
+      const atom = () => {
+        const t = spec.expr[i++]
+        if (t.t === 'num') return Number(t.v)
+        if (t.t === 'col') return num(this.rowField(row, t.v))
+        if (t.v === '(') { const v = sum(); i++; return v }
+        if (t.v === '-') { const v = atom(); return v === null ? null : -v }
+        if (t.v === '+') return atom()
+        return null
+      }
+      const prod = () => { let a = atom(); while (isOp('*') || isOp('/')) { const op = spec.expr[i++].v; const b = atom(); a = a === null || b === null ? null : op === '*' ? a * b : (b === 0 ? null : a / b) } return a }
+      const sum = () => { let a = prod(); while (isOp('+') || isOp('-')) { const op = spec.expr[i++].v; const b = prod(); a = a === null || b === null ? null : op === '+' ? a + b : a - b } return a }
+      return sum()
+    }
+    if (!spec.fn) return triggerData ? round(evalRow(triggerData)) : undefined
+    const child = strictIdent(spec.childTable)
+    if (!AGG_FNS[spec.fn] || !child) throw new Error('Campo calculado com relação inválida.')
+    if (!triggerData || !Array.isArray(triggerData._details)) return undefined
+    const touched = (r) => !(r && r._isNew && r._auto && !r._touched && !(Array.isArray(r._details) && r._details.length > 0))
+    const rows = triggerData._details.filter((d) => d && typeof d === 'object' && String(d.model_name || '').split('.').pop().toLowerCase() === child.toLowerCase() && touched(d))
+    if (spec.fn === 'count') return rows.length
+    const vals = rows.map(evalRow).filter((v) => v !== null)
+    if (spec.fn === 'sum') return round(vals.reduce((a, b) => a + b, 0))
+    if (vals.length === 0) return null
+    if (spec.fn === 'avg') return round(vals.reduce((a, b) => a + b, 0) / vals.length)
+    return spec.fn === 'min' ? Math.min(...vals) : Math.max(...vals)
   }
 
   evaluateCondition(node, triggerTable, triggerData) {

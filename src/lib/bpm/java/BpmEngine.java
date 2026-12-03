@@ -1304,7 +1304,7 @@ public class BpmEngine {
     /**
      * Regras "Campo calculado" do nó (source = "calc", calc = { fn, childTable, fk, localKey, expr }): calcula, no banco, o valor para o registro atual e o
      * guarda na execução para o avaliador (que é síncrono). Precisa do registro NO BANCO: vale em "Ao criar/editar/excluir" e em "Antes de editar";
-     * em "Antes de criar" o registro ainda não existe e o campo vale "ausente".
+     * em "Antes de criar" o registro ainda não existe e o cálculo é feito sobre os itens em memória (calcInMemory).
      */
     private void prepareCalcRules(JsonNode node, String triggerTable, Map<String, Object> triggerData) {
         RunCtx ctx = runCtx.get();
@@ -1325,7 +1325,7 @@ public class BpmEngine {
         try {
             String table = strictIdent(triggerTable);
             Object id = rowField(triggerData, "id");
-            if (table == null || id == UNDEF || id == null || String.valueOf(id).isEmpty()) return UNDEF; // registro ainda não existe
+            if (table == null || id == UNDEF || id == null || String.valueOf(id).isEmpty()) return calcInMemory(spec, triggerData); // registro ainda não existe ("Antes de criar"): usa o documento em memória
             String sub = virtualFieldSql(spec, "t");
             String idCol = oracle() ? "id" : "\"id\"";
             String sql = "SELECT " + sub + " AS \"v\" FROM \"" + table + "\" \"t\" WHERE \"t\"." + idCol + " = " + ph(1) + " " + (oracle() ? "FETCH FIRST 1 ROWS ONLY" : "LIMIT 1");
@@ -1343,6 +1343,120 @@ public class BpmEngine {
             noteIssue("Campo calculado: " + e.getMessage());
             return UNDEF;
         }
+    }
+
+    /**
+     * Campo calculado sobre o documento EM MEMÓRIA (gatilho "Antes de criar", em que o registro ainda não existe no banco). Igual a calcInMemory de
+     * cli/bpmCore.js: a mesma conta da subconsulta (Soma, Média, Máximo, Mínimo, Contagem) sobre os itens que a tela mandou em "_details" (linhas criadas
+     * sozinhas e não tocadas ficam de fora). Fórmula sem função usa os campos do próprio registro. Sem "_details", vale "ausente". Vazio ou não numérico
+     * vale nulo (como o NULL do SQL); divisão por zero vale nulo.
+     */
+    private Object calcInMemory(JsonNode spec, Map<String, Object> triggerData) {
+        JsonNode expr = spec == null ? null : spec.get("expr");
+        if (spec == null || !spec.isObject() || expr == null || !expr.isArray() || expr.size() == 0 || expr.size() > 200) {
+            throw new IllegalStateException("Campo calculado inválido.");
+        }
+        int depth = 0;
+        List<String[]> toks = new ArrayList<>();
+        for (JsonNode tk : expr) {
+            String t = str(tk, "t");
+            String v = str(tk, "v");
+            if ("col".equals(t) && strictIdent(v) != null) {
+                toks.add(new String[] { "col", v });
+            } else if ("num".equals(t) && v != null && PLAIN_NUMBER.matcher(v).matches()) {
+                toks.add(new String[] { "num", v });
+            } else if ("op".equals(t) && v != null && List.of("+", "-", "*", "/", "(", ")").contains(v)) {
+                if (v.equals("(")) depth++;
+                if (v.equals(")")) depth--;
+                if (depth < 0) throw new IllegalStateException("Campo calculado: fórmula com parênteses errados.");
+                toks.add(new String[] { "op", v });
+            } else {
+                throw new IllegalStateException("Campo calculado: fórmula com termo inválido.");
+            }
+        }
+        if (depth != 0) throw new IllegalStateException("Campo calculado: fórmula com parênteses errados.");
+        JsonNode fnNode = spec.get("fn");
+        boolean aggregated = fnNode != null && !fnNode.isNull() && !fnNode.asText().isEmpty();
+        if (!aggregated) return triggerData == null ? UNDEF : roundCalc(evalCalcRow(toks, triggerData));
+        String fn = fnNode.asText();
+        String child = strictIdent(str(spec, "childTable"));
+        if (!AGG_FNS.containsKey(fn) || child == null) throw new IllegalStateException("Campo calculado com relação inválida.");
+        Object details = triggerData == null ? UNDEF : rowField(triggerData, "_details");
+        if (!(details instanceof List)) return UNDEF;
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Object o : (List<?>) details) {
+            if (!(o instanceof Map)) continue;
+            @SuppressWarnings("unchecked") Map<String, Object> d = (Map<String, Object>) o;
+            String model = String.valueOf(rowField(d, "model_name") == UNDEF || rowField(d, "model_name") == null ? "" : rowField(d, "model_name"));
+            if (!model.substring(model.lastIndexOf('.') + 1).equalsIgnoreCase(child)) continue;
+            Object sub = d.get("_details");
+            boolean hasSub = sub instanceof List && !((List<?>) sub).isEmpty();
+            if (Boolean.TRUE.equals(d.get("_isNew")) && Boolean.TRUE.equals(d.get("_auto")) && !Boolean.TRUE.equals(d.get("_touched")) && !hasSub) continue; // linha criada sozinha, sem toque
+            rows.add(d);
+        }
+        if (fn.equals("count")) return (double) rows.size();
+        List<Double> vals = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Double v = evalCalcRow(toks, r);
+            if (v != null) vals.add(v);
+        }
+        double total = 0;
+        for (double v : vals) total += v;
+        if (fn.equals("sum")) return roundCalc(total);
+        if (vals.isEmpty()) return null;
+        if (fn.equals("avg")) return roundCalc(total / vals.size());
+        double best = vals.get(0);
+        for (double v : vals) best = fn.equals("min") ? Math.min(best, v) : Math.max(best, v);
+        return best;
+    }
+
+    private static Double roundCalc(Double x) {
+        if (x == null) return null;
+        return Double.isFinite(x) && Math.abs(x) < 1e8 ? Math.round(x * 1e10) / 1e10 : x;
+    }
+
+    private static Double calcNum(Object v) {
+        if (v == UNDEF || v == null) return null;
+        if (v instanceof String && ((String) v).trim().isEmpty()) return null;
+        double d = jsNumber(v);
+        return Double.isNaN(d) || Double.isInfinite(d) ? null : d;
+    }
+
+    /** Valor da fórmula numa linha (precedência de * e / sobre + e -; nulo se algum termo é vazio, como no SQL). */
+    private Double evalCalcRow(List<String[]> toks, Map<String, Object> row) {
+        int[] pos = { 0 };
+        return calcSum(toks, row, pos);
+    }
+
+    private Double calcSum(List<String[]> toks, Map<String, Object> row, int[] pos) {
+        Double a = calcProd(toks, row, pos);
+        while (pos[0] < toks.size() && toks.get(pos[0])[0].equals("op") && (toks.get(pos[0])[1].equals("+") || toks.get(pos[0])[1].equals("-"))) {
+            String op = toks.get(pos[0]++)[1];
+            Double b = calcProd(toks, row, pos);
+            a = a == null || b == null ? null : op.equals("+") ? a + b : a - b;
+        }
+        return a;
+    }
+
+    private Double calcProd(List<String[]> toks, Map<String, Object> row, int[] pos) {
+        Double a = calcAtom(toks, row, pos);
+        while (pos[0] < toks.size() && toks.get(pos[0])[0].equals("op") && (toks.get(pos[0])[1].equals("*") || toks.get(pos[0])[1].equals("/"))) {
+            String op = toks.get(pos[0]++)[1];
+            Double b = calcAtom(toks, row, pos);
+            a = a == null || b == null ? null : op.equals("*") ? a * b : (b == 0 ? null : a / b);
+        }
+        return a;
+    }
+
+    private Double calcAtom(List<String[]> toks, Map<String, Object> row, int[] pos) {
+        if (pos[0] >= toks.size()) return null;
+        String[] t = toks.get(pos[0]++);
+        if (t[0].equals("num")) return Double.parseDouble(t[1]);
+        if (t[0].equals("col")) return calcNum(rowField(row, t[1]));
+        if (t[1].equals("(")) { Double v = calcSum(toks, row, pos); pos[0]++; return v; }
+        if (t[1].equals("-")) { Double v = calcAtom(toks, row, pos); return v == null ? null : -v; }
+        if (t[1].equals("+")) return calcAtom(toks, row, pos);
+        return null;
     }
 
     // ───────────────────────── filtros e ações ─────────────────────────

@@ -70,13 +70,28 @@ Subiram: Spring Boot 3.3.0 → **3.5.16**, jjwt 0.11.5 → **0.13.0** (API nova:
 
 33. **I3** Subir o backend Java de um projeto com **Flyway ligado** (Spring Boot 3.5 traz o Flyway 11): conferir que o módulo do seu banco (PostgreSQL ou Oracle) é reconhecido, sem "Unsupported Database".
 
-## J. Já codado antes e ainda sem teste seu (resumo)
+## J. Campo calculado em "Antes de criar" (03/12/2026)
+Agora a regra "Valor: campo calculado" (Soma, Média, Máximo, Mínimo, Contagem sobre os itens, ou fórmula do próprio registro) funciona no gatilho **Antes de criar**: o motor calcula sobre os **itens que a tela mandou** (em memória), porque o pedido ainda não existe no banco. Vale no Agente, no app Node e no app Java; a linha de item criada sozinha pelo formulário e não tocada **não conta**. Testado só com fixtures (JavaScript = Java, 7 cenários).
+34. **J1** Fluxo "Antes de criar" no pedido: regra "campo calculado" SOMA(quantidade × preço) dos itens **>= 1000** e resposta que **barra** com mensagem. Cadastrar um pedido novo com itens que somam menos: grava; com itens que somam 1000 ou mais: barra e nada é gravado.
+35. **J2** Repetir com **CONTAGEM** dos itens (ex.: "== 3") e conferir que a linha em branco que o formulário cria sozinha não é contada.
+36. **J3** Conferir no app Node e no app Java exportados (a tela de cadastro envia os itens junto no "Antes de criar"). Se o app exportado **não** mandar os itens no pedido, o campo vale "ausente" e a regra não barra: me avise.
+> Fora desta entrega: em **"Antes de editar"** o campo calculado continua lendo os itens **como estão no banco** (antes da gravação); posso trocar para o documento em memória se você quiser.
+
+## K. Planilha xlsx sem biblioteca no app Node (03/12/2026)
+O app Node exportado deixou de depender da biblioteca `xlsx` (SheetJS, com alertas de segurança sem correção): a planilha do anexo de e-mail e da ação Download é escrita por `lib/bpm/xlsxWriter.js`, igual ao Java. Conferido por teste: o ZIP é válido (CRC de cada parte), os valores e formatos lidos de volta são os mesmos do Java, 5 mil linhas, acentos e caracteres especiais.
+37. **K1** App Node com ação Download ou e-mail com anexo em **xlsx**: abrir o arquivo no **Excel** e no **Google Planilhas** (aba "Dados", número como número, `#,##0.00` nas colunas numéricas, datas como data, acentos certos). O Excel é o juiz final: os testes só leem o arquivo de volta por uma biblioteca.
+38. **K2** Exportar de novo e conferir no `package.json` do app que **não** há mais `xlsx` e que `npm audit --omit=dev` não aponta o SheetJS.
+> O Agente (IDE) ainda usa `xlsx` na exportação de dados das telas (`export_handler.js`); fica para uma próxima etapa.
+
+## L. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.
 - E-mail para **várias tabelas** (mensagens separadas) e aprovação no Java.
 
 ## O que NÃO foi testado (honestidade)
+- **Itens retidos junto do pedido (apps Node e Java):** só há desenho (`docs/bpm-itens-retidos-design.md`), aguardando suas respostas. Hoje, se o fluxo retém o pedido, os itens enviados no mesmo documento **não** ficam guardados.
+- **Painel e contador de processos em andamento:** não começou.
 - Nenhum destes itens rodou contra **banco real** nem no navegador: os testes automáticos usam banco de mentira e o Spring sem banco; o Maven compilou o backend Java e o motor passou nas fixtures (PG e Oracle) no JDK.
 - A transação do documento no Node só tem teste de geração (texto e sintaxe), não de execução com `pg`.
 - A Central do app exportado com os arquivos da ação Download rodando de verdade (nenhum app exportado foi executado); o Java só foi compilado (a gravação do arquivo e do .meta.json pelo serviço não tem teste de execução; o gerador de arquivos tem).

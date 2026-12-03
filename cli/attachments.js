@@ -5,7 +5,7 @@
  * Função pura (sem rede), para poder ser testada. O envio em si é feito pelo servidor (POST /api/automations/email).
  */
 
-const XLSX = require('xlsx')
+const { buildXlsx } = require('./xlsxWriter')
 const { formatCell } = require('./bpmCore')
 
 const NUMERIC_TYPE = /numeric|decimal|double|real|float|money/i
@@ -207,30 +207,9 @@ function buildAttachment({ format, filename, dataset }) {
     return { filename, content: Buffer.from(text, 'utf8').toString('base64'), contentType: CSV_MIME }
   }
 
-  const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true })
-  const cols = (dataset && dataset.columns) || []
-  // formato das células por tipo da coluna e largura pelo maior texto
-  ws['!cols'] = cols.map((c, i) => ({ wch: Math.min(60, Math.max(10, ...aoa.map((row) => String(row[i] instanceof Date ? 'dd/mm/aaaa hh:mm' : row[i]).length))) }))
-  cols.forEach((c, ci) => {
-    const t = String(c.type || '')
-    for (let ri = 1; ri < aoa.length; ri++) {
-      const cell = ws[XLSX.utils.encode_cell({ r: ri, c: ci })]
-      if (!cell) continue
-      if (cell.t === 'd' && cell.v instanceof Date) {
-        // número de série do Excel (hora local): o Google Planilhas não mostra célula de data do tipo "d"
-        const d = cell.v
-        const serial = (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000
-        cell.t = 'n'
-        cell.v = serial
-        cell.z = d.getHours() || d.getMinutes() || d.getSeconds() ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy'
-      } else if (cell.t === 'd') cell.z = 'dd/mm/yyyy hh:mm'
-      else if (cell.t === 'n') cell.z = NUMERIC_TYPE.test(t) ? '#,##0.00' : '#,##0'
-    }
-  })
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Dados')
-  const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx', cellDates: true })
-  return { filename, content: Buffer.from(buffer).toString('base64'), contentType: XLSX_MIME }
+  // escrito direto em OOXML (cli/xlsxWriter.js), sem a biblioteca xlsx: formatos por tipo da coluna e largura pelo maior texto
+  const buffer = buildXlsx((dataset && dataset.columns) || [], aoa)
+  return { filename, content: buffer.toString('base64'), contentType: XLSX_MIME }
 }
 
 module.exports = { buildAttachment, datasetToRows, cellValue, ATTACH_FORMATS }

@@ -75,7 +75,8 @@ describe('ação Download no app Node exportado', () => {
       expect(files.get('lib/bpm/attachments.js')).toContain("require('./core')")
       expect(files.get('lib/bpm/attachments.d.ts')).toContain('buildAttachment')
       const pkg = JSON.parse(files.get('package.json')!)
-      expect(pkg.dependencies.xlsx).toBeTruthy()
+      expect(pkg.dependencies.xlsx).toBeUndefined() // a planilha é escrita por lib/bpm/xlsxWriter.js, sem biblioteca
+      expect(files.get('lib/bpm/xlsxWriter.js')).toContain('buildXlsx')
       expect(pkg.dependencies.jspdf).toBeTruthy()
       // a rota da Central serve PDF e OFX com o tipo certo, e o menu leva à Central
       expect(files.get('app/api/downloads/[id]/route.ts')).toContain("pdf: 'application/pdf'")
@@ -91,6 +92,7 @@ describe('ação Download no app Node exportado', () => {
     expect(files.get('lib/bpm/runtime.ts')).not.toContain('saveExport')
     const pkg = JSON.parse(files.get('package.json')!)
     expect(pkg.dependencies.xlsx).toBeUndefined()
+    expect(files.has('lib/bpm/xlsxWriter.js')).toBe(false)
     expect(pkg.dependencies.jspdf).toBeUndefined()
     expect(files.get('app/(protected)/layout.tsx')).not.toContain('"id": "downloads"')
   })
@@ -101,7 +103,8 @@ describe('ação Download no app Node exportado', () => {
     expect(rt).toContain("import { buildAttachment } from './attachments'")
     expect(rt).not.toContain('saveExport')
     expect(syntaxErrors(rt, 'runtime.ts')).toEqual([])
-    expect(JSON.parse(files.get('package.json')!).dependencies.xlsx).toBeTruthy()
+    expect(JSON.parse(files.get('package.json')!).dependencies.xlsx).toBeUndefined()
+    expect(files.has('lib/bpm/xlsxWriter.js')).toBe(true)
   })
 
   it('sem login: a ação Download não liga (segue parando com aviso) e não cria item de menu', async () => {
@@ -122,7 +125,7 @@ describe('gerador de arquivos do app exportado (lib/bpm/attachments.js)', () => 
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     try {
-      for (const n of ['core.js', 'approvalHold.js', 'approvalRetain.js', 'attachments.js']) writeFileSync(join(dir, n), BPM_RUNTIME_FILES['lib/bpm/' + n])
+      for (const n of ['core.js', 'approvalHold.js', 'approvalRetain.js', 'attachments.js', 'xlsxWriter.js']) writeFileSync(join(dir, n), BPM_RUNTIME_FILES['lib/bpm/' + n])
       const { buildAttachment } = createRequire(import.meta.url)(join(dir, 'attachments.js'))
       const dataset = { name: 'pend', columns: [{ key: 'id', label: 'Pedido', type: 'integer' }, { key: 'nome', label: 'Nome', type: 'text' }], rows: [{ id: 1, nome: 'Ação' }, { id: 2, nome: 'B' }] }
       const sig: Record<string, (b: Buffer) => boolean> = {
