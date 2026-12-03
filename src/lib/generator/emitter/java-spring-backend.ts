@@ -1,6 +1,7 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { credentialColumns, getReferencingFields } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
+import { generateJavaDocument } from './java-spring-document'
 import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
 
 /** Segredo aleatório de 256 bits, único por exportação: o app exportado nunca sai com uma chave igual à de outro projeto. */
@@ -77,6 +78,9 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
         generateProjectionInterface(model, ast, groupId, route))
     }
   }
+
+  // gravação do documento (mestre + itens + subitens) numa transação
+  generateJavaDocument(ast, files, basePkg, groupId)
 
   // erro de validação do cadastro: 400 com a lista do que falta (e não o erro genérico do Spring)
   files.set(`${basePkg}/config/ValidationExceptionHandler.java`, validationHandlerJava(groupId))

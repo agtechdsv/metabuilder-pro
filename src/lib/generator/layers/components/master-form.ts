@@ -62,11 +62,13 @@ export function generateMasterFormComponent(files: Map<string, string>, targetLa
   const dict = getGeneratorDictionary(targetLang)
   files.set('components/DetailMasterForm.tsx', `'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Save, CheckCircle, AlertTriangle, X, Loader2 } from 'lucide-react'
+import { saveDocument } from '@/app/actions/document'
+import { DOCUMENT_SAVE, beginBatch, endBatch, wrapCreate, wrapUpdate, type DocBatch } from '@/lib/document-batch'
 
 export interface DetailMasterFormProps {
   id: string
@@ -78,10 +80,15 @@ export interface DetailMasterFormProps {
   /** cadastro: cria o mestre e, com o id novo, grava as abas (detalhes e subdetalhes) que foram preenchidas antes */
   createAction?: (payload: Record<string, any>) => Promise<any>
   pkColumn?: string
+  /** tabela do mestre: com ela o mestre, os detalhes e os subdetalhes são gravados juntos, numa transação (tudo ou nada) */
+  docTable?: string
 }
 
 ${MASK_FUNCTION}
-export function DetailMasterForm({ id, backPath, title, updateAction, children, isView, createAction, pkColumn }: DetailMasterFormProps) {
+export function DetailMasterForm({ id, backPath, title, updateAction: updateActionProp, children, isView, createAction: createActionProp, pkColumn, docTable }: DetailMasterFormProps) {
+  // com a gravação do documento ligada, criar/editar o mestre entra na fila do lote e vai junto com os itens (uma transação)
+  const updateAction = useMemo(() => (DOCUMENT_SAVE && docTable ? wrapUpdate(docTable, updateActionProp) : updateActionProp), [docTable, updateActionProp])
+  const createAction = useMemo(() => (DOCUMENT_SAVE && docTable && createActionProp ? wrapCreate(docTable, createActionProp) : createActionProp), [docTable, createActionProp])
   const router = useRouter()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [mounted, setMounted] = useState(false)
@@ -129,7 +136,10 @@ export function DetailMasterForm({ id, backPath, title, updateAction, children, 
     const silent = e.nativeEvent?.isSilentSave || e.isSilentSave
     setIsSubmitting(true)
     if (!silent) window.dispatchEvent(new CustomEvent('page-progress-start'))
+    let batch: DocBatch | null = null
     try {
+      // cadastro, ou edição completa (não a silenciosa que vem depois do salvar da aba): um lote só para o mestre e as abas
+      if (DOCUMENT_SAVE && docTable && (createActionProp || !silent)) batch = beginBatch(saveDocument)
       const formData = new FormData(e.currentTarget)
       const payload: Record<string, any> = {}
       formData.forEach((v, k) => { payload[k] = v })
@@ -140,11 +150,18 @@ export function DetailMasterForm({ id, backPath, title, updateAction, children, 
       if (createAction) {
         // cadastro: 1) cria o mestre; 2) as abas gravam seus itens com o id novo (detalhes e subdetalhes); 3) abre o registro criado
         const created: any = await createAction(payload)
-        const newId = created?.id ?? (pkColumn ? created?.[pkColumn] : undefined) ?? created?.ID
+        let newId = created?.id ?? (pkColumn ? created?.[pkColumn] : undefined) ?? created?.ID
         if (newId === undefined || newId === null || newId === '') throw new Error('${dict.feedback.err_saving_changes}')
         const promises: Promise<any>[] = []
         window.dispatchEvent(new CustomEvent('save-all-relations', { detail: { parentId: String(newId), promises } }))
         await Promise.allSettled(promises)
+        if (batch) {
+          // grava o mestre e as abas numa transação; o id novo vem de volta pela referência
+          const done = await batch.flush()
+          if (done.held) { setToastType('success'); setToastMessage(done.held); router.push(backPath); return }
+          newId = done.ids[String(newId)]
+          if (newId === undefined || newId === null || newId === '') throw new Error('${dict.feedback.err_saving_changes}')
+        }
         const embedded = typeof window !== 'undefined' && (new URLSearchParams(window.location.search).get('embedded') === 'true' || window.parent !== window)
         if (typeof window !== 'undefined' && window.parent !== window) {
           window.parent.postMessage({ type: 'RECORD_SAVED', action: 'create', id: String(newId), payload, updatedRecord: { ...payload, id: newId } }, '*')
@@ -153,10 +170,18 @@ export function DetailMasterForm({ id, backPath, title, updateAction, children, 
         return
       }
       await updateAction(id, payload)
+      if (batch) {
+        // edição completa: o mestre e as abas entram no mesmo lote e gravam juntos
+        const relPromises: Promise<any>[] = []
+        window.dispatchEvent(new CustomEvent('save-all-relations', { detail: { parentId: String(id), promises: relPromises } }))
+        await Promise.allSettled(relPromises)
+        const done = await batch.flush()
+        if (done.held) { setToastType('success'); setToastMessage(done.held); return }
+      }
       if (!silent) {
         setToastType('success')
         setToastMessage('${dict.feedback.record_updated}')
-        window.dispatchEvent(new CustomEvent('save-all-relations'))
+        if (!batch) window.dispatchEvent(new CustomEvent('save-all-relations'))
         if (typeof window !== 'undefined' && window.parent !== window) {
           window.parent.postMessage({
             type: 'RECORD_SAVED',
@@ -183,6 +208,7 @@ export function DetailMasterForm({ id, backPath, title, updateAction, children, 
         setToastMessage(err?.message || '${dict.feedback.err_saving_changes}')
       }
     } finally {
+      if (batch) endBatch(batch)
       setIsSubmitting(false)
       if (!silent) window.dispatchEvent(new CustomEvent('page-progress-complete'))
     }

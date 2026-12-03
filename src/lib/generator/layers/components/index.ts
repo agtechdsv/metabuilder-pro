@@ -11,6 +11,7 @@ import { generateSchedulerBoardComponent } from './scheduler-board'
 import { generateMapBoardComponent } from './map-board'
 import { generateBlueprintBoardComponent } from './blueprint-board'
 import { generateMindMapBoardComponent } from './mindmap-board'
+import { generateDocumentBatch } from './document-batch'
 
 export * from './ui-primitives'
 export * from './relation-section'
@@ -34,6 +35,8 @@ export function generateComponents(ast: AppAST, files: Map<string, string>) {
   generateUiPrimitives(files, ast.targetLanguage)
   generateRelationSectionComponent(files, ast.targetLanguage)
   generateMasterFormComponent(files, ast.targetLanguage)
+  // gravação do documento (mestre + itens + subitens) em uma transação
+  generateDocumentBatch(ast, files)
   generateByocComponents(ast, files)
   generateKanbanBoardComponent(files)
   generateTimelineBoardComponent(files)

@@ -496,7 +496,7 @@ ${tabsHeader}
         <div className="p-8">
           {/* Formulário com Suporte a Abas */}
           <div className={(!${hasAnyTabs} || activeTab === 0) ? 'block' : 'hidden'}>
-            <DetailMasterForm id={id} backPath={backPath} title={title} updateAction={updateAction} isView={isView} createAction={createAction} pkColumn="${pk}">
+            <DetailMasterForm id={id} backPath={backPath} title={title} updateAction={updateAction} isView={isView} createAction={createAction} pkColumn="${pk}" docTable="${String(route.modelTable || route.modelName || '').split('.').pop()!.toLowerCase()}">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-x-6 gap-y-6">
 ${formFieldsHtml}
               </div>

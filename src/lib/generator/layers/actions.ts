@@ -231,18 +231,44 @@ function generatePgClient(ast: AppAST) {
   if (!schemas.includes('public')) schemas.push('public')
   const searchPath = schemas.length > 1 ? `
   options: '-c search_path=${schemas.join(',')}',` : ''
-  return `import { Pool } from 'pg'
+  return `import { Pool, PoolClient } from 'pg'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,${searchPath}
 })
 
+// Transação do documento (mestre + itens + subitens): dentro de runInTransaction toda consulta do mesmo fluxo usa a MESMA conexão
+const txStore = new AsyncLocalStorage<{ client: PoolClient; active: boolean }>()
+
 export async function query(text: string, params?: any[]) {
   const start = Date.now()
-  const res = await pool.query(text, params)
+  const tx = txStore.getStore()
+  const res = tx && tx.active ? await tx.client.query(text, params) : await pool.query(text, params)
   const duration = Date.now() - start
   console.log('Executed query', { text, duration, rows: res.rowCount })
   return res
+}
+
+/** Executa fn numa transação (BEGIN ... COMMIT; qualquer erro desfaz tudo). Dentro de outra transação, apenas continua nela. */
+export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  const current = txStore.getStore()
+  if (current && current.active) return fn()
+  const client = await pool.connect()
+  const store = { client, active: true }
+  try {
+    await client.query('BEGIN')
+    const result = await txStore.run(store, fn)
+    await client.query('COMMIT')
+    return result
+  } catch (err) {
+    try { await client.query('ROLLBACK') } catch { /* a conexão já caiu */ }
+    throw err
+  } finally {
+    // quem ficou rodando depois (ex.: automações sem await) volta a usar o pool, nunca a conexão devolvida
+    store.active = false
+    client.release()
+  }
 }
 `
 }

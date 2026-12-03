@@ -9,6 +9,8 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { CustomActionButton } from '@/components/ui/custom-action-button'
 import { AutocompleteInput } from '@/components/AutocompleteInput'
+import { saveDocument } from '@/app/actions/document'
+import { DOCUMENT_SAVE, activeBatch, beginBatch, endBatch, wrapCreate, wrapUpdate, type DocBatch } from '@/lib/document-batch'
 import {
   ChevronDown,
   ChevronUp,
@@ -1015,11 +1017,11 @@ export function DetailRelationSection({
   hideFooter = false,
   readOnly = false,
   isView = false,
-  createAction,
-  updateAction,
+  createAction: createActionProp,
+  updateAction: updateActionProp,
   deleteAction,
-  createSubAction,
-  updateSubAction,
+  createSubAction: createSubActionProp,
+  updateSubAction: updateSubActionProp,
   deleteSubAction,
   relationalOptions,
   parentItem,
@@ -1031,6 +1033,11 @@ export function DetailRelationSection({
   const sectionRef = useRef<HTMLDivElement>(null)
   const subConfig = useMemo(() => (subDetails && subDetails[0]) || null, [subDetails])
   const subTable = subConfig?.relatedTable || ''
+  // gravação do documento: com um lote aberto (o salvar do mestre ou o desta aba), criar/editar só entra na fila e grava junto, numa transação
+  const createAction = useMemo(() => wrapCreate(relatedTable, createActionProp), [relatedTable, createActionProp])
+  const updateAction = useMemo(() => wrapUpdate(relatedTable, updateActionProp), [relatedTable, updateActionProp])
+  const createSubAction = useMemo(() => (createSubActionProp && subTable ? wrapCreate(subTable, createSubActionProp) : createSubActionProp), [subTable, createSubActionProp])
+  const updateSubAction = useMemo(() => (updateSubActionProp && subTable ? wrapUpdate(subTable, updateSubActionProp) : updateSubActionProp), [subTable, updateSubActionProp])
   const editableFields = useMemo(() => fields.filter(f => !f.isPrimaryKey && f.dbColumn !== foreignKey), [fields, foreignKey])
   const detailSingular = label.endsWith('s') ? label.slice(0, -1) : label
   const subFields = useMemo(() => {
@@ -1416,7 +1423,10 @@ export function DetailRelationSection({
   const handleSaveAll = async (silent = false, customParentId?: string) => {
     setIsSubmitting(true)
     if (silent !== true) window.dispatchEvent(new CustomEvent('page-progress-start'))
+    let ownBatch: DocBatch | null = null
     try {
+      // o salvar desta aba (sem o mestre junto) também grava detalhes e subdetalhes numa transação só
+      if (DOCUMENT_SAVE && silent !== true && !activeBatch()) ownBatch = beginBatch(saveDocument)
       const targetParentId = customParentId || parentId
       const sectionEl = sectionRef.current || document.querySelector('.relation-section-container')
 
@@ -1534,6 +1544,8 @@ export function DetailRelationSection({
         }
       }
 
+      if (ownBatch) await ownBatch.flush()
+
       if (silent !== true) {
         setToastType('success')
         setToastMessage('${dict.feedback.changes_saved}')
@@ -1546,6 +1558,7 @@ export function DetailRelationSection({
         setToastMessage(err?.message || '${dict.feedback.err_saving_changes}')
       }
     } finally {
+      if (ownBatch) endBatch(ownBatch)
       setIsSubmitting(false)
       if (silent !== true) window.dispatchEvent(new CustomEvent('page-progress-complete'))
     }
