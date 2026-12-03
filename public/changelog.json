@@ -1,16 +1,4 @@
 {
-  "v1.0.31": {
-    "date": "2026-12-02",
-    "pt": [
-      "## 🚀 MetaBuilder PRO v1.0.31\n\n### 🖥️ IDE Local\n- **Servidores de teste esquecidos somem sozinhos:** se a IDE cair ou for fechada à força, os servidores de teste que ficaram rodando são encerrados automaticamente na próxima abertura, sem perguntar nada. Antes eles ficavam travados, com a página carregando para sempre, e ainda seguravam a porta.\n- **Console mais claro:** os avisos do `npm install` (como pacotes antigos) deixam de aparecer em vermelho como se fossem erro."
-    ],
-    "en": [
-      "## 🚀 MetaBuilder PRO v1.0.31\n\n### 🖥️ Local IDE\n- **Forgotten test servers go away on their own:** if the IDE crashes or is force-closed, any test servers left running are stopped automatically the next time it opens, with no prompt. Before, they stayed stuck, with the page loading forever, and still held the port.\n- **Clearer console:** `npm install` warnings (such as outdated packages) no longer show in red as if they were errors."
-    ],
-    "es": [
-      "## 🚀 MetaBuilder PRO v1.0.31\n\n### 🖥️ IDE Local\n- **Los servidores de prueba olvidados desaparecen solos:** si la IDE se cae o se cierra a la fuerza, los servidores de prueba que quedaron en ejecución se detienen automáticamente en la próxima apertura, sin preguntar. Antes quedaban bloqueados, con la página cargando para siempre, y además retenían el puerto.\n- **Consola más clara:** los avisos de `npm install` (como paquetes antiguos) dejan de aparecer en rojo como si fueran errores."
-    ]
-  },
   "v1.0.0": {
     "date": "2026-07-21",
     "pt": [
