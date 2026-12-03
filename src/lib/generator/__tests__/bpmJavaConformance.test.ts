@@ -103,7 +103,8 @@ describe.skipIf(!jdk || !libs)('motor de BPM em Java: conformidade com as fixtur
       const attFile = join(runnerDir, '..', 'conformance', 'attachments.json')
       const att = spawnSync(join(jdk!, 'bin', 'java' + exe), ['-Dfile.encoding=UTF-8', '-cp', [out, ...libs!].join(delimiter), 'com.app.bpm.BpmAttachmentRunner', attFile], { encoding: 'utf8' })
       expect(att.stderr, 'stderr dos anexos').toBe('')
-      const norm = (t: string) => t.replace(/<(DTSERVER|DTSTART|DTEND|DTASOF)>\d{14}/g, '<$1>X').replace(/<FITID>\d{14}\d+/g, '<FITID>X')
+      // a hora de geração (DTSERVER) aparece também em DTPOSTED (linha sem data) e no FITID (linha sem id): troca-a em todo o arquivo, senão a virada de segundo entre o Java e o JS derruba o teste
+      const norm = (t: string) => { const gen = t.match(/<DTSERVER>(\d{14})/)?.[1]; return gen ? t.split(gen).join('<GEN>') : t }
       const got = new Map<string, string>()
       const raw = new Map<string, Buffer>()
       for (const l of (att.stdout || '').split(/\r?\n/)) if (l.startsWith('ARQ ')) { const [, name, fmt, b64] = l.split(' '); got.set(name + ' ' + fmt, Buffer.from(b64, 'base64').toString('utf8')); raw.set(name + ' ' + fmt, Buffer.from(b64, 'base64')) }
