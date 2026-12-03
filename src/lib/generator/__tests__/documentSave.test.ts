@@ -54,6 +54,30 @@ describe('gravação do documento em uma transação (app Node)', () => {
     expect(rel).toContain('wrapCreate(relatedTable, createActionProp)')
   })
 
+  it('o modal de um item grava item e subitens numa transação e troca os ids provisórios pelos reais', async () => {
+    const files = await gen('postgres')
+    const rel = [...files.entries()].find(([k, v]) => /RelationSection/i.test(k) && v.includes('ownBatch'))?.[1]!
+    const modal = rel.slice(rel.indexOf('const handleFormSubmit'), rel.indexOf('const handleConfirmDelete'))
+    expect(modal).toContain('beginBatch(saveDocument)')
+    expect(modal).toContain('await ownBatch.flush()')
+    expect(modal).toContain('realId(savedParentId)')
+    expect(modal).toContain('endBatch(ownBatch)')
+    expect(syntaxErrors(rel, 'RelationSection.tsx')).toEqual([])
+  })
+
+  it('excluir: PostgreSQL e Oracle limpam as dependências e excluem numa transação só', async () => {
+    const pg = await gen('postgres')
+    const pgAct = [...pg.entries()].find(([k]) => /app\/actions\/clientes/i.test(k))?.[1]!
+    expect(pgAct).toContain('await runInTransaction(async () => {')
+    expect(pgAct).toContain("import { query, runInTransaction, tolerate } from './db'")
+    expect(pg.get('app/actions/db.ts')).toContain('SAVEPOINT mb_tolerate')
+    expect(syntaxErrors(pgAct, 'clientes.ts')).toEqual([])
+    const ora = await gen('oracle', { dbConnectionString: 'oracle://u:p@h:1521/svc' })
+    const oraAct = [...ora.entries()].find(([k]) => /app\/actions\/clientes/i.test(k))?.[1]!
+    expect(oraAct).toContain('await runInTransaction(async () => {')
+    expect(syntaxErrors(oraAct, 'clientes.ts')).toEqual([])
+  })
+
   it('Oracle: liga, com transação na conexão do pool e create que devolve a chave via RETURNING INTO', async () => {
     const files = await gen('oracle', { dbConnectionString: 'oracle://u:p@h:1521/svc' })
     expect(files.get('lib/document-batch.ts')).toContain('export const DOCUMENT_SAVE = true')

@@ -251,6 +251,20 @@ export async function query(text: string, params?: any[]) {
   return res
 }
 
+/** Roda fn sem deixar a falha derrubar a transação em curso (SAVEPOINT); fora de transação, só registra o aviso. Usado nas limpezas de dependências. */
+export async function tolerate(fn: () => Promise<any>, warning: string) {
+  const tx = txStore.getStore()
+  const inTx = !!(tx && tx.active)
+  try {
+    if (inTx) await tx!.client.query('SAVEPOINT mb_tolerate')
+    await fn()
+    if (inTx) await tx!.client.query('RELEASE SAVEPOINT mb_tolerate')
+  } catch (e: any) {
+    if (inTx) { try { await tx!.client.query('ROLLBACK TO SAVEPOINT mb_tolerate') } catch { /* a conexão já caiu */ } }
+    console.warn(warning, e?.message)
+  }
+}
+
 /** Executa fn numa transação (BEGIN ... COMMIT; qualquer erro desfaz tudo). Dentro de outra transação, apenas continua nela. */
 export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
   const current = txStore.getStore()
@@ -935,14 +949,14 @@ function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secret
     const childTableRef = ref.table.includes('.')
       ? ref.table.split('.').map((p: string) => `"${p}"`).join('.')
       : `"${ref.table}"`
-    if (ref.audit) return `    await query('UPDATE ${childTableRef} SET "${ref.column}" = NULL WHERE "${ref.column}" = $1', [id]).catch((e) => console.warn('Aviso ao limpar referências em ${ref.table}:', e?.message))`
-    return `    await query('DELETE FROM ${childTableRef} WHERE "${ref.column}" = $1', [id]).catch((e) => console.warn('Aviso ao limpar dependências em ${ref.table}:', e?.message))`
+    if (ref.audit) return `      await tolerate(() => query('UPDATE ${childTableRef} SET "${ref.column}" = NULL WHERE "${ref.column}" = $1', [id]), 'Aviso ao limpar referências em ${ref.table}:')`
+    return `      await tolerate(() => query('DELETE FROM ${childTableRef} WHERE "${ref.column}" = $1', [id]), 'Aviso ao limpar dependências em ${ref.table}:')`
   }).join('\n')
 
   const schemaRelations = buildSchemaRelations(allModels)
 
   return `'use server'
-import { query } from './db'
+import { query, runInTransaction, tolerate } from './db'
 import { revalidatePath } from 'next/cache'
 import { secureSelect, secureWrite, secureCustom } from './access'
 
@@ -1084,9 +1098,12 @@ export async function update${model.name}(id: string, formData: FormData | Recor
 
 export async function delete${model.name}(id: string) {
   try {
-    // permissão da tabela e linha dentro da regra de acesso, ANTES de limpar as dependências (ver app/actions/access)
-    await secureWrite({ action: 'delete', table: ${JSON.stringify(accessTable)}, idColumn: ${JSON.stringify(pk)}, idValue: id, query: async (q) => (await query(q)).rows })
-${childCleanups ? `${childCleanups}\n` : ''}    await query('DELETE FROM ${tableRef} WHERE "${pk}" = $1', [id])
+    // tudo ou nada: se a exclusão final falhar (ex.: chave estrangeira de outra tabela), as dependências limpas voltam
+    await runInTransaction(async () => {
+      // permissão da tabela e linha dentro da regra de acesso, ANTES de limpar as dependências (ver app/actions/access)
+      await secureWrite({ action: 'delete', table: ${JSON.stringify(accessTable)}, idColumn: ${JSON.stringify(pk)}, idValue: id, query: async (q) => (await query(q)).rows })
+${childCleanups ? `${childCleanups}\n` : ''}      await query('DELETE FROM ${tableRef} WHERE "${pk}" = $1', [id])
+    })
     revalidatePath('/${model.name.toLowerCase()}')
     return { success: true }
   } catch (err: any) {
@@ -1127,7 +1144,7 @@ function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], se
   }).join('\n')
 
   return `'use server'
-import { query } from './db'
+import { query, runInTransaction } from './db'
 import { revalidatePath } from 'next/cache'
 import { secureSelect, secureWrite, secureCustom } from './access'
 
@@ -1215,9 +1232,12 @@ export async function update${model.name}(id: string, formData: FormData | Recor
 
 export async function delete${model.name}(id: string) {
   try {
-    // permissão da tabela e linha dentro da regra de acesso, ANTES de limpar as dependências (ver app/actions/access)
-    await secureWrite({ action: 'delete', table: ${JSON.stringify(accessTable)}, idColumn: ${JSON.stringify(pk)}, idValue: id, query: async (q) => query(q) })
-${childCleanups ? `${childCleanups}\n` : ''}    await query('DELETE FROM "${model.dbTable}" WHERE "${pk}" = :id', { id })
+    // tudo ou nada: se a exclusão final falhar (ex.: chave estrangeira de outra tabela), as dependências limpas voltam
+    await runInTransaction(async () => {
+      // permissão da tabela e linha dentro da regra de acesso, ANTES de limpar as dependências (ver app/actions/access)
+      await secureWrite({ action: 'delete', table: ${JSON.stringify(accessTable)}, idColumn: ${JSON.stringify(pk)}, idValue: id, query: async (q) => query(q) })
+${childCleanups ? `${childCleanups}\n` : ''}      await query('DELETE FROM "${model.dbTable}" WHERE "${pk}" = :id', { id })
+    })
     revalidatePath('/${model.name.toLowerCase()}')
     return { success: true }
   } catch (err: any) {

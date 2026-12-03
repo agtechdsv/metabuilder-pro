@@ -1568,7 +1568,10 @@ export function DetailRelationSection({
     e.preventDefault()
     setIsSubmitting(true)
     window.dispatchEvent(new CustomEvent('page-progress-start'))
+    let ownBatch: DocBatch | null = null
     try {
+      // o item e os subitens do modal são gravados numa transação só (tudo ou nada)
+      if (DOCUMENT_SAVE && !parentPending && !activeBatch()) ownBatch = beginBatch(saveDocument)
       const modalEl = document.getElementById('modal-master-form')
       const formData = new FormData(e.currentTarget)
       if (!formData.get(foreignKey)) {
@@ -1678,6 +1681,24 @@ export function DetailRelationSection({
         }
       }
 
+      if (ownBatch) {
+        const flushed = await ownBatch.flush()
+        if (flushed.held) {
+          // gravação só após aprovação: nada foi gravado ainda, então a tela não muda
+          setToastType('success')
+          setToastMessage(flushed.held)
+          setIsModalOpen(false)
+          setEditingItem(null)
+          return
+        }
+        // troca os ids provisórios da fila pelos ids que o banco gerou
+        const realId = (v: any) => (typeof v === 'string' && flushed.ids[v] !== undefined ? flushed.ids[v] : v)
+        savedParentId = realId(savedParentId)
+        for (let i = 0; i < updatedChildRecords.length; i++) {
+          if (updatedChildRecords[i] && updatedChildRecords[i].id !== undefined) updatedChildRecords[i] = { ...updatedChildRecords[i], id: realId(updatedChildRecords[i].id) }
+        }
+      }
+
       if (isNewParent) {
         setLocalItems(prev => {
           const filtered = prev.filter(it => it.id !== editingItem?.id && it.codigo !== editingItem?.codigo)
@@ -1714,6 +1735,7 @@ export function DetailRelationSection({
       setToastType('error')
       setToastMessage(err?.message || \`${dict.feedback.error_saving} \${detailSingular.toLowerCase()}.\`)
     } finally {
+      if (ownBatch) endBatch(ownBatch)
       setIsSubmitting(false)
       window.dispatchEvent(new CustomEvent('page-progress-complete'))
     }

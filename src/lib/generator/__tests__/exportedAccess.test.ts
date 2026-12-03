@@ -134,7 +134,7 @@ describe('actions geradas (Postgres): comportamento', () => {
     mkdirSync(dir, { recursive: true })
     writeGeneratedAccess(dir, files)
     writeFileSync(join(dir, 'session.ts'), 'export async function getSessionUser() { return (globalThis as any).__user ?? null }\n')
-    writeFileSync(join(dir, 'db.ts'), "export async function query(sql: string, params?: any[]) {\n  (globalThis as any).__sqls.push(sql)\n  return { rows: (globalThis as any).__rows ?? [{ id: 1 }] }\n}\n")
+    writeFileSync(join(dir, 'db.ts'), "export async function query(sql: string, params?: any[]) {\n  (globalThis as any).__sqls.push(sql)\n  return { rows: (globalThis as any).__rows ?? [{ id: 1 }] }\n}\nexport async function runInTransaction(fn: any) { return fn() }\nexport async function tolerate(fn: any, _w: string) { try { await fn() } catch {} }\n")
     writeFileSync(join(dir, 'pedidos.ts'), files.get('app/actions/pedidos.ts')!)
     const route = files.get('app/api/ai-db/route.ts')!
     writeFileSync(join(dir, 'route.ts'), route.replace("'@/app/actions/db'", "'./db'").replace("'@/app/actions/access'", "'./access'"))
