@@ -78,6 +78,9 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
     }
   }
 
+  // erro de validação do cadastro: 400 com a lista do que falta (e não o erro genérico do Spring)
+  files.set(`${basePkg}/config/ValidationExceptionHandler.java`, validationHandlerJava(groupId))
+
   // 6. README
   if (ast.generateReadme !== false) files.set('backend/README.md', generateBackendReadme(ast))
 
@@ -178,6 +181,32 @@ function canonicalDbType(rawType: string): string {
 /** Import da classe do tipo da chave primária quando ela não é do java.lang (UUID, BigDecimal): Repository, Service e Controller citam o tipo na assinatura. */
 function pkImport(pkType: string): string {
   return pkType === 'UUID' ? 'import java.util.UUID;' : pkType === 'BigDecimal' ? 'import java.math.BigDecimal;' : ''
+}
+
+/** Resposta 400 amigável quando o corpo do cadastro não passa na validação (@Valid): { error, fields: [mensagens] }. */
+function validationHandlerJava(groupId: string): string {
+  return `package ${groupId}.config;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.List;
+import java.util.Map;
+
+@RestControllerAdvice
+public class ValidationExceptionHandler {
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handle(MethodArgumentNotValidException ex) {
+        List<String> messages = ex.getBindingResult().getFieldErrors().stream()
+                .map(e -> e.getDefaultMessage() != null ? e.getDefaultMessage() : e.getField() + " inválido")
+                .distinct().toList();
+        return ResponseEntity.badRequest().body(Map.of("error", "Dados inválidos: " + String.join("; ", messages), "fields", messages));
+    }
+}
+`
 }
 
 /** Retorna os imports Java necessários dado o conjunto de tipos usados */
@@ -897,6 +926,8 @@ function generateEntityClass(model: ModelNode, ast: AppAST, groupId: string): st
     const jsonProp = secrets.has(field.dbColumn.toLowerCase())
       ? `    @JsonProperty(value = "${field.dbColumn}", access = JsonProperty.Access.WRITE_ONLY)`
       : `    @JsonProperty("${field.dbColumn}")`
+    // coluna obrigatória no banco (NOT NULL, sem padrão): o cadastro (@Valid) volta 400 com a mensagem, em vez de estourar erro do banco
+    if (field.notNull && !isId) out.push(`    @jakarta.validation.constraints.NotNull(message = "${field.dbColumn.replace(/"/g, '')} é obrigatório")`)
     out.push(`    @Column(name = "${field.dbColumn}")`, jsonProp, `    private ${jt} ${camelName};`)
     return out
   }
@@ -1207,15 +1238,18 @@ function generateServiceClass(model: ModelNode, ast: AppAST, groupId: string, ro
     `import org.springframework.stereotype.Service;`,
     `import java.util.*;`,
     (!isComposite ? pkImport(pkType) : ``),
+    `import org.springframework.transaction.annotation.Transactional;`,
     ...cascade.imports
-  ].filter(Boolean).join('\n')
+  ].filter(Boolean).filter((l, i, a) => a.indexOf(l) === i).join('\n')
 
   return `package ${groupId}.services;
 
 ${imports}
 
+// leituras em transação só de leitura; cadastro, edição e exclusão gravam em uma transação (tudo ou nada)
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class ${model.name}Service {
 
     private final ${model.name}Repository repository;
@@ -1244,11 +1278,13 @@ ${incomingFks.map(fk => `
         return repository.findById(id);
     }
 
+    @Transactional
     public ${model.name} save(${model.name} entity) {
         return repository.save(entity);
     }
 
-${cascade.bodyCode ? '    @Transactional\n' : ''}    public void delete(${pkType} id) {
+    @Transactional
+    public void delete(${pkType} id) {
 ${cascade.bodyCode}        repository.deleteById(id);
     }
 

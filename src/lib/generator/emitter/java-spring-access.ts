@@ -21,6 +21,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** O projeto tem regra por linha, tabela fechada ou auditoria que o backend precisa aplicar? */
 export function javaNeedsAccess(ast: AppAST): boolean {
+  // sem JWT não há usuário da requisição: a auditoria detectada pelos nomes das colunas (criado_em...) não tem quem carimbar, e o código de acesso (que usa o Spring Security) nem compilaria
+  if (!ast.jwtEnabled) return false
   return ast.models.some(m => (m.rowPolicy && m.rowPolicy.rules.length > 0) || !!m.audit || isTableClosed(ast.authConfig?.tableAccess, m.dbTable))
 }
 
@@ -714,15 +716,18 @@ export function generateGuardedServiceClass(model: ModelNode, ast: AppAST, group
     `import java.util.*;`,
     (!isComposite && pkType === 'UUID') ? `import java.util.UUID;` : ``,
     (!isComposite && pkType === 'BigDecimal') ? `import java.math.BigDecimal;` : ``,
+    `import org.springframework.transaction.annotation.Transactional;`,
     ...cascade.imports,
-  ].filter(Boolean).join('\n')
+  ].filter(Boolean).filter((l, i, a) => a.indexOf(l) === i).join('\n')
 
   return `package ${groupId}.services;
 
 ${imports}
 
+// leituras em transação só de leitura; cadastro, edição e exclusão gravam em uma transação (tudo ou nada)
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class ${N}Service {
 
     private static final String TABLE = ${J(table)};
@@ -768,18 +773,21 @@ ${hasGrid ? `
     }
 
     /** Cadastro: confere permissão e regras, carimba a auditoria e grava. */
+    @Transactional
     public ${N} save(${N} entity) {
         access.checkWrite(TABLE, true, entity, COLUMNS);
         return repository.save(entity);
     }
 
     /** Edição: confere permissão e regras sobre o registro já alterado, carimba a auditoria e grava. */
+    @Transactional
     public ${N} update(${N} entity) {
         access.checkWrite(TABLE, false, entity, COLUMNS);
         return repository.save(entity);
     }
 
-${cascade.bodyCode ? '    @Transactional\n' : ''}    public void delete(${pkType} id) {
+    @Transactional
+    public void delete(${pkType} id) {
 ${cascade.bodyCode}        repository.deleteById(id);
     }
 

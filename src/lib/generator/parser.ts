@@ -1706,6 +1706,7 @@ export function parseMetaBuilderJSON(
       isPrimary: f.is_primary_key || false,
       isRequired: f.is_required || false,
       hasDefault: f.default_value != null && String(f.default_value).trim() !== '',
+      notNull: isRequiredColumn(f),
       isVisibleInList: f.is_visible_in_list !== false,
       isVisibleInForm: f.is_visible_in_form !== false,
       isSearchable: f.is_searchable !== false,

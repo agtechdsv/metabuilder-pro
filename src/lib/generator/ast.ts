@@ -226,6 +226,7 @@ export interface FieldNode {
   dataType: string             // tipo bruto do banco (varchar, integer, etc.)
   isPrimary: boolean
   isRequired: boolean
+  notNull?: boolean            // coluna NOT NULL sem padrão (fora chave e auditoria): o backend Java recusa o cadastro sem ela (validação)
   hasDefault?: boolean         // a coluna tem valor padrão no banco (ex.: gen_random_uuid(), SYS_GUID()): o app não precisa informar
   isVisibleInList: boolean
   isVisibleInForm: boolean
