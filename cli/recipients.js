@@ -100,4 +100,32 @@ async function resolveSystemRecipientEmails({ data, config, query, dialect = 'po
   }
 }
 
-module.exports = { resolveSystemRecipientEmails, resolveSystemRecipientIds: collectUserIds }
+/**
+ * Pessoas do sistema (tabela de usuários do login) para o seletor de "Delegar": [{ id, email, name }], até 500, por nome/e-mail.
+ * `name` só existe se a configuração informa a coluna do nome (`config.auth.db_name_column`).
+ */
+async function listSystemUsers({ config, query, dialect = 'postgres', log = {} }) {
+  const auth = (config && config.auth) || {}
+  const warn = typeof log.warn === 'function' ? log.warn : () => {}
+  const usersTable = safeIdent(auth.db_table_name)
+  if (!usersTable) return []
+  const userPk = safeIdent(auth.users_pk_column) || 'id'
+  const emailCol = safeIdent(auth.db_email_column) || 'email'
+  const nameCol = safeIdent(auth.db_name_column)
+  try {
+    const rows = await query(`SELECT * FROM "${usersTable}"`, [])
+    const out = []
+    for (const r of rows) {
+      const id = col(r, userPk)
+      if (id === undefined || id === null || id === '') continue
+      out.push({ id: String(id), email: String(col(r, emailCol) || ''), name: nameCol ? String(col(r, nameCol) || '') : '' })
+    }
+    out.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email))
+    return out.slice(0, 500)
+  } catch (err) {
+    warn(`[BPM] Erro ao listar os usuários: ${err.message}`)
+    return []
+  }
+}
+
+module.exports = { resolveSystemRecipientEmails, resolveSystemRecipientIds: collectUserIds, listSystemUsers }

@@ -5,7 +5,7 @@ const cron = require('node-cron');
 const { wrapEmailInTemplate } = require('./emailTemplates');
 const { t } = require('./i18n');
 const { BpmCore } = require('./bpmCore');
-const { resolveSystemRecipientEmails, resolveSystemRecipientIds } = require('./recipients');
+const { resolveSystemRecipientEmails, resolveSystemRecipientIds, listSystemUsers } = require('./recipients');
 const { createDownloadDelivery } = require('./automationDownload');
 const { buildAttachment } = require('./attachments');
 
@@ -60,7 +60,7 @@ class BpmEngine {
         },
         fallbackTo: () => process.env.SMTP_USER || 'contato@metabuilderpro.com',
       },
-      recipients: { resolveSystem: (data) => this.resolveSystemRecipients(data), resolveIds: (data) => this.resolveSystemRecipientIds(data) },
+      recipients: { resolveSystem: (data) => this.resolveSystemRecipients(data), resolveIds: (data) => this.resolveSystemRecipientIds(data), listUsers: () => this.listSystemUsers() },
       // ação "Download": o arquivo fica na pasta de exportações deste Agente e o servidor registra a linha na Central de Downloads de cada destinatário
       downloads: {
         deliver: createDownloadDelivery({
@@ -198,6 +198,16 @@ class BpmEngine {
   async resolveSystemRecipients(data) {
     return resolveSystemRecipientEmails({
       data,
+      config: await this.fetchRecipientConfig(),
+      dialect: this.dbType === 'oracle' ? 'oracle' : 'postgres',
+      query: (sql, params) => this.rawQuery(sql, params),
+      log: { warn: (m) => console.error(chalk.yellow(m)) },
+    });
+  }
+
+  /** Pessoas do sistema para o seletor de "Delegar" (id, e-mail, nome). */
+  async listSystemUsers() {
+    return listSystemUsers({
       config: await this.fetchRecipientConfig(),
       dialect: this.dbType === 'oracle' ? 'oracle' : 'postgres',
       query: (sql, params) => this.rawQuery(sql, params),

@@ -8,7 +8,7 @@ import {
 import { 
   TrendingUp, Users, DollarSign, Activity, Loader2, 
   AlertCircle, ChevronDown, Plus, Pencil, Trash2, Maximize2, Minimize2, ZoomIn, LayoutGrid, Grid3x3, Gauge,
-  GripVertical, MousePointer2, Save, Search, BarChart3, X, Filter, CornerUpLeft, Table2, RefreshCw
+  GripVertical, MousePointer2, Save, Search, BarChart3, X, Filter, CornerUpLeft, Table2, RefreshCw, FileSpreadsheet, FileText
 } from 'lucide-react'
 import { 
   DndContext, 
@@ -28,6 +28,8 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useI18n } from '@/i18n/I18nContext'
+import { useToast } from '@/components/ui/Toast'
+import { buildExportSheets, exportDashboardPdf, exportDashboardXlsx, exportFileName } from '@/lib/bi/dashboardExport'
 import { cn } from '@/lib/utils'
 
 // O esquema do widget é único e vive em lib/bi/widget.ts (painel, Studio e app exportado usam o mesmo)
@@ -287,6 +289,27 @@ export default function AnalyticsDashboard({
   const hasCrossTargets = localWidgets.some(w => w.cross_target)
   const canInteract = (w: Widget) =>
     !!w.group_by && ((!!w.cross_source && hasCrossTargets) || !!w.drill_detail || !!w.drill_records)
+
+  // Fase 6: exportar o painel como está na tela (Excel: uma aba por indicador; PDF: um relatório)
+  const { toast } = useToast()
+  const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null)
+  const exportDashboard = async (kind: 'xlsx' | 'pdf') => {
+    const sheets = buildExportSheets(localWidgets as any[], data, seriesData, {
+      summary: t('runtime.bi_export_summary'), indicator: t('runtime.bi_export_indicator'), value: t('runtime.bi_export_value'),
+      name: t('runtime.bi_export_name'), untitled: t('runtime.bi_export_untitled'),
+    })
+    if (sheets.length === 0) { toast(t('runtime.bi_export_empty'), 'info'); return }
+    const title = String((config as any).title || (project as any)?.name || t('runtime.bi_perf'))
+    setExporting(kind)
+    try {
+      if (kind === 'xlsx') await exportDashboardXlsx(sheets, exportFileName(title, 'xlsx'))
+      else await exportDashboardPdf(title, t('runtime.bi_export_generated').replace('{time}', new Date().toLocaleString(biLocale)), sheets, exportFileName(title, 'pdf'))
+    } catch (e: any) {
+      toast(e?.message || t('runtime.bi_export_error'), 'error')
+    } finally {
+      setExporting(null)
+    }
+  }
 
   const biLocale = language === 'en' ? 'en-US' : language === 'es' ? 'es-ES' : 'pt-BR'
   const fmt = (val: any, widget: Widget, axis = false) =>
@@ -1424,6 +1447,12 @@ export default function AnalyticsDashboard({
         <div className="flex items-center gap-2 ml-auto text-[9px] font-bold text-neutral-400">
           {lastUpdated && <span className="hidden sm:inline">{t('runtime.bi_updated_at').replace('{time}', new Date(lastUpdated).toLocaleTimeString(biLocale))}</span>}
           {perf.refreshSeconds > 0 && <span className="hidden md:inline" title={t('runtime.bi_auto_refresh').replace('{every}', perf.refreshSeconds >= 3600 ? `${perf.refreshSeconds / 3600} h` : perf.refreshSeconds >= 60 ? `${Math.round(perf.refreshSeconds / 60)} min` : `${perf.refreshSeconds} s`)}>⟳</span>}
+          <button type="button" onClick={() => void exportDashboard('xlsx')} disabled={exporting !== null} title={t('runtime.bi_export_xlsx')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-emerald-600 transition-all disabled:opacity-50">
+            {exporting === 'xlsx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+          </button>
+          <button type="button" onClick={() => void exportDashboard('pdf')} disabled={exporting !== null} title={t('runtime.bi_export_pdf')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-red-600 transition-all disabled:opacity-50">
+            {exporting === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+          </button>
           <button type="button" onClick={refreshAll} title={t('runtime.bi_refresh')} className="p-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-indigo-600 transition-all">
             <RefreshCw className={cn('w-3.5 h-3.5', Object.values(loading).some(Boolean) && 'animate-spin')} />
           </button>

@@ -3,6 +3,8 @@
 export interface RecipientsAuthConfig {
   db_table_name?: string
   db_email_column?: string
+  /** coluna do nome da pessoa (opcional; só enfeita o seletor de "Delegar") */
+  db_name_column?: string
   /** chave da tabela de usuários (padrão "id") */
   users_pk_column?: string
   groups_table?: string
@@ -27,3 +29,5 @@ export interface RecipientsArgs {
 
 export function resolveSystemRecipientEmails(args: RecipientsArgs): Promise<string>
 export function resolveSystemRecipientIds(args: RecipientsArgs): Promise<string[]>
+
+export function listSystemUsers(args: Omit<RecipientsArgs, 'data'>): Promise<Array<{ id: string; email: string; name: string }>>

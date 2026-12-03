@@ -71,7 +71,8 @@ describe('painel de processos em andamento: app Node exportado', () => {
       expect(actions).toContain("'approval_overview'")
       // a permissão é conferida ANTES de ler, no servidor, nas duas ações
       expect(actions.indexOf('mayViewProcesses()')).toBeLessThan(actions.indexOf("'approval_overview', {}"))
-      expect(actions.split('mayViewProcesses()').length - 1).toBe(2)
+      expect(actions).toContain('export async function processMetrics')
+      expect(actions.split('mayViewProcesses()').length - 1).toBe(3)
       // somente leitura: o painel não chama decidir nem cancelar
       const client = files.get(`${PANEL}/ProcessesClient.tsx`)!
       expect(client).toContain("from '@/app/actions/approvals'")

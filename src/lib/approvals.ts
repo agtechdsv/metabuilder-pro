@@ -9,7 +9,7 @@ const TASK_ID = /^[\w-]{8,64}$/
 const TABLE = /^[A-Za-z0-9_]{1,128}$/
 const PK = /^[\w\-.:@ ]{1,200}$/
 
-export type ApprovalOp = 'list' | 'decide' | 'history' | 'admin_list' | 'cancel' | 'locks' | 'overview'
+export type ApprovalOp = 'list' | 'decide' | 'history' | 'admin_list' | 'cancel' | 'locks' | 'overview' | 'delegate' | 'users'
 
 export interface ApprovalRequest {
   projectId: string
@@ -30,8 +30,12 @@ export interface ApprovalRequest {
   /** history e locks (locks: pk opcional; sem ele, todas as travas da tabela) */
   table?: string
   pk?: string
+  /** delegate: id da pessoa que assume a tarefa (o comentário vai em `comment`) */
+  to?: string
   /** overview (painel de processos em andamento): devolve só a quantidade (contador) */
   overviewCountOnly?: boolean
+  /** overview: devolve os indicadores das aprovações concluídas (tempo médio, por aprovador, por etapa) em vez da lista */
+  overviewMetrics?: boolean
   /** admin_list */
   status?: 'pending' | 'approved' | 'rejected' | 'cancelled'
 }
@@ -45,6 +49,8 @@ export const APPROVAL_CLI_ACTION: Record<ApprovalOp, string> = {
   cancel: 'approval_cancel',
   locks: 'approval_locks',
   overview: 'approval_overview',
+  delegate: 'approval_delegate',
+  users: 'approval_users',
 }
 
 /** Operações que só o membro do projeto (dono/desenvolvedor) faz. */
@@ -56,7 +62,7 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Pedido inválido.' }
   const b = body as Record<string, unknown>
   if (typeof b.projectId !== 'string' || !UUID.test(b.projectId)) return { ok: false, error: 'Projeto inválido.' }
-  const ops: ApprovalOp[] = ['list', 'decide', 'history', 'admin_list', 'cancel', 'locks', 'overview']
+  const ops: ApprovalOp[] = ['list', 'decide', 'history', 'admin_list', 'cancel', 'locks', 'overview', 'delegate', 'users']
   if (typeof b.op !== 'string' || !ops.includes(b.op as ApprovalOp)) return { ok: false, error: 'Operação inválida.' }
   const op = b.op as ApprovalOp
   const req: ApprovalRequest = { projectId: b.projectId, op }
@@ -85,6 +91,16 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
       const c = b.comment.trim().slice(0, APPROVAL_MAX_COMMENT)
       if (c) req.comment = c
     }
+  } else if (op === 'delegate') {
+    if (!needTask()) return { ok: false, error: 'Tarefa inválida.' }
+    const to = typeof b.to === 'number' ? String(b.to) : b.to
+    if (typeof to !== 'string' || !to.trim() || to.length > 200) return { ok: false, error: 'Escolha a pessoa que vai assumir a tarefa.' }
+    req.to = to.trim()
+    if (b.comment !== undefined && b.comment !== null) {
+      if (typeof b.comment !== 'string') return { ok: false, error: 'Comentário inválido.' }
+      const c = b.comment.trim().slice(0, APPROVAL_MAX_COMMENT)
+      if (c) req.comment = c
+    }
   } else if (op === 'cancel') {
     if (!needTask()) return { ok: false, error: 'Tarefa inválida.' }
     if (b.asRequester === true) req.asRequester = true
@@ -104,7 +120,8 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
       req.pk = pk
     }
   } else if (op === 'overview') {
-    if (b.countOnly === true) req.overviewCountOnly = true
+    if (b.metrics === true) req.overviewMetrics = true
+    else if (b.countOnly === true) req.overviewCountOnly = true
   } else if (op === 'admin_list') {
     if (b.status !== undefined && b.status !== null && b.status !== '') {
       if (b.status !== 'pending' && b.status !== 'approved' && b.status !== 'rejected' && b.status !== 'cancelled') return { ok: false, error: 'Situação inválida.' }
@@ -120,10 +137,12 @@ export function approvalCommandData(req: ApprovalRequest): Record<string, unknow
     case 'list': return req.taskId ? { taskId: req.taskId } : { view: req.view || 'pending', ...(req.countOnly ? { countOnly: true } : {}) }
     case 'decide': return { taskId: req.taskId, decision: req.decision, comment: req.comment, ...(req.confirmConflict ? { confirmConflict: true } : {}) }
     case 'cancel': return { taskId: req.taskId }
+    case 'delegate': return { taskId: req.taskId, to: req.to, ...(req.comment ? { comment: req.comment } : {}) }
+    case 'users': return {}
     case 'history': return { table: req.table, pk: req.pk }
     case 'locks': return { table: req.table, ...(req.pk ? { pk: req.pk } : {}) }
     case 'admin_list': return req.status ? { status: req.status } : {}
-    case 'overview': return req.overviewCountOnly ? { countOnly: true } : {}
+    case 'overview': return req.overviewMetrics ? { metrics: true } : req.overviewCountOnly ? { countOnly: true } : {}
   }
 }
 

@@ -39,6 +39,7 @@ function fakeDb(initialTables: Record<string, any[]> = {}, created0 = false) {
     if (/^SELECT \* FROM mb_approval_tasks WHERE id =/.test(sql)) return tasks.filter(t => t.id === params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending' AND table_name =/.test(sql)) return tasks.filter(t => t.status === 'pending' && t.table_name === params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL/.test(sql)) return tasks.filter(t => t.status === 'pending' && t.due_at && t.due_at <= params[0]).map(t => ({ ...t }))
+    if (/^SELECT \* FROM mb_approval_tasks WHERE status <> 'pending'/.test(sql)) return tasks.filter(t => t.status !== 'pending').map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE status = 'pending'/.test(sql)) return tasks.filter(t => t.status === 'pending').map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE requested_by =/.test(sql)) return tasks.filter(t => t.requested_by === params[0]).map(t => ({ ...t }))
     if (/^SELECT \* FROM mb_approval_tasks WHERE decided_by =/.test(sql)) return tasks.filter(t => t.decided_by === params[0]).map(t => ({ ...t }))
@@ -138,7 +139,7 @@ async function runScenario(sc: any) {
     db: { dialect: sc.dialect, query: db.query },
     models: { tableOf: async (id: string) => models[id] || null, isKnownTable: async (n: string) => Object.values(models).includes(n) },
     mail: { async send(m: any) { mails.push(m) } },
-    recipients: { async resolveSystem() { return scenariosFile.recipients } },
+    recipients: { async resolveSystem() { return scenariosFile.recipients }, async listUsers() { return (scenariosFile as any).users } },
     scheduler: undefined,
     runs: { async report(r: any) { runs.push(r) } },
     verbose: false,
@@ -166,6 +167,9 @@ async function runScenario(sc: any) {
         const run = () => core.processSyncEvent(step.table, step.type, step.row, step.oldRow || null, actor)
         result = await (step.unheld ? core.runUnheld(run) : step.skipBefore ? core.runSkipBefore(run) : run()) // unheld/skipBefore: gravação já aprovada (app exportado)
       }
+      else if (step.op === 'delegate') result = await core.approvalOp('approval_delegate', { taskId: db.tasks[step.task]?.id, to: step.to, comment: step.comment }, actor)
+      else if (step.op === 'metrics') result = await core.approvalOp('approval_overview', { metrics: true }, actor)
+      else if (step.op === 'users') result = await core.approvalOp('approval_users', {}, actor)
       else if (step.op === 'attach') result = { ok: await core.attachHeldOps(db.tasks[step.task]?.id, step.ops) }
       else if (step.op === 'parentLock') result = { message: await core.parentLockMessage(step.table, step.pk) }
       else if (step.op === 'intercept') result = await core.interceptWrite({ table: step.table, action: step.action, pk: step.pk, data: step.data }, actor)

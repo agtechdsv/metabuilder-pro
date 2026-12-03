@@ -402,7 +402,7 @@ import { query } from '@/app/actions/db'
 import { BpmCore } from './core'
 import { wrapEmailInTemplate } from './emailTemplates'
 import data from './workflows.json'
-${approvals ? "import { randomUUID } from 'crypto'\nimport { getSessionUser } from '@/lib/session-server'\nimport type { BpmActor } from './core'\n" : ''}${hasAuth ? "import { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'\n" : ''}
+${approvals ? "import { randomUUID } from 'crypto'\nimport { getSessionUser } from '@/lib/session-server'\nimport type { BpmActor } from './core'\n" : ''}${hasAuth ? "import { resolveSystemRecipientEmails, resolveSystemRecipientIds, listSystemUsers } from './recipients'\n" : ''}
 ${opts.files ? "import { buildAttachment } from './attachments'\n" : ''}${opts.downloads ? "import { saveExport } from '@/lib/export-store'\n" : ''}const g = globalThis as any
 const WORKFLOWS: any[] = (data as any).workflows || []
 const MODELS: Record<string, string> = (data as any).models || {}
@@ -530,6 +530,7 @@ ${approvals ? `      // "Aguardar aprovação": as tarefas moram no banco do app
       ids: { next: () => randomUUID() },
       writer: { apply: applyHeld },
 ` : ''}${hasAuth ? `      recipients: {
+        listUsers: () => listSystemUsers({ config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
         resolveSystem: (d: any) => resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: ${JSON.stringify(bpm.dialect)}, log: { warn: (m: string) => console.warn(m) } }),
 ${opts.downloads
   ? "        // quem recebe o arquivo do Download: na Central do app o dono é o e-mail do usuário\n        resolveIds: async (d: any) => String((await resolveSystemRecipientEmails({ data: d, config: { auth: APPROVAL_AUTH }, query: dbQuery, dialect: " + JSON.stringify(bpm.dialect) + ", log: { warn: (m: string) => console.warn(m) } })) || '').split(',').map(x => x.trim()).filter(Boolean),"

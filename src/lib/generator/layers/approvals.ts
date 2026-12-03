@@ -312,6 +312,7 @@ export function generateApprovalsLayer(ast: AppAST, files: Map<string, string>):
   files.set('app/actions/approvals.ts', withProcessesActions(ast, APPROVALS_ACTIONS, "import { approvalActor, getBpm } from '@/lib/bpm/runtime'\n", {
     list: "    return { ok: true, data: await getBpm().approvalOp('approval_overview', {}, await needActor()) }",
     count: "    const r: any = await getBpm().approvalOp('approval_overview', { countOnly: true }, await needActor())\n    return Number(r && r.count) || 0",
+    metrics: "    return { ok: true, data: await getBpm().approvalOp('approval_overview', { metrics: true }, await needActor()) }",
   }))
   generateProcessesPanel(ast, files)
   files.set(`app/(protected)/${APPROVALS_SLUG}/page.tsx`, TASKS_PAGE)
@@ -389,6 +390,20 @@ export async function cancelApproval(id: string): Promise<Result<any>> {
   return run(async () => getBpm().approvalOp('approval_cancel', { taskId: taskId(id) }, await needActor()))
 }
 
+/** Pessoas do sistema a quem delegar (vazio para quem não é aprovador de nenhuma tarefa). */
+export async function approvalUsers(): Promise<Result<{ users: { id: string; name: string }[] }>> {
+  return run(async () => getBpm().approvalOp('approval_users', {}, await needActor()))
+}
+
+/** Passar a tarefa a outra pessoa: só um aprovador dela pode. */
+export async function delegateApproval(id: string, to: string, comment?: string): Promise<Result<any>> {
+  return run(async () => {
+    if (typeof to !== 'string' || !to.trim() || to.length > 200) throw new Error('Escolha a pessoa que vai assumir a tarefa.')
+    const text = typeof comment === 'string' ? comment.trim().slice(0, 1000) : ''
+    return getBpm().approvalOp('approval_delegate', { taskId: taskId(id), to: to.trim(), comment: text || undefined }, await needActor())
+  })
+}
+
 /** Histórico de aprovações de um registro (quem pediu, decidiu, comentou). */
 export async function approvalHistory(table: string, pk: string | number): Promise<Result<{ events: any[] }>> {
   return run(async () => {
@@ -435,6 +450,18 @@ export function ApprovalLockBanner({ table, pk, onLock }: { table: string; pk: s
     return () => { alive = false }
   }, [table, pk])
 
+  async function delegate() {
+    if (!open || !delegateTo) return
+    setBusy(true)
+    setModalError('')
+    const r = await delegateApproval(open.id, delegateTo, comment)
+    setBusy(false)
+    if (!r.ok) { setModalError(r.error); return }
+    setNotice('Tarefa delegada.')
+    setOpen(null)
+    load()
+  }
+
   async function cancel() {
     if (!lock) return
     setBusy(true)
@@ -470,7 +497,7 @@ import { useState } from 'react'
 import { approvalHistory } from '@/app/actions/approvals'
 
 const EVENT: Record<string, string> = {
-  requested: 'Solicitada', approved: 'Aprovada', rejected: 'Rejeitada', cancelled: 'Cancelada', reminded: 'Lembrete enviado',
+  requested: 'Solicitada', approved: 'Aprovada', rejected: 'Rejeitada', cancelled: 'Cancelada', reminded: 'Lembrete enviado', delegated: 'Delegada', voted: 'Voto registrado', stage_approved: 'Etapa aprovada',
 }
 
 function when(v: any): string {
@@ -544,7 +571,7 @@ export default function MinhasTarefasPage() {
 const TASKS_CLIENT = `'use client'
 // ARQUIVO GERADO pelo MetaBuilder — Minhas tarefas: aprovações que aguardam a sua decisão, as que você pediu e as que você decidiu.
 import { useCallback, useEffect, useState } from 'react'
-import { listApprovals, getApprovalTask, decideApproval, cancelApproval, approvalHistory } from '@/app/actions/approvals'
+import { listApprovals, getApprovalTask, decideApproval, cancelApproval, approvalHistory, approvalUsers, delegateApproval } from '@/app/actions/approvals'
 
 type View = 'pending' | 'requested' | 'decided'
 
@@ -587,6 +614,8 @@ export default function TasksClient() {
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [modalError, setModalError] = useState('')
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([])
+  const [delegateTo, setDelegateTo] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -603,7 +632,9 @@ export default function TasksClient() {
     setModalError('')
     setComment('')
     setEvents([])
+    setDelegateTo('')
     setOpen(t)
+    if (view === 'pending') approvalUsers().then(u => setPeople(u.ok ? u.data.users || [] : []))
     const r = await getApprovalTask(t.id)
     const full = r.ok && r.data.tasks && r.data.tasks[0] ? r.data.tasks[0] : t
     setOpen(full)
@@ -698,6 +729,7 @@ export default function TasksClient() {
                   <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + st.cls}>{st.label}</span>
                 </div>
                 {t.dueAt && t.status === 'pending' && <div className="text-xs text-amber-600 mt-2">Prazo: {when(t.dueAt)}</div>}
+                {t.progress && t.status === 'pending' && <div className="text-xs text-violet-600 mt-1">{t.progress.needed > 1 ? t.progress.votes + ' de ' + t.progress.needed + ' aprovações' : ''}{t.progress.needed > 1 && t.progress.stages > 1 ? ' · ' : ''}{t.progress.stages > 1 ? 'Etapa ' + t.progress.stage + ' de ' + t.progress.stages : ''}</div>}
               </button>
             )
           })}
@@ -784,6 +816,16 @@ export default function TasksClient() {
               </div>
             )}
 
+            {canDecide && people.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <select value={delegateTo} onChange={e => setDelegateTo(e.target.value)} className="rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm">
+                  <option value="">Delegar a...</option>
+                  {people.map(u => <option key={u.id} value={u.id}>{u.name || u.email || u.id}</option>)}
+                </select>
+                <button onClick={delegate} disabled={busy || !delegateTo} className="px-4 py-2 rounded-xl text-sm font-bold bg-neutral-200 text-neutral-700 hover:bg-neutral-300 disabled:opacity-50">Delegar</button>
+              </div>
+            )}
+
             {modalError && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm px-4 py-3">{modalError}</div>}
 
             <div className="flex justify-end gap-2 flex-wrap">
@@ -817,7 +859,7 @@ export function generateProcessesPanel(ast: AppAST, files: Map<string, string>):
 }
 
 /** Acrescenta ao arquivo de ações os trechos do painel (import no topo e funções no fim). `impl` é a chamada que lê os dados. */
-export function withProcessesActions(ast: AppAST, actionsSrc: string, importAfter: string, impl: { list: string; count: string }): string {
+export function withProcessesActions(ast: AppAST, actionsSrc: string, importAfter: string, impl: { list: string; count: string; metrics: string }): string {
   if (!processesPanelEnabledFor(ast)) return actionsSrc
   const idx = actionsSrc.indexOf(importAfter)
   if (idx < 0) return actionsSrc
@@ -829,6 +871,16 @@ export async function listProcesses(): Promise<Result<any>> {
   try {
     if (!(await mayViewProcesses())) return { ok: false, error: 'Você não tem permissão para ver os processos em andamento.' }
 ${impl.list}
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? String(e.message) : 'Não foi possível concluir.' }
+  }
+}
+
+/** Indicadores das aprovações concluídas (tempo médio, por aprovador, por etapa): a mesma permissão do painel. */
+export async function processMetrics(): Promise<Result<any>> {
+  try {
+    if (!(await mayViewProcesses())) return { ok: false, error: 'Você não tem permissão para ver os processos em andamento.' }
+${impl.metrics}
   } catch (e: any) {
     return { ok: false, error: e && e.message ? String(e.message) : 'Não foi possível concluir.' }
   }
@@ -876,7 +928,7 @@ export default async function ProcessosEmAndamentoPage() {
 const PROCESSES_CLIENT = `'use client'
 // ARQUIVO GERADO pelo MetaBuilder — Processos em andamento: as aprovações pendentes, em que etapa estão e há quanto tempo. Somente leitura.
 import { useCallback, useEffect, useState } from 'react'
-import { listProcesses } from '@/app/actions/approvals'
+import { listProcesses, processMetrics } from '@/app/actions/approvals'
 
 function when(v: any): string {
   if (!v) return ''
@@ -895,7 +947,15 @@ function since(v: any): string {
   return Math.round(h / 24) + ' dias'
 }
 
+/** Minutos em texto curto. */
+function span(m: number): string {
+  if (m < 60) return m + ' min'
+  if (m < 2880) return Math.round(m / 60) + ' h'
+  return Math.round(m / 1440) + ' dias'
+}
+
 export default function ProcessesClient() {
+  const [metrics, setMetrics] = useState<any | null>(null)
   const [data, setData] = useState<any | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -906,6 +966,8 @@ export default function ProcessesClient() {
     const r = await listProcesses()
     if (r.ok) setData(r.data)
     else { setData(null); setError(r.error) }
+    const m = await processMetrics()
+    setMetrics(m.ok ? m.data.metrics : null)
     setLoading(false)
   }, [])
 
@@ -928,6 +990,30 @@ export default function ProcessesClient() {
       </div>
 
       {error && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm px-4 py-3">{error}</div>}
+
+      {!loading && !error && metrics && metrics.total > 0 && (
+        <div>
+          <div className="text-[11px] font-black uppercase tracking-widest text-neutral-400 mb-3">Indicadores</div>
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+            {[['Aprovadas', String(metrics.approved)], ['Rejeitadas', String(metrics.rejected)], ['Tempo médio de decisão', span(metrics.avgMinutes)], ['Precisaram de lembrete', String(metrics.late)]].map(([label, value]) => (
+              <div key={label} className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+                <div className="text-[10px] font-black uppercase tracking-widest text-neutral-400">{label}</div>
+                <div className="mt-1 text-xl font-black text-neutral-900 dark:text-white">{value}</div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <div className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-2">Gargalos: etapas mais lentas</div>
+              {(metrics.byStage || []).slice(0, 5).map((s: any, i: number) => <div key={i} className="text-xs flex justify-between gap-3 py-0.5"><span className="truncate">{s.stage}{s.workflow ? ' · ' + s.workflow : ''}</span><b className="shrink-0">{span(s.avgMinutes)}</b></div>)}
+            </div>
+            <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <div className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-2">Por aprovador</div>
+              {(metrics.byApprover || []).slice(0, 5).map((a: any, i: number) => <div key={i} className="text-xs flex justify-between gap-3 py-0.5"><span className="truncate">{a.name || '—'}</span><b className="shrink-0">{a.decided} · {span(a.avgMinutes)}</b></div>)}
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="text-sm text-neutral-500 py-10 text-center">Carregando...</div>

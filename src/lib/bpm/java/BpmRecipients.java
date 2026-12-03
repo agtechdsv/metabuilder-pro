@@ -146,6 +146,38 @@ final class BpmRecipients {
         }
     }
 
+    /** Pessoas do sistema (tabela de usuários do login) para o seletor de "Delegar": até 500, por nome/e-mail. */
+    static List<Map<String, Object>> listUsers(Map<String, Object> auth, BpmPorts.Db db, BpmPorts.Log log) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String usersTable = ident(auth.get("db_table_name"));
+        if (usersTable == null) return out;
+        String userPk = ident(auth.get("users_pk_column")) != null ? ident(auth.get("users_pk_column")) : "id";
+        String emailCol = ident(auth.get("db_email_column")) != null ? ident(auth.get("db_email_column")) : "email";
+        String nameCol = ident(auth.get("db_name_column"));
+        try {
+            for (Map<String, Object> r : db.query("SELECT * FROM \"" + usersTable + "\"", new ArrayList<>())) {
+                Object id = col(r, userPk);
+                if (id == null || String.valueOf(id).isEmpty()) continue;
+                Object email = col(r, emailCol);
+                Object name = nameCol == null ? null : col(r, nameCol);
+                Map<String, Object> u = new java.util.LinkedHashMap<>();
+                u.put("id", String.valueOf(id));
+                u.put("email", email == null ? "" : String.valueOf(email));
+                u.put("name", name == null ? "" : String.valueOf(name));
+                out.add(u);
+            }
+            out.sort((a, b) -> {
+                String x = String.valueOf(a.get("name")).isEmpty() ? String.valueOf(a.get("email")) : String.valueOf(a.get("name"));
+                String y = String.valueOf(b.get("name")).isEmpty() ? String.valueOf(b.get("email")) : String.valueOf(b.get("name"));
+                return x.compareToIgnoreCase(y);
+            });
+            return out.size() > 500 ? new ArrayList<>(out.subList(0, 500)) : out;
+        } catch (Exception e) {
+            if (log != null) log.warn("[BPM] Erro ao listar os usuários: " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
     static String lower(String s) {
         return s == null ? "" : s.toLowerCase(Locale.ROOT);
     }

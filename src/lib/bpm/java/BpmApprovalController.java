@@ -97,7 +97,8 @@ public class BpmApprovalController {
     @PostMapping("/overview")
     public ResponseEntity<?> overview(HttpServletRequest request, @RequestBody(required = false) JsonNode body) {
         Map<String, Object> d = new LinkedHashMap<>();
-        if (body != null && body.path("countOnly").asBoolean(false)) d.put("countOnly", true);
+        if (body != null && body.path("metrics").asBoolean(false)) d.put("metrics", true);
+        else if (body != null && body.path("countOnly").asBoolean(false)) d.put("countOnly", true);
         return run(request, "approval_overview", d);
     }
 
@@ -128,6 +129,31 @@ public class BpmApprovalController {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("taskId", taskId);
         return run(request, "approval_cancel", d);
+    }
+
+    /** Pessoas a quem delegar (vazio para quem não é aprovador de nenhuma tarefa). */
+    @PostMapping("/users")
+    public ResponseEntity<?> users(HttpServletRequest request, @RequestBody(required = false) JsonNode body) {
+        return run(request, "approval_users", new LinkedHashMap<>());
+    }
+
+    /** Delegar: passar a tarefa pendente a outra pessoa (só um aprovador dela pode). */
+    @PostMapping("/delegate")
+    public ResponseEntity<?> delegate(HttpServletRequest request, @RequestBody JsonNode body) {
+        String taskId = text(body, "taskId");
+        String to = text(body, "to");
+        if (taskId == null || !TASK_ID.matcher(taskId).matches()) return bad("Tarefa inválida.");
+        if (to == null || to.trim().isEmpty() || to.length() > 200) return bad("Escolha a pessoa que vai assumir a tarefa.");
+        String comment = text(body, "comment");
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("taskId", taskId);
+        d.put("to", to.trim());
+        if (comment != null) {
+            String c = comment.trim();
+            if (c.length() > 1000) c = c.substring(0, 1000);
+            if (!c.isEmpty()) d.put("comment", c);
+        }
+        return run(request, "approval_delegate", d);
     }
 
     /** Travas da tabela (registros que aguardam aprovação): de um registro (pk) ou de todos. Alimenta o cadeado da lista e a tela somente leitura. */

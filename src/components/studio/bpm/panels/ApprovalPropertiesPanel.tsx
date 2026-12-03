@@ -14,6 +14,17 @@ export function ApprovalPropertiesPanel(props: any) {
   const title: string = selectedNode.data?.approvalTitle || '';
   const sel: Record<string, any> = selectedNode.data?.emailGroupsUsers || {};
   const allowSelf = !!selectedNode.data?.approvalAllowSelf;
+  const stages: { emailGroupsUsers: Record<string, any> }[] = Array.isArray(selectedNode.data?.approvalStages) ? selectedNode.data.approvalStages : [];
+  const setStages = (next: { emailGroupsUsers: Record<string, any> }[]) => updateNodeData(selectedNode.id, { approvalStages: next.length ? next : undefined });
+  const toggleStageRole = (i: number, roleName: string) => {
+    const next = stages.map((st, k) => {
+      if (k !== i) return st;
+      const sel = { ...(st.emailGroupsUsers || {}) };
+      if (sel[roleName]) delete sel[roleName]; else sel[roleName] = 'all';
+      return { emailGroupsUsers: sel };
+    });
+    setStages(next);
+  };
 
   return (
     <div className="space-y-4 p-4 bg-violet-500/5 border border-violet-500/20 rounded-2xl">
@@ -49,6 +60,53 @@ export function ApprovalPropertiesPanel(props: any) {
               </button>
             );
           }) : <span className="text-[10px] text-neutral-400">{t('bpm.canvas.no_groups_found', 'Nenhum grupo encontrado')}</span>}
+        </div>
+      </div>
+
+      <div>
+        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.quorum_title', 'Quantas aprovações são necessárias')}</label>
+        <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
+          {t('bpm.approval.quorum_desc', 'Com 2 ou mais, pessoas diferentes precisam aprovar antes do fluxo seguir (ex.: 2 de 3 gerentes). Uma rejeição rejeita na hora. Deixe em branco para uma só aprovação.')}
+        </p>
+        <input
+          type="number"
+          min={2}
+          max={20}
+          value={selectedNode.data?.approvalQuorum ?? ''}
+          onChange={(e) => updateNodeData(selectedNode.id, { approvalQuorum: e.target.value === '' ? undefined : Math.min(20, Math.max(2, Number(e.target.value))) })}
+          className="w-24 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
+        />
+      </div>
+
+      <div>
+        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.stages_title', 'Etapas seguintes (aprovação em sequência)')}</label>
+        <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
+          {t('bpm.approval.stages_desc', 'Depois que os aprovadores acima concluírem, a tarefa passa para o perfil da etapa seguinte (cada etapa precisa de uma aprovação). O fluxo só segue pela saída verde na última etapa.')}
+        </p>
+        <div className="space-y-2">
+          {stages.map((st, i) => (
+            <div key={i} className="rounded-lg border border-violet-500/20 p-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-violet-600 dark:text-violet-400">{t('bpm.approval.stage_n', 'Etapa {n}').replace('{n}', String(i + 2))}</span>
+                <button type="button" onClick={() => setStages(stages.filter((_, k) => k !== i))} className="text-[10px] text-red-500 font-bold hover:underline">{t('bpm.approval.stage_remove', 'Remover')}</button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(roles || []).map((grupo: any) => {
+                  const on = !!(st.emailGroupsUsers || {})[grupo.name];
+                  return (
+                    <button key={grupo.id} type="button" onClick={() => toggleStageRole(i, grupo.name)} className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-violet-300'}`}>
+                      {grupo.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {stages.length < 5 && (
+            <button type="button" onClick={() => setStages([...stages, { emailGroupsUsers: {} }])} className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline">
+              + {t('bpm.approval.stage_add', 'Adicionar etapa')}
+            </button>
+          )}
         </div>
       </div>
 

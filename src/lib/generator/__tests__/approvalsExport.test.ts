@@ -196,7 +196,7 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     for (const db of ['postgres', 'oracle']) {
       const { files } = await build(db, [PLAIN_FLOW])
       const rt = files.get('lib/bpm/runtime.ts')!
-      expect(rt, db).toContain("import { resolveSystemRecipientEmails, resolveSystemRecipientIds } from './recipients'")
+      expect(rt, db).toContain("import { resolveSystemRecipientEmails, resolveSystemRecipientIds, listSystemUsers } from './recipients'")
       expect(rt, db).toContain('resolveSystem: (d: any) => resolveSystemRecipientEmails(')
       expect(rt, db).toContain('"db_table_name":"usuarios"')
       expect(rt, db).not.toContain('features: { approvals: true }')

@@ -2530,6 +2530,7 @@ public class BpmEngine {
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("datasets", store != null ? store.datasets : new LinkedHashMap<>());
         if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
+        ctx.putAll(approvalRule(d));
         if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
         String pk = pkOfRow(data);
@@ -2564,6 +2565,148 @@ public class BpmEngine {
         info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
         notifyApprovers(d, title, actor, false);
         return taskId;
+    }
+
+    /**
+     * Regra de aprovação do bloco: approvalQuorum (quantas pessoas diferentes precisam aprovar, 2 a 20) e approvalStages (etapas seguintes, em sequência:
+     * cada uma é uma escolha de usuários e perfis como a do bloco; até 5). Qualquer rejeição rejeita na hora. Vai para o ctx da tarefa.
+     */
+    private Map<String, Object> approvalRule(JsonNode d) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        double q = Math.floor(jsNumber(fromJson(d.get("approvalQuorum"))));
+        if (!Double.isNaN(q) && q > 1) out.put("quorum", (int) Math.min(q, 20));
+        List<Object> stages = new ArrayList<>();
+        JsonNode arr = d.get("approvalStages");
+        if (arr != null && arr.isArray()) {
+            int seen = 0;
+            for (JsonNode st : arr) {
+                if (seen++ >= 5) break;
+                JsonNode sel = st == null ? null : st.get("emailGroupsUsers");
+                if (sel == null || !sel.isObject()) continue;
+                com.fasterxml.jackson.databind.node.ObjectNode wrap = mapper.createObjectNode();
+                wrap.set("emailGroupsUsers", sel);
+                Map<String, List<String>> a = approvalAssignees(wrap);
+                if (a.get("users").isEmpty() && a.get("groups").isEmpty()) continue;
+                stages.add(mapper.convertValue(sel, Map.class));
+            }
+        }
+        if (!stages.isEmpty()) { out.put("stagesLeft", stages); out.put("stage", 1); }
+        return out;
+    }
+
+    private static int intOr(Object o, int def) {
+        double v = o instanceof Number ? ((Number) o).doubleValue() : (o instanceof String ? jsNumber(o) : Double.NaN);
+        return Double.isNaN(v) || (int) v == 0 ? def : (int) v;
+    }
+
+    /** Andamento de uma tarefa com quórum ou etapas: { progress: { votes, needed, stage, stages } } (nada para a aprovação simples). */
+    private Map<String, Object> approvalProgress(Map<String, Object> r) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Map<String, Object> c = parseJsonMap(r.get("ctx"));
+        int stage = intOr(c.get("stage"), 1);
+        int needed = stage == 1 ? Math.max(1, intOr(c.get("quorum"), 1)) : 1; // o quórum vale só para a primeira etapa (as seguintes: uma aprovação cada)
+        int left = c.get("stagesLeft") instanceof List ? ((List<?>) c.get("stagesLeft")).size() : 0;
+        if (needed <= 1 && left == 0) return out;
+        Map<String, Object> pr = new LinkedHashMap<>();
+        pr.put("votes", c.get("votes") instanceof List ? ((List<?>) c.get("votes")).size() : 0);
+        pr.put("needed", needed);
+        pr.put("stage", stage);
+        pr.put("stages", stage + left);
+        out.put("progress", pr);
+        return out;
+    }
+
+    private boolean hasVoted(Map<String, Object> task, String actorId) {
+        Object votes = parseJsonMap(task.get("ctx")).get("votes");
+        if (votes instanceof List) for (Object v : (List<?>) votes) if (v instanceof Map && actorId.equals(((Map<?, ?>) v).get("id"))) return true;
+        return false;
+    }
+
+    /**
+     * Quórum e etapas: uma aprovação que ainda NÃO completa a regra só registra o voto (a tarefa continua pendente) ou passa para a etapa seguinte
+     * (novos aprovadores, avisados por e-mail). Devolve o resultado, ou null quando esta é a aprovação que conclui a tarefa (segue a decisão normal).
+     * Dois votos no mesmo instante podem se sobrescrever: o voto é conferido depois de gravado e refeito (até 3 vezes).
+     */
+    private Map<String, Object> approvalStage(Map<String, Object> task, Actor a, String comment) throws Exception {
+        Map<String, Object> first = parseJsonMap(task.get("ctx"));
+        boolean firstHasStages = first.get("stagesLeft") instanceof List && !((List<?>) first.get("stagesLeft")).isEmpty();
+        if (Math.max(1, intOr(first.get("quorum"), 1)) <= 1 && !firstHasStages) return null;
+        String note = comment == null || comment.isEmpty() ? null : clip(comment, 1000);
+        String label = a.name != null ? a.name : (a.email != null ? a.email : a.id);
+        String id = String.valueOf(task.get("id"));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Map<String, Object> cur = task;
+            if (attempt > 0) {
+                List<Object> rp = new ArrayList<>();
+                rp.add(id);
+                List<Map<String, Object>> rr = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), rp);
+                if (rr.isEmpty()) throw new IllegalStateException("Tarefa não encontrada.");
+                cur = normRow(rr.get(0));
+            }
+            if (!"pending".equals(cur.get("status"))) throw new IllegalStateException("Esta tarefa já foi decidida.");
+            Map<String, Object> ctx = new LinkedHashMap<>(parseJsonMap(cur.get("ctx")));
+            List<Object> votes = ctx.get("votes") instanceof List ? new ArrayList<>((List<?>) ctx.get("votes")) : new ArrayList<>();
+            for (Object v : votes) if (v instanceof Map && a.id.equals(((Map<?, ?>) v).get("id"))) throw new IllegalStateException("Você já votou nesta tarefa.");
+            int got = votes.size() + 1;
+            List<Object> stages = ctx.get("stagesLeft") instanceof List ? new ArrayList<>((List<?>) ctx.get("stagesLeft")) : new ArrayList<>();
+            int stage = intOr(ctx.get("stage"), 1);
+            int needed = stage == 1 ? Math.max(1, intOr(ctx.get("quorum"), 1)) : 1; // o quórum vale só para a primeira etapa
+            Map<String, Object> progress = new LinkedHashMap<>();
+            if (got < needed) {
+                Map<String, Object> vote = new LinkedHashMap<>();
+                vote.put("id", a.id);
+                vote.put("name", clip(label, 200));
+                vote.put("at", iso(java.time.Instant.now()));
+                votes.add(vote);
+                ctx.put("votes", votes);
+                List<Object> up = new ArrayList<>();
+                up.add(mapper.writeValueAsString(ctx));
+                up.add(id);
+                executeQuery("UPDATE mb_approval_tasks SET ctx = " + ph(1) + " WHERE id = " + ph(2) + " AND status = 'pending'", up);
+                List<Object> bp = new ArrayList<>();
+                bp.add(id);
+                List<Map<String, Object>> back = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), bp);
+                if (back.isEmpty() || !hasVoted(normRow(back.get(0)), a.id)) continue; // outro voto passou por cima: refaz
+                addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), "voted", a, note);
+                progress.put("votes", got);
+                progress.put("needed", needed);
+                progress.put("stage", stage);
+                progress.put("stages", stage + stages.size());
+                return approvalStepResult(progress);
+            }
+            if (stages.isEmpty()) return null; // completou o quórum da última etapa: decisão final
+            Object sel = stages.get(0);
+            com.fasterxml.jackson.databind.node.ObjectNode wrap = mapper.createObjectNode();
+            wrap.set("emailGroupsUsers", mapper.valueToTree(sel));
+            Map<String, List<String>> next = approvalAssignees(wrap);
+            ctx.put("votes", new ArrayList<>());
+            ctx.put("stagesLeft", new ArrayList<>(stages.subList(1, stages.size())));
+            ctx.put("stage", stage + 1);
+            List<Object> up = new ArrayList<>();
+            up.add(mapper.writeValueAsString(ctx));
+            up.add(mapper.writeValueAsString(next));
+            up.add(id);
+            executeQuery("UPDATE mb_approval_tasks SET ctx = " + ph(1) + ", assignees = " + ph(2) + " WHERE id = " + ph(3) + " AND status = 'pending'", up);
+            addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), "stage_approved", a, note);
+            Object req = task.get("requested_by");
+            Actor requester = req == null ? null : new Actor(String.valueOf(req), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
+            notifyApprovers(wrap, String.valueOf(task.get("title")), requester, false);
+            progress.put("votes", 0);
+            progress.put("needed", needed);
+            progress.put("stage", stage + 1);
+            progress.put("stages", stage + stages.size());
+            return approvalStepResult(progress);
+        }
+        throw new IllegalStateException("Não foi possível registrar o seu voto agora. Tente de novo.");
+    }
+
+    private Map<String, Object> approvalStepResult(Map<String, Object> progress) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("resumed", false);
+        out.put("messages", new ArrayList<>());
+        out.put("progress", progress);
+        return out;
     }
 
     /**
@@ -2694,6 +2837,7 @@ public class BpmEngine {
         }
         v.put("summary", summary);
         if (full) v.put("record", snapshot);
+        if ("pending".equals(r.get("status"))) v.putAll(approvalProgress(r));
         return v;
     }
 
@@ -2717,8 +2861,10 @@ public class BpmEngine {
             case "approval_decide": return decideApproval(String.valueOf(d.get("taskId")), String.valueOf(d.get("decision")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a, Boolean.TRUE.equals(d.get("confirmConflict")));
             case "approval_history": return approvalHistory(d.get("table") == null ? null : String.valueOf(d.get("table")), d.get("pk") == null ? null : String.valueOf(d.get("pk")));
             case "approval_admin_list": return adminListApprovals(d.get("status") == null ? null : String.valueOf(d.get("status")));
-            case "approval_overview": return approvalOverview(Boolean.TRUE.equals(d.get("countOnly")));
+            case "approval_overview": return Boolean.TRUE.equals(d.get("metrics")) ? approvalMetrics() : approvalOverview(Boolean.TRUE.equals(d.get("countOnly")));
             case "approval_cancel": return cancelApproval(String.valueOf(d.get("taskId")), a);
+            case "approval_delegate": return delegateApproval(String.valueOf(d.get("taskId")), d.get("to") == null ? "" : String.valueOf(d.get("to")), d.get("comment") == null ? null : String.valueOf(d.get("comment")), a);
+            case "approval_users": return approvalUsers(a);
             case "approval_locks": return hold.listLocks(d, a);
             default: throw new IllegalArgumentException("Ação de aprovação desconhecida.");
         }
@@ -2768,6 +2914,7 @@ public class BpmEngine {
             for (Map<String, Object> r : rows) {
                 Map<String, Object> t = normRow(r);
                 if (!approvalAllows(assigneesOf(t.get("assignees")), actor)) continue;
+                if (hasVoted(t, actor.id)) continue; // já votou: espera os outros
                 if (jsNumberOr0(t.get("allow_self")) == 0 && t.get("requested_by") != null && actor.id.equals(t.get("requested_by"))) continue; // quem pediu não decide (sem a opção do bloco)
                 out.add(taskView(t, false));
             }
@@ -2802,6 +2949,100 @@ public class BpmEngine {
      * Painel de processos em andamento (SOMENTE LEITURA): as tarefas de aprovação pendentes, em que etapa (bloco "Aguardar aprovação" do fluxo)
      * estão e desde quando. Quem pode ver é decidido por quem chama (o controlador), não por aqui. Mesma resposta do núcleo JS (approvalOverview).
      */
+    private static Map<String, Object> metricsRow(String k1, String v1, String k2, String v2, double[] c) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put(k1, v1);
+        if (k2 != null) o.put(k2, v2);
+        o.put("decided", (int) c[0]);
+        o.put("avgMinutes", c[2] > 0 ? Math.round(c[1] / c[2]) : 0L);
+        return o;
+    }
+
+    private static void metricsBump(Map<String, double[]> map, String key, Double minutes) {
+        double[] c = map.computeIfAbsent(key, k -> new double[3]); // [decididas, soma de minutos, com tempo]
+        c[0] += 1;
+        if (minutes != null) { c[1] += minutes; c[2] += 1; }
+    }
+
+    private static double instantMillis(Object v) {
+        try { return java.time.Instant.parse(String.valueOf(v)).toEpochMilli(); } catch (Exception e) { return Double.NaN; }
+    }
+
+    /**
+     * Indicadores das aprovações já concluídas (até as 1000 mais recentes): quantas por situação, tempo médio de decisão (minutos), quantas precisaram
+     * de lembrete (atrasadas), e por aprovador e por etapa (a etapa mais lenta é o gargalo). Vem pela mesma ação do painel de processos (approval_overview).
+     */
+    protected Map<String, Object> approvalMetrics() throws Exception {
+        Map<String, Object> empty = new LinkedHashMap<>();
+        Map<String, Object> em = new LinkedHashMap<>();
+        em.put("total", 0); em.put("approved", 0); em.put("rejected", 0); em.put("cancelled", 0); em.put("avgMinutes", 0); em.put("late", 0); em.put("truncated", false);
+        em.put("byApprover", new ArrayList<>()); em.put("byStage", new ArrayList<>());
+        empty.put("metrics", em);
+        return approvalRead(() -> {
+            List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE status <> 'pending' ORDER BY created_at DESC " + limitSql(1001), new ArrayList<>());
+            boolean truncated = rows.size() > 1000;
+            List<Map<String, Object>> list = truncated ? rows.subList(0, 1000) : rows;
+            int approved = 0, rejected = 0, cancelled = 0, late = 0, timed = 0;
+            double sum = 0;
+            Map<String, double[]> approvers = new LinkedHashMap<>();
+            Map<String, double[]> stages = new LinkedHashMap<>();
+            Map<String, String[]> stageInfo = new LinkedHashMap<>();
+            for (Map<String, Object> r : list) {
+                Map<String, Object> t = normRow(r);
+                String st = String.valueOf(t.get("status"));
+                if ("approved".equals(st)) approved++;
+                else if ("rejected".equals(st)) rejected++;
+                else { cancelled++; continue; }
+                if (jsNumberOr0(t.get("reminder_count")) > 0) late++;
+                double a = instantMillis(t.get("created_at")), b = instantMillis(t.get("decided_at"));
+                Double minutes = !Double.isNaN(a) && !Double.isNaN(b) && b >= a ? (b - a) / 60000.0 : null;
+                if (minutes != null) { sum += minutes; timed++; }
+                String who = t.get("decided_by_name") != null && !String.valueOf(t.get("decided_by_name")).isEmpty() ? String.valueOf(t.get("decided_by_name")) : (t.get("decided_by") == null ? "" : String.valueOf(t.get("decided_by")));
+                metricsBump(approvers, who, minutes);
+                Flow flow = null;
+                for (Flow f : workflows) if (f.id.equals(String.valueOf(t.get("workflow_id")))) flow = f;
+                String label = "";
+                if (flow != null && arr(flow.data, "nodes") != null) {
+                    for (JsonNode n : arr(flow.data, "nodes")) {
+                        if (String.valueOf(t.get("node_id")).equals(str(n, "id")) && "approval".equals(str(n, "type"))) {
+                            String l = str(n.get("data"), "label");
+                            label = l == null ? "" : l.trim();
+                        }
+                    }
+                }
+                String stage = label.isEmpty() ? "Aprovação" : label;
+                String wf = t.get("workflow_name") == null ? "" : String.valueOf(t.get("workflow_name"));
+                String key = wf + "\u0001" + stage;
+                metricsBump(stages, key, minutes);
+                stageInfo.put(key, new String[]{wf, stage});
+            }
+            List<Map<String, Object>> byApprover = new ArrayList<>();
+            for (Map.Entry<String, double[]> e : approvers.entrySet()) byApprover.add(metricsRow("name", e.getKey(), null, null, e.getValue()));
+            byApprover.sort((x, y) -> {
+                int c = Integer.compare((int) y.get("decided"), (int) x.get("decided"));
+                return c != 0 ? c : String.valueOf(x.get("name")).compareTo(String.valueOf(y.get("name")));
+            });
+            List<Map<String, Object>> byStage = new ArrayList<>();
+            for (Map.Entry<String, double[]> e : stages.entrySet()) byStage.add(metricsRow("workflow", stageInfo.get(e.getKey())[0], "stage", stageInfo.get(e.getKey())[1], e.getValue()));
+            byStage.sort((x, y) -> {
+                int c = Long.compare((long) y.get("avgMinutes"), (long) x.get("avgMinutes"));
+                if (c == 0) c = Integer.compare((int) y.get("decided"), (int) x.get("decided"));
+                return c != 0 ? c : String.valueOf(x.get("stage")).compareTo(String.valueOf(y.get("stage")));
+            });
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("total", list.size());
+            m.put("approved", approved);
+            m.put("rejected", rejected);
+            m.put("cancelled", cancelled);
+            m.put("avgMinutes", timed > 0 ? Math.round(sum / timed) : 0L);
+            m.put("late", late);
+            m.put("truncated", truncated);
+            m.put("byApprover", new ArrayList<>(byApprover.subList(0, Math.min(10, byApprover.size()))));
+            m.put("byStage", new ArrayList<>(byStage.subList(0, Math.min(10, byStage.size()))));
+            return mapOf("metrics", m);
+        }, empty);
+    }
+
     protected Map<String, Object> approvalOverview(boolean countOnly) throws Exception {
         Map<String, Object> empty = new LinkedHashMap<>();
         empty.put("count", 0);
@@ -2887,6 +3128,88 @@ public class BpmEngine {
         }, mapOf("tasks", new ArrayList<>()));
     }
 
+    /** Pessoas que podem assumir uma tarefa (a lista do seletor de "Delegar"): { users: [{ id, email, name }] }. */
+    protected Map<String, Object> approvalUsers(Actor actor) throws Exception {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (actor == null) return mapOf("users", out);
+        // a lista de pessoas só serve a quem pode delegar: o dono do projeto ou quem é aprovador de alguma tarefa pendente
+        if (!actor.id.startsWith("member:")) {
+            List<Map<String, Object>> pend = new ArrayList<>();
+            try { pend = executeQuery("SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at DESC " + limitSql(300), new ArrayList<>()); } catch (Exception e) { String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT); if (!(m.contains("42p01") || m.contains("ora-00942") || m.contains("does not exist") || m.contains("não existe"))) throw e; }
+            boolean any = false;
+            for (Map<String, Object> r : pend) if (approvalAllows(assigneesOf(normRow(r).get("assignees")), actor)) { any = true; break; }
+            if (!any) return mapOf("users", out);
+        }
+        List<Map<String, Object>> users = ports.recipients != null ? ports.recipients.listUsers() : null;
+        if (users != null) {
+            for (Map<String, Object> u : users) {
+                if (out.size() >= 500) break;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("id", String.valueOf(u.get("id")));
+                m.put("email", u.get("email") == null ? "" : String.valueOf(u.get("email")));
+                m.put("name", u.get("name") == null ? "" : String.valueOf(u.get("name")));
+                out.add(m);
+            }
+        }
+        return mapOf("users", out);
+    }
+
+    /**
+     * Delegação (reatribuição): quem pode decidir a tarefa (ou o dono do projeto) passa a tarefa PENDENTE a outra pessoa. A tarefa deixa de valer para os
+     * perfis e usuários de antes e passa a valer só para a pessoa escolhida; o histórico guarda de quem para quem, e a pessoa recebe o aviso por e-mail.
+     */
+    protected Map<String, Object> delegateApproval(String taskId, String to, String comment, Actor actor) throws Exception {
+        if (actor == null) throw new IllegalStateException("Usuário não identificado.");
+        String target = to == null ? "" : to.trim();
+        if (target.isEmpty()) throw new IllegalStateException("Escolha a pessoa que vai assumir a tarefa.");
+        ensureApprovalTables();
+        List<Object> p = new ArrayList<>();
+        p.add(taskId == null ? "" : taskId);
+        List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE id = " + ph(1), p);
+        if (rows.isEmpty()) throw new IllegalStateException("Tarefa não encontrada.");
+        Map<String, Object> task = normRow(rows.get(0));
+        if (!"pending".equals(task.get("status"))) throw new IllegalStateException("Só tarefas pendentes podem ser delegadas.");
+        // o dono do projeto (id "member:...", que só o servidor monta) reatribui qualquer uma; os demais, só quem pode decidir a tarefa
+        boolean isOwner = actor.id.startsWith("member:");
+        Map<String, List<String>> assignees = assigneesOf(task.get("assignees"));
+        if (!isOwner && !approvalAllows(assignees, actor)) throw new IllegalStateException("Só um aprovador da tarefa, ou o dono do projeto, pode delegá-la.");
+        boolean allowSelf = jsNumberOr0(task.get("allow_self")) != 0;
+        if (!isOwner && !allowSelf && task.get("requested_by") != null && actor.id.equals(task.get("requested_by"))) throw new IllegalStateException("Quem pediu a aprovação não pode delegá-la.");
+        if (!allowSelf && task.get("requested_by") != null && target.equals(String.valueOf(task.get("requested_by")))) throw new IllegalStateException("Quem pediu a aprovação não pode assumi-la.");
+        if (assignees.get("groups").isEmpty() && assignees.get("users").size() == 1 && target.equals(assignees.get("users").get(0))) throw new IllegalStateException("A tarefa já está com essa pessoa.");
+        // a pessoa precisa existir (ter e-mail cadastrado): o mesmo seletor de usuários do bloco
+        com.fasterxml.jackson.databind.node.ObjectNode sel = mapper.createObjectNode();
+        sel.putArray("__usuarios").add(target);
+        com.fasterxml.jackson.databind.node.ObjectNode fake = mapper.createObjectNode();
+        fake.set("emailGroupsUsers", sel);
+        String email = ports.recipients != null ? ports.recipients.resolveSystem(fake) : null;
+        if (email == null || email.isEmpty()) throw new IllegalStateException("Não encontrei essa pessoa (ou ela não tem e-mail) para assumir a tarefa.");
+        String label = target;
+        try {
+            List<Map<String, Object>> users = ports.recipients.listUsers();
+            if (users != null) for (Map<String, Object> u : users) {
+                if (target.equals(String.valueOf(u.get("id")))) {
+                    Object nm = u.get("name") != null && !String.valueOf(u.get("name")).isEmpty() ? u.get("name") : (u.get("email") != null ? u.get("email") : target);
+                    label = String.valueOf(nm);
+                }
+            }
+        } catch (Exception e) { /* só o rótulo do histórico: segue com o id */ }
+        String note = comment == null || comment.isEmpty() ? "" : clip(comment, 500);
+        String by = actor.name != null ? actor.name : (actor.email != null ? actor.email : actor.id);
+        Map<String, List<String>> next = new LinkedHashMap<>();
+        next.put("users", new ArrayList<>(List.of(target)));
+        next.put("groups", new ArrayList<>());
+        List<Object> up = new ArrayList<>();
+        up.add(mapper.writeValueAsString(next));
+        up.add(String.valueOf(task.get("id")));
+        executeQuery("UPDATE mb_approval_tasks SET assignees = " + ph(1) + " WHERE id = " + ph(2) + " AND status = 'pending'", up);
+        addApprovalHistory(String.valueOf(task.get("id")), str(task, "table_name"), str(task, "record_pk"), "delegated", actor, clip(by + " → " + label + (note.isEmpty() ? "" : ": " + note), 1000));
+        Object req = task.get("requested_by");
+        Actor requester = req == null ? null : new Actor(String.valueOf(req), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
+        notifyApprovers(fake, String.valueOf(task.get("title")), requester, false);
+        return mapOf("ok", true);
+    }
+
     protected Map<String, Object> cancelApproval(String taskId, Actor actor) throws Exception {
         ensureApprovalTables();
         List<Object> p = new ArrayList<>();
@@ -2927,6 +3250,10 @@ public class BpmEngine {
         if (!approvalAllows(assigneesOf(task.get("assignees")), a)) throw new IllegalStateException("Você não é aprovador desta tarefa.");
         if (jsNumberOr0(task.get("allow_self")) == 0 && task.get("requested_by") != null && a.id.equals(task.get("requested_by"))) throw new IllegalStateException("Quem pediu a aprovação não pode aprová-la.");
 
+        if ("approved".equals(decision)) {
+            Map<String, Object> step = approvalStage(task, a, comment);
+            if (step != null) return step;
+        }
         String note = comment == null || comment.isEmpty() ? null : clip(comment, 1000);
         Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
         // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão

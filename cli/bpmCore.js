@@ -287,6 +287,18 @@ function approvalAssignees(data) {
   return { users: [...new Set(users)], groups: [...new Set(groups)] }
 }
 
+/**
+ * Regra de aprovação do bloco: `approvalQuorum` (quantas pessoas diferentes precisam aprovar, 2 a 20) e `approvalStages` (etapas seguintes, em sequência:
+ * cada uma é uma escolha de usuários e perfis como a do bloco; até 5). Qualquer rejeição rejeita na hora. Vai para o ctx da tarefa.
+ */
+function approvalRule(data) {
+  const q = Math.floor(Number(data && data.approvalQuorum))
+  const stages = (Array.isArray(data && data.approvalStages) ? data.approvalStages : []).slice(0, 5)
+    .map(st => (st && typeof st === 'object' ? st.emailGroupsUsers : null))
+    .filter(sel => { if (!sel || typeof sel !== 'object') return false; const a = approvalAssignees({ emailGroupsUsers: sel }); return a.users.length > 0 || a.groups.length > 0 })
+  return { ...(Number.isFinite(q) && q > 1 ? { quorum: Math.min(q, 20) } : {}), ...(stages.length ? { stagesLeft: stages, stage: 1 } : {}) }
+}
+
 /** O ator (da sessão assinada) é um dos aprovadores? Pessoa pelo id; perfil pelos nomes de grupo que o servidor assinou. */
 function approvalAllows(assignees, actor) {
   if (!actor || !actor.id || !assignees) return false
@@ -1707,8 +1719,9 @@ class BpmCore {
     const dueAt = Number.isFinite(hours) && hours > 0 ? new Date(Date.now() + Math.min(hours, 8760) * 3600 * 1000).toISOString() : null
     const repeatHours = Number(d.approvalRepeatHours)
     const repeat = Number.isFinite(repeatHours) && repeatHours > 0 ? { repeatHours: Math.min(repeatHours, 8760) } : {}
-    let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat, ...(extraCtx || {}) })
-    if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify({ ...repeat, ...(extraCtx || {}) }) // consulta grande demais para guardar: o fluxo retoma sem ela
+    const rule = approvalRule(d)
+    let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat, ...rule, ...(extraCtx || {}) })
+    if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify({ ...repeat, ...rule, ...(extraCtx || {}) }) // consulta grande demais para guardar: o fluxo retoma sem ela
     const task = {
       id: this.newId(), table_name: table, record_pk: pkOfRow(data),
     }
@@ -1806,7 +1819,18 @@ class BpmCore {
       decidedBy: r.decided_by_name || r.decided_by || '', decidedAt: r.decided_at || null, comment: r.decision_comment || '',
       dueAt: r.due_at || null, allowSelf: !!Number(r.allow_self),
       summary: approvalSummary(snapshot), ...(full ? { record: snapshot } : {}),
+      ...(r.status === 'pending' ? this.approvalProgress(r) : {}),
     }
+  }
+
+  /** Andamento de uma tarefa com quórum ou etapas: { progress: { votes, needed, stage, stages } } (nada para a aprovação simples). */
+  approvalProgress(r) {
+    const c = parseJson(r.ctx, {})
+    const stage = Number(c.stage) || 1
+    const needed = stage === 1 ? Math.max(1, Number(c.quorum) || 1) : 1 // o quórum vale só para a primeira etapa (as seguintes: uma aprovação cada)
+    const left = Array.isArray(c.stagesLeft) ? c.stagesLeft.length : 0
+    if (needed <= 1 && left === 0) return {}
+    return { progress: { votes: Array.isArray(c.votes) ? c.votes.length : 0, needed, stage, stages: stage + left } }
   }
 
   /** Despacha as ações approval_* do Agente CLI. `actor` vem SEMPRE da sessão assinada pelo servidor, nunca do corpo do pedido. */
@@ -1820,6 +1844,8 @@ class BpmCore {
       case 'approval_overview': return await this.approvalOverview(data || {})
       case 'approval_locks': return await hold.listLocks(this, data || {}, a)
       case 'approval_cancel': return await this.cancelApproval(data || {}, a)
+      case 'approval_delegate': return await this.delegateApproval(data || {}, a)
+      case 'approval_users': return await this.approvalUsers(a)
       default: throw new Error('Ação de aprovação desconhecida.')
     }
   }
@@ -1849,6 +1875,7 @@ class BpmCore {
       for (const r of rows) {
         const t = await this.normRow(r)
         if (!approvalAllows(parseJson(t.assignees, {}), actor)) continue
+        if ((parseJson(t.ctx, {}).votes || []).some(v => v && v.id === actor.id)) continue // já votou: espera os outros
         if (!Number(t.allow_self) && t.requested_by && t.requested_by === actor.id) continue // quem pediu não decide (sem a opção do bloco)
         out.push(this.taskView(t, false))
       }
@@ -1863,7 +1890,53 @@ class BpmCore {
    * estão e desde quando. Quem pode ver é decidido por quem chama (servidor da plataforma, app Node ou controlador Java), não por aqui.
    * `countOnly` devolve só a quantidade (o contador). Mais antigas primeiro; até 500 tarefas (`truncated` avisa quando há mais).
    */
-  async approvalOverview({ countOnly }) {
+  /**
+   * Indicadores das aprovações já concluídas (até as 1000 mais recentes): quantas por situação, tempo médio de decisão (minutos), quantas precisaram
+   * de lembrete (atrasadas), e por aprovador e por etapa (a etapa mais lenta é o gargalo). Vem pela mesma ação do painel de processos (approval_overview).
+   */
+  async approvalMetrics() {
+    const empty = { total: 0, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, truncated: false, byApprover: [], byStage: [] }
+    return await this.approvalRead(async () => {
+      const rows = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status <> 'pending' ORDER BY created_at DESC ${this.limitSql(1001)}`)
+      const truncated = rows.length > 1000
+      const list = rows.slice(0, 1000)
+      const m = { total: list.length, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, truncated, byApprover: [], byStage: [] }
+      let sum = 0, timed = 0
+      const approvers = new Map()
+      const stages = new Map()
+      const bump = (map, key, base, minutes) => {
+        const c = map.get(key) || { ...base, decided: 0, sum: 0, timed: 0 }
+        c.decided += 1
+        if (minutes !== null) { c.sum += minutes; c.timed += 1 }
+        map.set(key, c)
+      }
+      for (const r of list) {
+        const t = await this.normRow(r)
+        if (t.status === 'approved') m.approved += 1
+        else if (t.status === 'rejected') m.rejected += 1
+        else { m.cancelled += 1; continue }
+        if (Number(t.reminder_count) > 0) m.late += 1
+        const a = Date.parse(String(t.created_at)), b = Date.parse(String(t.decided_at))
+        const minutes = Number.isFinite(a) && Number.isFinite(b) && b >= a ? (b - a) / 60000 : null
+        if (minutes !== null) { sum += minutes; timed += 1 }
+        const who = String(t.decided_by_name || t.decided_by || '')
+        bump(approvers, who, { name: who }, minutes)
+        const flow = (this.workflows || []).find(w => w.id === t.workflow_id)
+        const node = flow && flow.flow_data && Array.isArray(flow.flow_data.nodes) ? flow.flow_data.nodes.find(n => n.id === t.node_id && n.type === 'approval') : null
+        const label = node && node.data && typeof node.data.label === 'string' ? node.data.label.trim() : ''
+        const stage = label || 'Aprovação'
+        bump(stages, `${t.workflow_name || ''}\u0001${stage}`, { workflow: t.workflow_name || '', stage }, minutes)
+      }
+      m.avgMinutes = timed ? Math.round(sum / timed) : 0
+      const fin = (c) => { const { sum: s2, timed: n, ...rest } = c; return { ...rest, avgMinutes: n ? Math.round(s2 / n) : 0 } }
+      m.byApprover = [...approvers.values()].map(fin).sort((x, y) => y.decided - x.decided || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)).slice(0, 10)
+      m.byStage = [...stages.values()].map(fin).sort((x, y) => y.avgMinutes - x.avgMinutes || y.decided - x.decided || (x.stage < y.stage ? -1 : x.stage > y.stage ? 1 : 0)).slice(0, 10)
+      return { metrics: m }
+    }, { metrics: empty })
+  }
+
+  async approvalOverview({ countOnly, metrics }) {
+    if (metrics) return await this.approvalMetrics()
     return await this.approvalRead(async () => {
       const rows = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at ASC ${this.limitSql(501)}`)
       const truncated = rows.length > 500
@@ -1926,6 +1999,101 @@ class BpmCore {
     return { ok: true }
   }
 
+  /** Pessoas que podem assumir uma tarefa (a lista do seletor de "Delegar"): { users: [{ id, email, name }] }. Vazio quando o ambiente não sabe listar. */
+  async approvalUsers(actor) {
+    const rec = this.ports.recipients
+    if (!actor || !rec || typeof rec.listUsers !== 'function') return { users: [] }
+    // a lista de pessoas só serve a quem pode delegar: o dono do projeto ou quem é aprovador de alguma tarefa pendente
+    if (!String(actor.id).startsWith('member:')) {
+      const rows = await this.approvalRead(() => this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at DESC ${this.limitSql(300)}`), [])
+      let any = false
+      for (const r of rows) { if (approvalAllows(parseJson((await this.normRow(r)).assignees, {}), actor)) { any = true; break } }
+      if (!any) return { users: [] }
+    }
+    const users = (await rec.listUsers()) || []
+    return { users: users.slice(0, 500).map(u => ({ id: String(u.id), email: u.email ? String(u.email) : '', name: u.name ? String(u.name) : '' })) }
+  }
+
+  /**
+   * Delegação (reatribuição): quem pode decidir a tarefa (ou o dono do projeto) passa a tarefa PENDENTE a outra pessoa. A tarefa deixa de valer para os
+   * perfis e usuários de antes e passa a valer só para a pessoa escolhida; o histórico guarda de quem para quem, e a pessoa recebe o aviso por e-mail.
+   */
+  async delegateApproval({ taskId, to, comment }, actor) {
+    if (!actor) throw new Error('Usuário não identificado.')
+    const target = String(to === undefined || to === null ? '' : to).trim()
+    if (!target) throw new Error('Escolha a pessoa que vai assumir a tarefa.')
+    await this.ensureApprovalTables()
+    const rows = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${this.ph(1)}`, [String(taskId || '')])
+    if (!rows.length) throw new Error('Tarefa não encontrada.')
+    const task = await this.normRow(rows[0])
+    if (task.status !== 'pending') throw new Error('Só tarefas pendentes podem ser delegadas.')
+    // o dono do projeto (id "member:...", que só o servidor monta) reatribui qualquer uma; os demais, só quem pode decidir a tarefa
+    const isOwner = String(actor.id).startsWith('member:')
+    const assignees = parseJson(task.assignees, { users: [], groups: [] })
+    if (!isOwner && !approvalAllows(assignees, actor)) throw new Error('Só um aprovador da tarefa, ou o dono do projeto, pode delegá-la.')
+    if (!isOwner && !Number(task.allow_self) && task.requested_by && task.requested_by === actor.id) throw new Error('Quem pediu a aprovação não pode delegá-la.')
+    if (!Number(task.allow_self) && task.requested_by && task.requested_by === target) throw new Error('Quem pediu a aprovação não pode assumi-la.')
+    if ((assignees.groups || []).length === 0 && (assignees.users || []).length === 1 && String(assignees.users[0]) === target) throw new Error('A tarefa já está com essa pessoa.')
+    // a pessoa precisa existir (ter e-mail cadastrado): o mesmo seletor de usuários do bloco
+    const rec = this.ports.recipients
+    const email = rec && typeof rec.resolveSystem === 'function' ? ((await rec.resolveSystem({ emailGroupsUsers: { __usuarios: [target] } })) || '') : ''
+    if (!email) throw new Error('Não encontrei essa pessoa (ou ela não tem e-mail) para assumir a tarefa.')
+    let label = target
+    try {
+      const known = rec && typeof rec.listUsers === 'function' ? ((await rec.listUsers()) || []).find(u => String(u.id) === target) : null
+      if (known) label = String(known.name || known.email || target)
+    } catch (e) { /* só o rótulo do histórico: segue com o id */ }
+    const note = comment ? String(comment).slice(0, 500) : ''
+    const by = actor.name || actor.email || actor.id
+    await this.executeQuery(
+      `UPDATE mb_approval_tasks SET assignees = ${this.ph(1)} WHERE id = ${this.ph(2)} AND status = 'pending'`,
+      [JSON.stringify({ users: [target], groups: [] }), task.id],
+    )
+    await this.addApprovalHistory(task, 'delegated', actor, `${by} → ${label}${note ? ': ' + note : ''}`.slice(0, 1000))
+    await this.notifyApprovers({ emailGroupsUsers: { __usuarios: [target] } }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null)
+    return { ok: true }
+  }
+
+  /**
+   * Quórum e etapas: uma aprovação que ainda NÃO completa a regra só registra o voto (a tarefa continua pendente) ou passa para a etapa seguinte
+   * (novos aprovadores, avisados por e-mail). Devolve o resultado, ou null quando esta é a aprovação que conclui a tarefa (segue a decisão normal).
+   * Dois votos no mesmo instante podem se sobrescrever: o voto é conferido depois de gravado e refeito (até 3 vezes).
+   */
+  async approvalStage(task, a, comment) {
+    const first = parseJson(task.ctx, {})
+    if (Math.max(1, Number(first.quorum) || 1) <= 1 && !(Array.isArray(first.stagesLeft) && first.stagesLeft.length)) return null
+    const note = comment ? String(comment).slice(0, 1000) : null
+    const label = a.name || a.email || a.id
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const cur = attempt === 0 ? task : await this.normRow((await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${this.ph(1)}`, [task.id]))[0])
+      if (cur.status !== 'pending') throw new Error('Esta tarefa já foi decidida.')
+      const ctx = parseJson(cur.ctx, {})
+      const votes = Array.isArray(ctx.votes) ? ctx.votes : []
+      if (votes.some(v => v && v.id === a.id)) throw new Error('Você já votou nesta tarefa.')
+      const got = votes.length + 1
+      const stages = Array.isArray(ctx.stagesLeft) ? ctx.stagesLeft : []
+      const stage = Number(ctx.stage) || 1
+      const needed = stage === 1 ? Math.max(1, Number(ctx.quorum) || 1) : 1 // o quórum vale só para a primeira etapa
+      if (got < needed) {
+        const next = { ...ctx, votes: [...votes, { id: a.id, name: String(label).slice(0, 200), at: new Date().toISOString() }] }
+        await this.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${this.ph(1)} WHERE id = ${this.ph(2)} AND status = 'pending'`, [JSON.stringify(next), task.id])
+        const back = await this.normRow((await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${this.ph(1)}`, [task.id]))[0])
+        if (!(parseJson(back.ctx, {}).votes || []).some(v => v && v.id === a.id)) continue // outro voto passou por cima: refaz
+        await this.addApprovalHistory(task, 'voted', a, note)
+        return { ok: true, resumed: false, messages: [], progress: { votes: got, needed, stage, stages: stage + stages.length } }
+      }
+      if (stages.length === 0) return null // completou o quórum da última etapa: decisão final
+      const sel = stages[0]
+      const assignees = approvalAssignees({ emailGroupsUsers: sel })
+      const next = { ...ctx, votes: [], stagesLeft: stages.slice(1), stage: stage + 1 }
+      await this.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${this.ph(1)}, assignees = ${this.ph(2)} WHERE id = ${this.ph(3)} AND status = 'pending'`, [JSON.stringify(next), JSON.stringify(assignees), task.id])
+      await this.addApprovalHistory(task, 'stage_approved', a, note)
+      await this.notifyApprovers({ emailGroupsUsers: sel }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null)
+      return { ok: true, resumed: false, messages: [], progress: { votes: 0, needed, stage: stage + 1, stages: stage + stages.length } }
+    }
+    throw new Error('Não foi possível registrar o seu voto agora. Tente de novo.')
+  }
+
   /**
    * Decisão do aprovador: confere quem é (sessão assinada), grava de forma atômica (só a primeira decisão vale) e RETOMA o fluxo
    * pela saída "approved" ou "rejected" do bloco.
@@ -1942,6 +2110,10 @@ class BpmCore {
     if (!approvalAllows(parseJson(task.assignees, {}), a)) throw new Error('Você não é aprovador desta tarefa.')
     if (!Number(task.allow_self) && task.requested_by && task.requested_by === a.id) throw new Error('Quem pediu a aprovação não pode aprová-la.')
 
+    if (decision === 'approved') {
+      const step = await this.approvalStage(task, a, comment)
+      if (step) return step
+    }
     const note = comment ? String(comment).slice(0, 1000) : null
     const taskCtx = parseJson(task.ctx, {})
     // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão

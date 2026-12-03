@@ -112,13 +112,65 @@ Quando o fluxo retém o **pedido** ("só gravar após aprovar"), agora o **docum
 53. **M8** Se um item do documento falha na aprovação (por exemplo, valor que o banco recusa): a decisão é desfeita (a tarefa volta a pendente), o erro é dito e **nada** foi gravado.
 > Limites desta entrega: o tamanho guardado na tarefa é limitado (documento muito grande é recusado na hora, com mensagem, sem reter pela metade). Não implementei o **aviso na tela** para tarefas antigas (decisão 3 do desenho): elas só se comportam como antes. O "Antes de editar" ainda lê os itens **do banco** (não os enviados). No **Agente** (IDE) nada mudou (já guardava o documento via captura da gravação). Vale só para o **mestre na primeira operação** do documento.
 
-## N. Já codado antes e ainda sem teste seu (resumo)
+## N. Delegação de tarefas de aprovação (03/12/2026)
+Quem pode decidir uma tarefa (ou o dono do projeto) pode **passá-la a outra pessoa**. A tarefa deixa de valer para os perfis e usuários de antes e passa a valer **só** para a pessoa escolhida; o histórico registra "de quem para quem" (e o comentário) e a pessoa recebe o e-mail de aviso. Vale na **plataforma (Minhas tarefas), no app Node e no app Java**.
+- Quem pediu a aprovação **não** pode delegá-la (nem assumi-la), a menos que o bloco permita aprovar o próprio pedido.
+- A lista de pessoas só vem para quem é aprovador de alguma tarefa pendente (ou é o dono): os demais recebem lista vazia.
+- O nome das pessoas na lista vem da coluna de nome do cadastro de usuários, quando o projeto a informa; senão aparece o **e-mail**.
+54. **N1** Plataforma: com um fluxo "Aguardar aprovação" para o perfil Gerente, abrir **Minhas tarefas > A decidir** como Gerente, abrir a tarefa e clicar **Delegar**. Esperado: aparece a escolha de pessoas; escolher uma e confirmar mostra "Tarefa delegada", a tarefa **some** da sua lista e aparece na da pessoa escolhida (que recebeu o e-mail).
+55. **N2** Na tarefa delegada, o **histórico** mostra "Delegada · seu nome" com "você → pessoa". Os outros gerentes **não** a veem mais e, se tentarem decidir pela API, recebem "Você não é aprovador desta tarefa".
+56. **N3** A pessoa escolhida **aprova**; o fluxo segue pela saída verde. Delegar uma tarefa **já decidida** é recusado ("Só tarefas pendentes podem ser delegadas").
+57. **N4** Quem **pediu** a aprovação tenta delegá-la (ou ser escolhido): recusado.
+58. **N5** Como **dono do projeto**, aba **Todas**, delegar uma tarefa de outro perfil: funciona.
+59. **N6** Repetir N1 a N3 no app **Node** exportado e no app **Java** (a tela é a mesma, "Delegar a..." ao lado de Aprovar/Rejeitar).
+60. **N7** Usuário que **não** é aprovador de nada abre o endpoint de pessoas (`/api/bpm/approvals/users` no Java): lista **vazia**.
+> Limites desta entrega: delegar sempre **substitui** os aprovadores por uma única pessoa (não há "devolver" nem "delegar só por alguns dias"). Não há delegação **automática** (ausência/férias).
+
+## O. Quórum e aprovação em sequência (03/12/2026)
+No bloco **Aguardar aprovação** (Studio) há dois campos novos:
+- **Quantas aprovações são necessárias** (2 a 20): pessoas **diferentes** precisam aprovar antes do fluxo seguir (ex.: 2 de 3 gerentes). **Uma rejeição rejeita na hora.** Cada voto fica no histórico ("Voto registrado"); a tarefa continua pendente e quem já votou não a vê mais em "A decidir".
+- **Etapas seguintes** (até 5): depois de concluída a primeira etapa, a tarefa passa ao **perfil da etapa seguinte** (que é avisado por e-mail); cada etapa seguinte precisa de **uma** aprovação. O fluxo só segue pela saída verde na **última** etapa. O quórum vale **só na primeira etapa**.
+- Nas telas, a tarefa mostra "1 de 2 aprovações" e "Etapa 2 de 3".
+61. **O1** Studio: no bloco, informar **2** em "Quantas aprovações são necessárias" e salvar o fluxo. Gerente A aprova: toast "Voto registrado", a tarefa continua pendente, o contador mostra "1 de 2 aprovações" e **some** da lista de A. Gerente B aprova: a tarefa conclui e o fluxo segue pela saída verde.
+62. **O2** Mesmo fluxo: A aprova e B **rejeita**: a tarefa é rejeitada na hora (saída vermelha), mesmo com um voto a favor.
+63. **O3** A tenta aprovar **de novo** pela API: "Você já votou nesta tarefa".
+64. **O4** Adicionar **Etapa 2** com outro perfil (ex.: Diretoria). Depois do quórum da etapa 1, a tarefa **muda** para a Diretoria (e-mail de aviso), os gerentes deixam de poder decidir, e o histórico mostra "Etapa aprovada". Um da Diretoria aprova: o fluxo segue.
+65. **O5** Repetir O1 e O4 no app **Node** e no app **Java** (as telas mostram o andamento).
+66. **O6** Vários projetos de aprovação **antigos** (sem os campos novos) continuam com uma só aprovação, sem mudança.
+> Limites desta entrega: a etapa seguinte só aceita **perfis inteiros** (não pessoas específicas) no Studio; "maioria" é o número que você informa (não calcula sozinho a metade mais um do perfil). Dois votos no **mesmo instante** podem se sobrescrever: o motor confere o voto gravado e refaz (até 3 vezes), mas isso só foi testado em fixtures, não com concorrência real. Tarefa já pendente **não** ganha a regra nova (vale para tarefas criadas depois).
+
+## P. Indicadores das aprovações (03/12/2026)
+No painel **Processos em andamento** (plataforma, app Node e app Java; mesma permissão do painel) há uma seção **Indicadores**: aprovadas, rejeitadas, **tempo médio de decisão**, quantas precisaram de **lembrete**, **gargalos** (etapas mais lentas) e **por aprovador**. Considera as últimas 1000 tarefas concluídas (canceladas não entram nos tempos).
+67. **P1** Plataforma: com algumas aprovações já decididas, abrir **Minhas tarefas > Processos em andamento**. Esperado: cartões Aprovadas/Rejeitadas conferem com o que você decidiu; o tempo médio é plausível; "Por aprovador" lista quem decidiu e quantas.
+68. **P2** O gargalo mostra a etapa (nome do bloco) mais lenta primeiro. Conferir um caso que você sabe que demorou.
+69. **P3** Um perfil **sem** a permissão do painel não vê os indicadores (nem o painel). Sem nenhuma aprovação concluída a seção **não aparece**.
+70. **P4** Repetir P1 no app **Node** e no **Java** (PostgreSQL e Oracle).
+> Limites desta entrega: **não há "prazo cumprido"**: o prazo do bloco é de **lembrete**, não de limite; por isso o indicador é "precisaram de lembrete". Sem gráfico de evolução no tempo e sem filtro por período.
+
+## Q. BI: exportar o painel para Excel e PDF (03/12/2026)
+No cabeçalho do painel de BI há dois botões novos (ao lado de atualizar): **Excel** e **PDF**. Saem os dados **como estão na tela** (mesmo período, filtros e regra de acesso: já vieram do servidor). Excel: aba **Resumo** com os indicadores de um valor só e **uma aba por gráfico**. PDF: relatório A4 com um quadro por indicador (até 60 linhas por quadro; o Excel leva tudo).
+71. **Q1** Abrir um painel de BI com KPIs e gráficos já carregados e clicar **Excel**. Esperado: baixa `<titulo>-AAAAMMDD.xlsx`; a aba Resumo traz os KPIs; cada gráfico tem sua aba com os mesmos números da tela.
+72. **Q2** Clicar **PDF**: baixa o relatório com título, data e os mesmos quadros; conferir números e acentos.
+73. **Q3** Mudar o **período** ou aplicar um **filtro cruzado** e exportar de novo: o arquivo reflete o que está na tela. Com **regra de acesso** (RLS), o arquivo só traz o que o usuário vê.
+74. **Q4** Clicar exportar **antes** de os indicadores carregarem: aparece o aviso "Nada para exportar ainda".
+75. **Q5** Gráfico com **segunda dimensão** (séries): a aba tem uma coluna por série.
+> Limites desta entrega: o PDF é **tabular** (não leva a imagem dos gráficos) e corta textos longos nas células; só existe no **painel da plataforma**, **não** no BI dos apps exportados. **Alertas** (aviso quando um indicador passa de um limite) ficaram para depois, e a **Fase 7** (IA para gerar widget) foi adiada, como combinado.
+
+## R. Canal privado de comandos e relay (5c): conferência do código (03/12/2026)
+Conferi o código antes de mexer: a nota da memória (de outubro) estava **desatualizada**. Hoje: o relay é **sempre** o caminho (não há mais chave para desligar), todo comando sai **assinado** e o servidor publica no tópico **privado** `tunnel-cmd:<projeto>:<hmac>` (commit `f782244e`), as respostas voltam por tópico privado da aba e o BI roda no servidor com a sessão assinada. **Não alterei código nesta frente.**
+76. **R1** Com o Agente rodando, abrir uma tela do app publicado e uma consulta no Studio e conferir que ambos respondem (o tráfego passa pelo servidor). No **Testar conexão pelo servidor** do Studio, deve dizer "comando assinado".
+> O que ainda existe de propósito (compatibilidade), e a decisão fica com você: (a) o Agente também **ouve** o canal público `tunnel:<projeto>` (só para servidor antigo); (b) a variável `TUNNEL_COMMAND_TOPIC=public` na Vercel ainda faz o servidor publicar no canal público; (c) vários `if` de `relayEnabled()` no servidor são caminhos mortos (a função devolve sempre verdadeiro). Tirar (a) e (b) é uma mudança de **protocolo**: pela regra do projeto, publicar **primeiro** a release da IDE (Agente) e só depois fazer o deploy do servidor, e só depois de todos os Agentes instalados estarem na versão 1.3.2 ou mais nova.
+
+## S. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.
 - E-mail para **várias tabelas** (mensagens separadas) e aprovação no Java.
 
 ## O que NÃO foi testado (honestidade)
+- **Delegação, quórum/etapas e indicadores (seções N, O e P):** o motor (JavaScript e Java, mesmos cenários de conformidade no JDK, em banco de mentira), a leitura do pedido no servidor e o texto/sintaxe do código gerado foram conferidos; **nenhuma tela foi aberta no navegador**, nenhum app exportado foi executado e **nada rodou com banco real** (nem Oracle). A tela da plataforma, o Studio (campos de quórum e etapas) e o envio real dos e-mails de aviso nunca foram vistos funcionando.
+- **Exportação do BI (seção Q):** só a montagem das abas (função pura) tem teste; o **download do Excel e do PDF não foi executado** (nem no navegador, nem o resultado aberto no Excel/leitor de PDF).
+- **Canal privado (seção R):** só leitura do código e dos testes que já existiam; nada foi executado contra o Agente real.
 - **Itens retidos junto do pedido (seção M):** o motor (JavaScript e Java, mesmos cenários de conformidade no JDK) e o código gerado (Node: texto e sintaxe; Java: compila no Maven em PostgreSQL e Oracle) foram conferidos; **nenhum app exportado foi executado**, nem com banco real. A transação do documento aprovado, a trava dos itens e o 202 com `taskId` só foram vistos no código gerado.
 - **Painel e contador de processos em andamento:** codado e testado só com fixtures, testes de geração e o Spring sem banco; **não** foi aberto no navegador, nem rodou em app exportado, nem com banco real (itens L1 a L7).
 - Nenhum destes itens rodou contra **banco real** nem no navegador: os testes automáticos usam banco de mentira e o Spring sem banco; o Maven compilou o backend Java e o motor passou nas fixtures (PG e Oracle) no JDK.

@@ -1625,7 +1625,7 @@ const supabase = createClient(finalSupabaseUrl, finalSupabaseKey, {
           if (endUser) throw new Error('Ação não permitida para usuário final.');
           if (!dbAdapter) throw new Error('Sem conexão com o banco do projeto.');
           result = { rows: [await readHelpFeedback(dbAdapter)] };
-        } else if (['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel', 'approval_locks', 'approval_overview'].includes(action)) {
+        } else if (['approval_list', 'approval_decide', 'approval_history', 'approval_admin_list', 'approval_cancel', 'approval_locks', 'approval_overview', 'approval_delegate', 'approval_users'].includes(action)) {
           // Aguardar aprovação: só o servidor envia (ele conferiu a sessão e assinou quem agiu e seus perfis); nunca o navegador
           if (endUser) throw new Error('Ação não permitida para usuário final.');
           if (!bpmEngine) throw new Error('O motor de automações não está ativo neste agente (sem conexão com o banco do projeto).');

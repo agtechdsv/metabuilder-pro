@@ -151,7 +151,7 @@ describe('app Java exportado: automações (BPM)', () => {
     expect(actions).toContain("apiPost('/api/bpm/approvals/overview'")
     expect(actions).toContain('export async function listProcesses')
     expect(actions).toContain('export async function countProcesses')
-    expect(actions.split('mayViewProcesses()').length - 1).toBe(2)
+    expect(actions.split('mayViewProcesses()').length - 1).toBe(3)
     for (const p of ['frontend/lib/processes-access.ts', 'frontend/app/(protected)/processos-andamento/page.tsx', 'frontend/app/(protected)/processos-andamento/ProcessesClient.tsx']) expect(files.has(p), p).toBe(true)
     expect(files.get('frontend/app/(protected)/layout.tsx')).toContain('"id": "processos-andamento"')
     expect(files.get('frontend/app/components/AppSidebar.tsx')).toContain('countProcesses')

@@ -61,6 +61,10 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   // painel de processos em andamento: null = ainda não sabe ou o perfil não tem permissão (a aba some); número = quantos processos há
   const [processesCount, setProcessesCount] = useState<number | null>(null)
   const [processesKey, setProcessesKey] = useState(0)
+  // delegação: a lista de pessoas só vem para quem pode delegar (aprovador da tarefa ou dono)
+  const [delegating, setDelegating] = useState(false)
+  const [people, setPeople] = useState<{ id: string; name: string; email?: string }[]>([])
+  const [delegateTo, setDelegateTo] = useState('')
   const detailRef = useRef<HTMLDivElement>(null)
 
   const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(localeOf(language)) : '')
@@ -102,7 +106,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     return () => { alive = false }
   }, [projectId])
 
-  const close = () => { setOpenId(null); setDetail(null); setNeedComment(false) }
+  const close = () => { setOpenId(null); setDetail(null); setNeedComment(false); setDelegating(false) }
 
   // Esc fecha o detalhe
   useEffect(() => {
@@ -141,7 +145,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     }
     setBusy(true)
     try {
-      const r = await approvalsCall<{ warning?: string; needsConfirm?: boolean; cancelled?: boolean; error?: string }>(projectId, { op: 'decide', taskId: detail.id, decision, comment: comment.trim() || undefined, ...(confirmConflict ? { confirmConflict: true } : {}) })
+      const r = await approvalsCall<{ warning?: string; needsConfirm?: boolean; cancelled?: boolean; resumed?: boolean; progress?: { votes: number }; error?: string }>(projectId, { op: 'decide', taskId: detail.id, decision, comment: comment.trim() || undefined, ...(confirmConflict ? { confirmConflict: true } : {}) })
       // retida (nível 2) com política "avisar o gerente": o registro mudou desde o pedido; a tela já mostra o que mudou e pede a confirmação
       if (r?.needsConfirm) {
         setBusy(false)
@@ -160,13 +164,42 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
         await load()
         return
       }
-      toast(decision === 'approved' ? t('approvals.decided_ok_approved', 'Aprovado.') : t('approvals.decided_ok_rejected', 'Rejeitado.'), 'success')
+      toast(decision === 'approved' && r?.progress && r.resumed === false ? t('approvals.event_voted', 'Voto registrado') : decision === 'approved' ? t('approvals.decided_ok_approved', 'Aprovado.') : t('approvals.decided_ok_rejected', 'Rejeitado.'), 'success')
       if (r?.warning) toast(r.warning, 'info')
       close()
       await load()
     } catch (e: any) {
       toast(e?.message || t('approvals.load_error', 'Não foi possível concluir.'), 'error')
       await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openDelegate = async () => {
+    setDelegating(true)
+    setDelegateTo('')
+    try {
+      const r = await approvalsCall<{ users: { id: string; name: string; email?: string }[] }>(projectId, { op: 'users' })
+      setPeople(Array.isArray(r?.users) ? r.users : [])
+    } catch (e: any) {
+      setPeople([])
+      toast(e?.message || t('approvals.load_error', 'Não foi possível concluir.'), 'error')
+    }
+  }
+
+  const delegate = async () => {
+    if (!detail || !delegateTo) return
+    setBusy(true)
+    try {
+      await approvalsCall(projectId, { op: 'delegate', taskId: detail.id, to: delegateTo, comment: comment.trim() || undefined })
+      toast(t('approvals.delegated_ok', 'Tarefa delegada.'), 'success')
+      setDelegating(false)
+      close()
+      requestApprovalsRecheck()
+      await load()
+    } catch (e: any) {
+      toast(e?.message || t('approvals.load_error', 'Não foi possível concluir.'), 'error')
     } finally {
       setBusy(false)
     }
@@ -205,6 +238,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
   ]
   const canDecide = detail?.status === 'pending' && tab === 'pending'
   // o dono cancela qualquer tarefa pendente (aba Todas); quem pediu cancela o próprio pedido (aba Meus pedidos)
+  const canDelegate = detail?.status === 'pending' && (tab === 'pending' || tab === 'all')
   const canCancel = detail?.status === 'pending' && (tab === 'all' || tab === 'requested')
   const empty = EMPTY[tab]
   const EmptyIcon = empty.icon
@@ -361,6 +395,13 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                     </span>
                     <span>·</span><span>{when(detail.createdAt)}</span>
                   </p>
+                  {detail.status === 'pending' && detail.progress && (
+                    <p className="text-[11px] font-bold text-violet-600 dark:text-violet-400">
+                      {detail.progress.needed > 1 && t('approvals.progress_votes', '{votes} de {needed} aprovações').replace('{votes}', String(detail.progress.votes)).replace('{needed}', String(detail.progress.needed))}
+                      {detail.progress.needed > 1 && detail.progress.stages > 1 && ' · '}
+                      {detail.progress.stages > 1 && t('approvals.progress_stage', 'Etapa {stage} de {stages}').replace('{stage}', String(detail.progress.stage)).replace('{stages}', String(detail.progress.stages))}
+                    </p>
+                  )}
                 </div>
                 <button onClick={close} aria-label={t('approvals.close', 'Fechar')} title={`${t('approvals.close', 'Fechar')} (Esc)`} className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0 transition-colors">
                   <X className="w-4 h-4" />
@@ -448,6 +489,28 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4" />}{t('approvals.reject', 'Rejeitar')}
                       </button>
                     </div>
+                  </section>
+                )}
+
+                {canDelegate && (
+                  <section className="space-y-2 pt-2">
+                    {!delegating ? (
+                      <button disabled={busy} onClick={() => void openDelegate()} className="w-full h-10 rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 text-xs font-black uppercase tracking-widest hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 transition-colors">
+                        {t('approvals.delegate', 'Delegar')}
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <label htmlFor="approval-delegate" className="text-[10px] font-black uppercase tracking-widest text-neutral-400">{t('approvals.delegate_to', 'Delegar a')}</label>
+                        <select id="approval-delegate" value={delegateTo} onChange={e => setDelegateTo(e.target.value)} className="w-full bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl px-3 py-2.5 text-xs">
+                          <option value="">{t('approvals.delegate_pick', 'Escolha uma pessoa')}</option>
+                          {people.map(u => <option key={u.id} value={u.id}>{u.name || u.email || u.id}</option>)}
+                        </select>
+                        <div className="flex gap-2">
+                          <button disabled={busy || !delegateTo} onClick={() => void delegate()} className="flex-1 h-10 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black uppercase tracking-widest disabled:opacity-50 transition-colors">{t('approvals.delegate_confirm', 'Delegar tarefa')}</button>
+                          <button disabled={busy} onClick={() => setDelegating(false)} className="h-10 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 text-xs font-black uppercase tracking-widest">{t('approvals.cancel_no', 'Voltar')}</button>
+                        </div>
+                      </div>
+                    )}
                   </section>
                 )}
 

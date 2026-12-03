@@ -56,6 +56,8 @@ public final class BpmPorts {
         String resolveSystem(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception;
         /** Ids (da tabela de usuários do app) dos usuários e grupos escolhidos no bloco: quem recebe o arquivo da ação Download. Sem a porta, ninguém. */
         default java.util.List<String> resolveIds(com.fasterxml.jackson.databind.JsonNode nodeData) throws Exception { return java.util.List.of(); }
+        /** Pessoas do sistema para o seletor de "Delegar": { id, email, name }. Sem a porta, ninguém. */
+        default java.util.List<java.util.Map<String, Object>> listUsers() throws Exception { return java.util.List.of(); }
     }
 
     /** Uma linha gravada (ou excluída) pela porta Writer: serve para disparar "Ao criar/editar/excluir". */

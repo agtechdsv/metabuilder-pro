@@ -394,6 +394,14 @@ export async function cancelApproval(id: string): Promise<Result<any>> {
   return call('/api/bpm/approvals/cancel', { taskId: id })
 }
 
+export async function approvalUsers(): Promise<Result<{ users: { id: string; name: string }[] }>> {
+  return call('/api/bpm/approvals/users', {})
+}
+
+export async function delegateApproval(id: string, to: string, comment?: string): Promise<Result<any>> {
+  return call('/api/bpm/approvals/delegate', { taskId: id, to, comment: typeof comment === 'string' ? comment : '' })
+}
+
 export async function approvalHistory(table: string, pk: string | number): Promise<Result<{ events: any[] }>> {
   return call('/api/bpm/approvals/history', { table, pk: String(pk) })
 }
@@ -410,6 +418,7 @@ export function generateJavaApprovalsFrontend(ast: AppAST, files: Map<string, st
   files.set('app/actions/approvals.ts', withProcessesActions(ast, JAVA_APPROVALS_ACTIONS, "import { apiPost } from '@/lib/api-client'\n", {
     list: "    return { ok: true, data: (await apiPost('/api/bpm/approvals/overview', {})) as any }",
     count: "    const r: any = await apiPost('/api/bpm/approvals/overview', { countOnly: true })\n    return Number(r && r.count) || 0",
+    metrics: "    return { ok: true, data: (await apiPost('/api/bpm/approvals/overview', { metrics: true })) as any }",
   }))
   generateProcessesPanel(ast, files)
   generateApprovalsScreens(files)

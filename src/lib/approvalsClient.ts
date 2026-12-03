@@ -15,6 +15,8 @@ export interface ApprovalTask {
   comment: string
   dueAt: string | null
   allowSelf: boolean
+  /** só nas tarefas com quórum ou etapas: quantos já aprovaram, quantos faltam e em que etapa está */
+  progress?: { votes: number; needed: number; stage: number; stages: number }
   summary: [string, string][]
   /** só no detalhe */
   record?: Record<string, any>
@@ -64,6 +66,13 @@ export interface ProcessTask {
 
 export interface ProcessStage { workflow: string; stage: string; count: number; oldestAt: string }
 
+/** Indicadores das aprovações concluídas (op 'overview' com metrics). Tempos em minutos. */
+export interface ApprovalMetrics {
+  total: number; approved: number; rejected: number; cancelled: number; avgMinutes: number; late: number; truncated: boolean
+  byApprover: { name: string; decided: number; avgMinutes: number }[]
+  byStage: { workflow: string; stage: string; decided: number; avgMinutes: number }[]
+}
+
 export interface ProcessOverview { count: number; truncated: boolean; stages: ProcessStage[]; tasks: ProcessTask[] }
 
 export type ApprovalsBody =
@@ -73,7 +82,9 @@ export type ApprovalsBody =
   | { op: 'history'; table: string; pk: string }
   | { op: 'locks'; table: string; pk?: string }
   | { op: 'admin_list'; status?: string }
-  | { op: 'overview'; countOnly?: boolean }
+  | { op: 'overview'; countOnly?: boolean; metrics?: boolean }
+  | { op: 'delegate'; taskId: string; to: string; comment?: string }
+  | { op: 'users' }
   | { op: 'cancel'; taskId: string; asRequester?: boolean }
 
 /** Devolve `data` da resposta; lança Error com a mensagem do servidor quando falha. No modo demonstração a chamada é simulada e vem vazia. */

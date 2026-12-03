@@ -257,6 +257,7 @@ public class BpmService {
         if (recipientsOn) {
             p.recipients = new BpmPorts.Recipients() {
                 public String resolveSystem(JsonNode d) throws Exception { return BpmRecipients.emails(d, approvalAuth, p.db, p.log); }
+                public List<Map<String, Object>> listUsers() { return BpmRecipients.listUsers(approvalAuth, p.db, p.log); }
                 public List<String> resolveIds(JsonNode d) throws Exception { return downloadsOn ? downloadOwners(d, p) : List.of(); }
             };
             // ação "Download": o arquivo entra na Central de Downloads do app (pasta EXPORT_DIR, a mesma do frontend)

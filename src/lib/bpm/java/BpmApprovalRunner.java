@@ -115,6 +115,7 @@ public class BpmApprovalRunner {
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending' AND due_at IS NOT NULL")) {
                 return copy(t -> "pending".equals(t.get("status")) && t.get("due_at") != null && String.valueOf(t.get("due_at")).compareTo(String.valueOf(params.get(0))) <= 0);
             }
+            if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status <> 'pending'")) return copy(t -> !"pending".equals(t.get("status")));
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE status = 'pending'")) return copy(t -> "pending".equals(t.get("status")));
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE requested_by =")) return copy(t -> eq(t.get("requested_by"), params.get(0)));
             if (sql.startsWith("SELECT * FROM mb_approval_tasks WHERE decided_by =")) return copy(t -> eq(t.get("decided_by"), params.get(0)));
@@ -262,7 +263,15 @@ public class BpmApprovalRunner {
             public String fallbackTo() { return ""; }
         };
         final String recipients = fx.get("recipients").asText();
-        ports.recipients = nodeData -> recipients;
+        final JsonNode fixtureUsers = fx.get("users");
+        ports.recipients = new BpmPorts.Recipients() {
+            public String resolveSystem(JsonNode nodeData) { return recipients; }
+            public List<Map<String, Object>> listUsers() {
+                List<Map<String, Object>> out = new ArrayList<>();
+                if (fixtureUsers != null) for (JsonNode u : fixtureUsers) out.add(new LinkedHashMap<String, Object>(M.convertValue(u, Map.class)));
+                return out;
+            }
+        };
         ports.runs = runs::add;
         ports.approvals = true;
         final List<Map<String, Object>> writes = new ArrayList<>();
@@ -332,6 +341,18 @@ public class BpmApprovalRunner {
                     m.put("error", sr.error);
                     if (sr.held != null) m.put("held", sr.held);
                     result = M.valueToTree(m);
+                } else if (op.equals("delegate")) {
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("taskId", taskId);
+                    d.put("to", step.get("to").asText());
+                    if (step.has("comment")) d.put("comment", step.get("comment").asText());
+                    result = M.valueToTree(engine.approvalOp("approval_delegate", d, actor));
+                } else if (op.equals("metrics")) {
+                    Map<String, Object> md = new LinkedHashMap<>();
+                    md.put("metrics", true);
+                    result = M.valueToTree(engine.approvalOp("approval_overview", md, actor));
+                } else if (op.equals("users")) {
+                    result = M.valueToTree(engine.approvalOp("approval_users", new LinkedHashMap<>(), actor));
                 } else if (op.equals("attach")) {
                     List<Map<String, Object>> aops = new ArrayList<>();
                     for (JsonNode o : step.get("ops")) aops.add(M.convertValue(o, Map.class));

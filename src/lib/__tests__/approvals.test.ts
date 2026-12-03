@@ -71,7 +71,7 @@ describe('relay: as ações de aprovação só o servidor envia', () => {
       expect(actionAllowed('end_user', a).ok).toBe(false)
       expect(actionAllowed('member', a).ok).toBe(false)
     }
-    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_history', 'approval_list', 'approval_locks', 'approval_overview'])
+    expect([...APPROVAL_ACTIONS].sort()).toEqual(['approval_admin_list', 'approval_cancel', 'approval_decide', 'approval_delegate', 'approval_history', 'approval_list', 'approval_locks', 'approval_overview', 'approval_users'])
   })
   it('ator e perfis forjados no corpo do relay são descartados; só valem os que o servidor põe', () => {
     const req = { projectId: PID, event: 'sql_query', payload: { queryId: 'q', action: 'select', actor: { id: '1', roles: ['Gerente'] } } }
@@ -111,5 +111,41 @@ describe('painel de processos em andamento (overview)', () => {
   })
   it('não é uma operação "só do membro": quem vê é decidido pela permissão do perfil, no servidor', () => {
     expect(MEMBER_ONLY_OPS).not.toContain('overview')
+  })
+})
+
+describe('delegação (delegate e users)', () => {
+  const project = '11111111-1111-4111-8111-111111111111'
+  it('delegate vira approval_delegate com tarefa, pessoa e comentário limpos', () => {
+    const r = parseApprovalRequest({ projectId: project, op: 'delegate', taskId: 'abcdef12-task', to: ' 30 ', comment: '  viagem  ' })
+    expect(r.ok && APPROVAL_CLI_ACTION[r.req.op]).toBe('approval_delegate')
+    expect(r.ok && approvalCommandData(r.req)).toEqual({ taskId: 'abcdef12-task', to: '30', comment: 'viagem' })
+  })
+  it('delegate exige tarefa válida e a pessoa', () => {
+    expect(parseApprovalRequest({ projectId: project, op: 'delegate', taskId: 'x', to: '30' }).ok).toBe(false)
+    expect(parseApprovalRequest({ projectId: project, op: 'delegate', taskId: 'abcdef12-task', to: '  ' }).ok).toBe(false)
+    expect(parseApprovalRequest({ projectId: project, op: 'delegate', taskId: 'abcdef12-task' }).ok).toBe(false)
+  })
+  it('users vira approval_users sem dados; nenhuma das duas é só do membro', () => {
+    const r = parseApprovalRequest({ projectId: project, op: 'users' })
+    expect(r.ok && APPROVAL_CLI_ACTION[r.req.op]).toBe('approval_users')
+    expect(r.ok && approvalCommandData(r.req)).toEqual({})
+    expect(MEMBER_ONLY_OPS).not.toContain('delegate')
+    expect(MEMBER_ONLY_OPS).not.toContain('users')
+  })
+})
+
+describe('indicadores (overview com metrics)', () => {
+  const project = '11111111-1111-4111-8111-111111111111'
+  it('metrics vira approval_overview com { metrics: true } e vale mais que countOnly', () => {
+    const r = parseApprovalRequest({ projectId: project, op: 'overview', metrics: true })
+    expect(r.ok && APPROVAL_CLI_ACTION[r.req.op]).toBe('approval_overview')
+    expect(r.ok && approvalCommandData(r.req)).toEqual({ metrics: true })
+    const both = parseApprovalRequest({ projectId: project, op: 'overview', metrics: true, countOnly: true })
+    expect(both.ok && approvalCommandData(both.req)).toEqual({ metrics: true })
+  })
+  it('sem metrics continua igual (lista ou contador)', () => {
+    const r = parseApprovalRequest({ projectId: project, op: 'overview', metrics: 'sim' })
+    expect(r.ok && approvalCommandData(r.req)).toEqual({})
   })
 })

@@ -4,6 +4,12 @@
     "m_log": "audit_log"
   },
   "recipients": "gerente@exemplo.com",
+  "users": [
+    { "id": "10", "email": "ana@exemplo.com", "name": "Ana" },
+    { "id": "20", "email": "gil@exemplo.com", "name": "Gil" },
+    { "id": "30", "email": "zeca@exemplo.com", "name": "Zeca" },
+    { "id": "40", "email": "bia@exemplo.com", "name": "Bia" }
+  ],
   "actors": {
     "ana": {
       "id": "10",
@@ -131,6 +137,153 @@
         {
           "source": "t",
           "target": "ap"
+        }
+      ]
+    },
+    "quorum_etapas": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}",
+            "approvalQuorum": 2,
+            "approvalStages": [
+              {
+                "emailGroupsUsers": {
+                  "Vendas": [
+                    "30"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado: {{aprovacao.comentario}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
+    },
+    "so_quorum": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}",
+            "approvalQuorum": 2
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado: {{aprovacao.comentario}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
         }
       ]
     },
@@ -4025,6 +4178,622 @@
               }
             },
             "tasks": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "delegação: o aprovador passa a tarefa a outra pessoa; só ela decide, o histórico guarda de quem para quem e ela recebe o aviso",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 7,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [],
+                  "groups": [
+                    "Gerente"
+                  ]
+                }
+              }
+            ],
+            "mails": [
+              {
+                "to": "gerente@exemplo.com"
+              }
+            ]
+          }
+        },
+        {
+          "op": "users",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "users": [
+                {
+                  "id": "10",
+                  "name": "Ana"
+                },
+                {
+                  "id": "20",
+                  "name": "Gil"
+                },
+                {
+                  "id": "30",
+                  "name": "Zeca"
+                },
+                {
+                  "id": "40",
+                  "name": "Bia"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "users",
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "users": []
+            }
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "30",
+          "actor": "ana",
+          "expect": {
+            "error": "Só um aprovador da tarefa, ou o dono do projeto, pode delegá-la."
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "",
+          "actor": "gil",
+          "expect": {
+            "error": "Escolha a pessoa que vai assumir a tarefa."
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "10",
+          "actor": "gil",
+          "expect": {
+            "error": "Quem pediu a aprovação não pode assumi-la."
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "30",
+          "comment": "viagem",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [
+                    "30"
+                  ],
+                  "groups": []
+                }
+              }
+            ],
+            "events": [
+              "requested",
+              "delegated"
+            ],
+            "mails": [
+              {
+                "to": "gerente@exemplo.com",
+                "template": "modern",
+                "subjectStarts": "Aprovação pendente: Pedido 7 de 50"
+              }
+            ]
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "30",
+          "actor": "zeca",
+          "expect": {
+            "error": "A tarefa já está com essa pessoa."
+          }
+        },
+        {
+          "op": "list",
+          "actor": "bia",
+          "view": "pending",
+          "expect": {
+            "titles": []
+          }
+        },
+        {
+          "op": "list",
+          "actor": "zeca",
+          "view": "pending",
+          "expect": {
+            "titles": [
+              "Pedido 7 de 50"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "bia",
+          "expect": {
+            "error": "Você não é aprovador desta tarefa."
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "approved",
+                "decided_by": "30"
+              }
+            ]
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "40",
+          "actor": "zeca",
+          "expect": {
+            "error": "Só tarefas pendentes podem ser delegadas."
+          }
+        }
+      ]
+    },
+    {
+      "name": "quórum e etapas: dois aprovadores diferentes concluem a etapa 1 (o quórum vale só nela), só então a tarefa passa a quem é da etapa 2, que dá a decisão final",
+      "dialect": "postgres",
+      "flow": "quorum_etapas",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 8,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [],
+                  "groups": [
+                    "Gerente"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "comment": "ok por mim",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 1,
+                "needed": 2,
+                "stage": 1,
+                "stages": 2
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ],
+            "events": [
+              "requested",
+              "voted"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Você já votou nesta tarefa."
+          }
+        },
+        {
+          "op": "list",
+          "actor": "gil",
+          "view": "pending",
+          "expect": {
+            "titles": []
+          }
+        },
+        {
+          "op": "list",
+          "actor": "bia",
+          "view": "pending",
+          "expect": {
+            "titles": [
+              "Pedido 8 de 50"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "bia",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 0,
+                "needed": 2,
+                "stage": 2,
+                "stages": 2
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [
+                    "30"
+                  ],
+                  "groups": []
+                }
+              }
+            ],
+            "events": [
+              "requested",
+              "voted",
+              "stage_approved"
+            ],
+            "mails": [
+              {
+                "to": "gerente@exemplo.com"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Você não é aprovador desta tarefa."
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "zeca",
+          "comment": "fechado",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "approved",
+                "decided_by": "30"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "quórum: uma rejeição rejeita na hora, mesmo com votos a favor",
+      "dialect": "postgres",
+      "flow": "so_quorum",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 9,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 1,
+                "needed": 2,
+                "stage": 1,
+                "stages": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "rejected",
+          "actor": "bia",
+          "comment": "não",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "rejected",
+                "decided_by": "40"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "quórum sem etapas: o segundo voto conclui e retoma o fluxo",
+      "dialect": "postgres",
+      "flow": "so_quorum",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 10,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "bia",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "approved",
+                "decided_by": "40"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "indicadores: conta aprovadas, rejeitadas e canceladas, soma por aprovador e por etapa (tempo médio em minutos)",
+      "dialect": "postgres",
+      "flow": "aprovar",
+      "steps": [
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 0,
+                "approved": 0,
+                "rejected": 0,
+                "cancelled": 0,
+                "avgMinutes": 0,
+                "late": 0,
+                "truncated": false,
+                "byApprover": [],
+                "byStage": []
+              }
+            }
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 21,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 22,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "approved"
+              },
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "rejected",
+          "actor": "bia",
+          "comment": "não",
+          "expect": {
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 23,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "approved"
+              },
+              {
+                "status": "rejected"
+              },
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 2,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 3,
+                "approved": 2,
+                "rejected": 1,
+                "cancelled": 0,
+                "avgMinutes": 0,
+                "late": 0,
+                "truncated": false,
+                "byApprover": [
+                  {
+                    "name": "Gil",
+                    "decided": 2,
+                    "avgMinutes": 0
+                  },
+                  {
+                    "name": "Bia",
+                    "decided": 1,
+                    "avgMinutes": 0
+                  }
+                ],
+                "byStage": [
+                  {
+                    "stage": "Aprovação",
+                    "decided": 3,
+                    "avgMinutes": 0
+                  }
+                ]
+              }
+            }
           }
         }
       ]
