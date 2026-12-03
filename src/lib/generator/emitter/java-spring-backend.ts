@@ -1,7 +1,7 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { credentialColumns, getReferencingFields } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
-import { javaNeedsAccess, generateJavaAccess, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
+import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
 
 /** Segredo aleatório de 256 bits, único por exportação: o app exportado nunca sai com uma chave igual à de outro projeto. */
 export function randomJwtSecret(): string {
@@ -93,6 +93,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
   if (ast.generateMigrations) generateMigrationFiles(ast, files)
   // com regras de acesso os serviços dependem do usuário da requisição: os testes de exemplo (que montam o serviço sem ele) não são gerados
   if ((ast.generateServiceTests || ast.generateControllerTests) && !javaNeedsAccess(ast)) generateTestFiles(ast, files, groupId)
+  // com regras de acesso, o teste gerado confere as regras de cada tabela (sem Spring e sem banco)
+  if ((ast.generateServiceTests || ast.generateControllerTests) && javaNeedsAccess(ast)) generateJavaAccessTests(ast, files, groupId)
   if (ast.generateDockerfile) files.set('backend/Dockerfile', generateBackendDockerfile(ast))
   if (ast.generateDockerCompose) files.set('docker-compose.yml', generateDockerCompose(ast))
   if (ast.generateEnvExample) files.set('backend/.env.example', generateEnvExample(ast, jwtSecret))
@@ -1866,6 +1868,17 @@ function generateMigrationFiles(ast: AppAST, files: Map<string, string>): void {
   }
 }
 
+/** Modelos com uma tabela só por nome: a mesma tabela pode vir duas vezes no projeto (ex.: a da gestão de acesso e a do Studio) e o segundo CREATE TABLE falharia. */
+function uniqueTableModels(ast: AppAST): ModelNode[] {
+  const seen = new Set<string>()
+  return ast.models.filter(m => {
+    const key = sanitizeTableForMapping(m.dbTable).split('.').pop()!.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 function generateFlywayMigration(ast: AppAST): string {
   const sqlBlocks: string[] = [
     `-- =========================================================================`,
@@ -1875,7 +1888,7 @@ function generateFlywayMigration(ast: AppAST): string {
     `-- =========================================================================\n`,
   ]
 
-  for (const model of ast.models) {
+  for (const model of uniqueTableModels(ast)) {
     const tableName = sanitizeTableForMapping(model.dbTable)
     const realFields = model.fields.filter(f => !f.dbColumn.includes('.'))
     const pkFields = realFields.filter(f => f.isPrimary)
@@ -1906,7 +1919,7 @@ function generateFlywayMigration(ast: AppAST): string {
 }
 
 function generateLiquibaseChangelog(ast: AppAST): string {
-  const tablesYaml = ast.models.map(m => {
+  const tablesYaml = uniqueTableModels(ast).map(m => {
     const tableName = sanitizeTableForMapping(m.dbTable)
     const realFields = m.fields.filter(f => !f.dbColumn.includes('.'))
     const colsYaml = realFields.map(f => {
@@ -1949,6 +1962,7 @@ function generateJwtFiles(ast: AppAST, files: Map<string, string>, basePkg: stri
   files.set(`${basePkg}/config/SecurityConfig.java`, `package ${groupId}.config;
 
 import ${groupId}.security.JwtFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -1966,6 +1980,10 @@ public class SecurityConfig {
 
     private final JwtFilter jwtFilter;
 
+    // a documentação (Swagger) só é aberta a quem não está logado quando o dev a ligou (SWAGGER_ENABLED=true); desligada, nem o caminho é liberado
+    @Value("\${springdoc.swagger-ui.enabled:false}")
+    private boolean swaggerEnabled;
+
     public SecurityConfig(JwtFilter jwtFilter) {
         this.jwtFilter = jwtFilter;
     }
@@ -1976,10 +1994,13 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .cors(cors -> {})
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/**", "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html", "/api-docs/**").permitAll()
-                .anyRequest().authenticated()
-            )
+            .authorizeHttpRequests(auth -> {
+                auth.requestMatchers("/api/auth/**").permitAll();
+                if (swaggerEnabled) {
+                    auth.requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html", "/api-docs/**").permitAll();
+                }
+                auth.anyRequest().authenticated();
+            })
             .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

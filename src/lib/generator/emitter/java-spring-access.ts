@@ -192,6 +192,109 @@ ${jwt ? `
 `
 }
 
+/**
+ * Teste JUnit das regras de acesso do projeto (sem Spring e sem banco): lê o mb-access.json gerado e confere, tabela por tabela, o que o backend
+ * decide para um usuário comum, para quem não informa dados e para as chamadas internas (sistema). Sem isso, um projeto com regra de acesso
+ * ficava sem nenhum teste gerado (os testes de exemplo montam o serviço sem usuário).
+ */
+export function generateJavaAccessTests(ast: AppAST, files: Map<string, string>, groupId: string): void {
+  const sys = systemTables(ast)
+  const cfgs = tableAccessConfigs(ast).map(c => ({ ...c, name: lastSeg(c.table), systemOnly: sys.has(lastSeg(c.table)) }))
+  const uniq = <T extends { name: string }>(l: T[]) => l.filter((c, i) => l.findIndex(x => x.name === c.name) === i)
+  const arr = (l: Array<{ name: string }>) => 'new String[] {' + l.map(c => J(c.name)).join(', ') + '}'
+
+  const closed = uniq(cfgs.filter(c => c.closed && !c.systemOnly))
+  const systemOnly = uniq(cfgs.filter(c => c.systemOnly))
+  const noCreate = uniq(cfgs.filter(c => !c.canCreate))
+  const noUpdate = uniq(cfgs.filter(c => !c.canUpdate))
+  const noDelete = uniq(cfgs.filter(c => !c.canDelete))
+  const policy = uniq(cfgs.filter(c => !c.closed && !c.systemOnly && c.policy && c.policy.rules.length > 0))
+
+  // usuário com os dados que as regras da tabela pedem (e-mail, nome e colunas do cadastro)
+  const userWithData = (rules: any[]) => {
+    const attrs = new Set<string>()
+    for (const r of rules) if (r.source !== 'user.email' && r.source !== 'user.name' && r.attr) attrs.add(r.attr)
+    const map = attrs.size ? 'Map.of(' + [...attrs].map(a => J(a) + ', "1"').join(', ') + ')' : 'Map.of()'
+    return `new CurrentUser("teste@exemplo.com", "Usuário Teste", ${map}, List.of(), false)`
+  }
+
+  const tests: string[] = []
+  if (closed.length) tests.push(`
+    @Test
+    @DisplayName("Tabela fechada (bloquear por padrão): negada ao usuário comum e a quem não informa dados; liberada só para chamadas internas")
+    void tabelaFechadaFicaNegada() {
+        for (String t : ${arr(closed)}) {
+            assertThat(rules.resolve(t, COMUM).denied()).as(t).isTrue();
+            assertThat(rules.resolve(t, null).denied()).as(t + " sem usuário").isTrue();
+            assertThat(rules.resolve(t, SISTEMA).denied()).as(t + " chamada interna").isFalse();
+        }
+    }`)
+  if (systemOnly.length) tests.push(`
+    @Test
+    @DisplayName("Tabelas da gestão de acesso: só as chamadas internas (nunca o usuário final)")
+    void tabelasDoSistemaSoParaChamadasInternas() {
+        for (String t : ${arr(systemOnly)}) {
+            assertThat(rules.resolve(t, COMUM).denied()).as(t).isTrue();
+            assertThat(rules.resolve(t, null).denied()).as(t + " sem usuário").isTrue();
+            assertThat(rules.resolve(t, SISTEMA).denied()).as(t + " chamada interna").isFalse();
+        }
+    }`)
+  for (const [label, list, call] of [['criar', noCreate, 'canCreate'], ['editar', noUpdate, 'canUpdate'], ['excluir', noDelete, 'canDelete']] as const) {
+    if (!list.length) continue
+    tests.push(`
+    @Test
+    @DisplayName("Permissão desligada no projeto: a tabela não permite ${label} registros")
+    void naoPermite${cap(label)}() {
+        for (String t : ${arr(list)}) {
+            assertThat(rules.resolve(t, COMUM).${call}()).as(t).isFalse();
+        }
+    }`)
+  }
+  for (const c of policy) {
+    const rules = c.policy!.rules
+    tests.push(`
+    @Test
+    @DisplayName("Regra por linha em ${c.name}: sem o dado que a regra exige a tabela fica negada; com ele fica liberada com as condições")
+    void regraPorLinha_${c.name.replace(/[^a-zA-Z0-9]/g, '_')}() {
+        assertThat(rules.resolve(${J(c.name)}, SEM_DADOS).denied()).isTrue();
+        assertThat(rules.resolve(${J(c.name)}, null).denied()).isTrue();
+        assertThat(rules.resolve(${J(c.name)}, ${userWithData(rules)}).denied()).isFalse();
+        assertThat(rules.resolve(${J(c.name)}, SISTEMA).denied()).isFalse();
+    }`)
+  }
+  tests.push(`
+    @Test
+    @DisplayName("Tabela sem configuração de acesso: nada a aplicar (não nega por engano)")
+    void tabelaSemConfiguracao() {
+        AccessRules.Resolved r = rules.resolve("tabela_que_nao_existe_no_projeto", COMUM);
+        assertThat(r.denied()).isFalse();
+        assertThat(r.cfg()).isNull();
+    }`)
+
+  const groupPath = groupId.replace(/\./g, '/')
+  files.set(`backend/src/test/java/${groupPath}/access/AccessRulesTest.java`, `package ${groupId}.access;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@DisplayName("Regras de acesso por tabela (sem Spring e sem banco)")
+class AccessRulesTest {
+
+    private final AccessRules rules = new AccessRules();
+
+    private static final CurrentUser COMUM = new CurrentUser("comum@exemplo.com", "Usuário Comum", Map.of(), List.of(), false);
+    private static final CurrentUser SEM_DADOS = new CurrentUser(null, null, Map.of(), List.of(), false);
+    private static final CurrentUser SISTEMA = new CurrentUser("sistema", "Sistema", Map.of(), List.of(), true);
+${tests.join('\n')}
+}
+`)
+}
+
 function accessRulesJava(groupId: string): string {
   return `package ${groupId}.access;
 

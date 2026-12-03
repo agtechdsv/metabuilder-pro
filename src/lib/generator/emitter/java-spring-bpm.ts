@@ -104,8 +104,9 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
   if (bpm.hasWebhook) {
     const secPath = `${basePkg}/config/SecurityConfig.java`
     const sec = files.get(secPath)
-    if (sec && sec.includes('"/api/auth/**",') && !sec.includes('/api/bpm/webhook')) {
-      files.set(secPath, sec.replace('"/api/auth/**",', '"/api/auth/**", "/api/bpm/webhook/**",'))
+    const authLine = 'auth.requestMatchers("/api/auth/**").permitAll();'
+    if (sec && sec.includes(authLine) && !sec.includes('/api/bpm/webhook')) {
+      files.set(secPath, sec.replace(authLine, 'auth.requestMatchers("/api/auth/**", "/api/bpm/webhook/**").permitAll();'))
     }
   }
 
