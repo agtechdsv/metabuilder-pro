@@ -1819,7 +1819,8 @@ ${predicates.join('\n')}
 
 function generateProjectionInterface(model: ModelNode, ast: AppAST, groupId: string, route: RouteNode): string {
   const projSecrets = new Set(credentialColumns(ast, model).map(c => c.toLowerCase()))
-  const fields = (route.gridFields || []).filter(f => !projSecrets.has(f.dbColumn.toLowerCase()))
+  // campos de tabelas de detalhe ("pedidos.total") não são colunas desta tabela: ficam fora da projeção (nome de método inválido em Java)
+  const fields = (route.gridFields || []).filter(f => !projSecrets.has(f.dbColumn.toLowerCase()) && !f.dbColumn.includes('.'))
   let hasPk = false
 
   const getters = fields.map(f => {

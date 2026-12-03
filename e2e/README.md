@@ -52,3 +52,18 @@ Regras de segurança (`real/guard.ts`):
 - no fim, a contagem de linhas **sem** o prefixo (clientes, pedidos, itens, produtos, usuários) precisa ser igual à do início, senão a rodada falha.
 
 Pasta do app ejetado: `E2E_REAL_APP_DIR` (padrão `C:\AgTech\Apps\e2e-vendas-pg`); porta `E2E_REAL_PORT` (padrão 3102).
+
+## Testes sem banco (login e Java)
+
+Provam que o app exportado se defende sozinho, **sem nenhum banco**: o banco dos apps aponta para uma porta morta (`127.0.0.1:1`). Não tocam em dado de ninguém.
+
+```bash
+cd e2e
+npm run nodb:gen     # gera e compila o app Node com login (.apps/node-login) e o jar do backend Java (.apps/java-nodb)
+npm run nodb:test    # roda os dois projetos
+```
+
+- **node-login** (`nodb/login.spec.ts`, 11 testes): sessão assinada (cookie forjado, de outro segredo, adulterado ou vencido é barrado), páginas e API protegidas, login com banco fora do ar não abre sessão e a **Central de Downloads por dono** (cada pessoa vê, baixa e exclui só os arquivos dela; o id não escapa da pasta).
+- **java-jwt** (`nodb/java-jwt.spec.ts`, 8 testes): o backend Spring sobe sem banco e o filtro JWT aceita o token no formato do frontend (HS256, mesmo segredo) e barra token ausente, de outro segredo, vencido, `alg: none`, com outro algoritmo ou adulterado; o login pela API segue desativado (501) e o `/api-docs` do springdoc lista as rotas.
+- `NODB_ONLY=node` ou `NODB_ONLY=java` roda só um dos dois. O jar precisa do Maven e do JDK 21 desta máquina (`~/.m2`, `~/.metabuilder/jdk21`); a primeira vez precisa de internet (`MB_MVN_ONLINE=1 npm run nodb:gen`).
+- O projeto de teste é o mesmo de `e2eGenerate.test.ts`, ligado por `E2E_AUTH`, `E2E_DL` e `E2E_JAVA`.

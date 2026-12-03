@@ -72,6 +72,15 @@ describe('backend Java gerado', () => {
     expect(java(f2, 'entities/ItensPedido.java')).toContain('private Integer qtd;')
   })
 
+  it('projeção do grid ignora campos de tabelas de detalhe (colunas com ponto não viram método Java)', async () => {
+    const comp = (id: string, field: string, i: number) => ({ id, field_id: field, is_visible: true, order_index: i, config: {} })
+    const view = { id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc', layout_config: { form_fields: ['b', 'p3'] }, ui_components: [comp('u0', 'b', 0), comp('d1', 'p3', 1)] }
+    const files = (await buildProjectSource(world({ ui_views: [view], relations: [{ id: 'r1', from_model_id: 'mp', to_model_id: 'mc', from_field_id: 'p2', to_field_id: 'a' }] }), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:x@localhost:5432/crm', jwtEnabled: true } as any)).files
+    const lv = java(files, 'dto/ClientesListView.java')
+    expect(lv).toContain('getNome()')
+    expect(lv).not.toMatch(/get\w+\.\w+\(\)/)
+  })
+
   it('README do backend explica o Flyway só quando as migrations estão ligadas (desligadas por padrão)', async () => {
     const com = (await gen({ generateMigrations: true })).get('backend/README.md')!
     expect(com).toContain('## 🗄️ Migrations de Banco de Dados (Flyway)')

@@ -32,6 +32,17 @@ const btn = [
 const STATUS = { component: { type: 'select', fixed_options: 'Ativo, Inativo, Bloqueado' } }
 const STATUS_PEDIDO = { component: { type: 'select', fixed_options: 'Aberto, Fechado' } }
 
+// E2E_AUTH=1: o app exige login (tabela de usuários) e E2E_DL=1 leva a ação Download (Central de Downloads); E2E_JAVA=1 gera o backend Java Spring.
+// Esses três servem aos testes sem banco (e2e/nodb): nada neles precisa de um banco de verdade.
+const AUTH = Boolean(process.env.E2E_AUTH)
+const DL_FLOW = { id: 'wf-dl', name: 'Relatório em arquivo', is_active: true, flow_data: {
+  nodes: [
+    { id: 't', type: 'trigger', data: { triggerType: ['INSERT'], triggerModelId: 'mc' } },
+    { id: 'q', type: 'action', data: { actionType: 'query', queryName: 'clientes', queryModelId: 'mc', queryColumns: [{ field: 'nome_empresa', label: 'Empresa', type: 'text' }] } },
+    { id: 'd', type: 'action', data: { actionType: 'download', downloadDataset: 'clientes', downloadFormat: 'csv', emailGroupsUsers: { __usuarios: [1] } } },
+  ],
+  edges: [{ source: 't', target: 'q' }, { source: 'q', target: 'd' }] } }
+
 const world = () => fakeSupabase({
   projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: 'postgres', download_retention_hours: 24 },
   models: [
@@ -47,6 +58,7 @@ const world = () => fakeSupabase({
     { id: 'mt', db_table_name: 'contatos', display_name: 'Contatos', db_schema_name: 'public', fields: [
       f('t1', 'mt', 'id', 'integer', true), f('t2', 'mt', 'cliente_id', 'integer'), f('t3', 'mt', 'nome', 'varchar'), f('t4', 'mt', 'email', 'varchar')] },
     { id: 'mr', db_table_name: 'produtos', display_name: 'Produtos', db_schema_name: 'public', fields: [f('r1', 'mr', 'id', 'integer', true), f('r2', 'mr', 'nome', 'varchar')] },
+    ...(AUTH ? [{ id: 'mu', db_table_name: 'usuarios', display_name: 'Usuarios', db_schema_name: 'public', fields: [f('u1', 'mu', 'id', 'integer', true), f('u2', 'mu', 'email', 'varchar'), f('u3', 'mu', 'hash_senha', 'varchar')] }] : []),
   ],
   ui_views: [
     { id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc',
@@ -79,7 +91,8 @@ const world = () => fakeSupabase({
     { id: 'r4', from_model_id: 'mi', to_model_id: 'mr', from_field_id: 'i3', to_field_id: 'r1' },
     { id: 'r5', from_model_id: 'mc', to_model_id: 'mc', from_field_id: 'k', to_field_id: 'a' },
   ],
-  project_enumerations: [], project_auth_config: null,
+  project_enumerations: [],
+  project_auth_config: AUTH ? { auth_type: 'database', db_table_name: 'usuarios', db_email_column: 'email', db_password_column: 'hash_senha', db_password_hash_type: 'bcrypt', ui_config: {} } : null,
   // E2E_BPM=1: o app leva automações (e2e/tests/bpm.spec.ts): valida ao criar cliente e registra um produto depois de criado
   bpm_workflows: process.env.E2E_BPM ? [
     { id: 'wf-block', name: 'Bloqueia cliente', is_active: true, flow_data: {
@@ -102,17 +115,18 @@ const world = () => fakeSupabase({
         { id: 'a', type: 'action', data: { actionType: 'insert', actionModelId: 'mr', actionFields: [{ field: 'nome', value: 'Hook {{webhook.codigo}}' }] } },
       ],
       edges: [{ source: 't', target: 'a' }] } },
-  ] : [],
+  ] : (process.env.E2E_DL ? [DL_FLOW] : []),
 })
 
 it.skipIf(!process.env.E2E_GEN_DIR)('gera o app de teste de ponta a ponta', async () => {
   const extra = JSON.parse(process.env.E2E_GEN_OPTS || '{}')
+  const java = process.env.E2E_JAVA ? { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } : {}
   const { files } = await buildProjectSource(world(), {
-    projectId: 'p1', dbStack: 'postgres', authStrategy: 'none',
-    dbConnectionString: process.env.E2E_PG_URL || 'postgresql://crm:crm@localhost:5432/mb_e2e', ...extra,
+    projectId: 'p1', dbStack: 'postgres', ...(AUTH ? {} : { authStrategy: 'none' }),
+    dbConnectionString: process.env.E2E_PG_URL || 'postgresql://crm:crm@localhost:5432/mb_e2e', ...java, ...extra,
   } as any)
   const out = process.env.E2E_GEN_DIR!
   // regrava só o código (mantém node_modules para não reinstalar a cada geração)
-  for (const d of ['app', 'components', 'lib', 'frontend/app', 'frontend/components', 'frontend/lib']) fs.rmSync(path.join(out, d), { recursive: true, force: true })
+  for (const d of ['app', 'components', 'lib', 'frontend/app', 'frontend/components', 'frontend/lib', 'backend/src']) fs.rmSync(path.join(out, d), { recursive: true, force: true })
   for (const [p, c] of files) { const fp = path.join(out, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, c) }
 })

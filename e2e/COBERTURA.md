@@ -4,6 +4,10 @@ Atualizado em 2026-10-22 depois da bateria nos 4 apps sincronizados pela IDE (Po
 
 **Regra para apagar:** um teste antigo só sai quando o motor dinâmico cobre o mesmo comportamento *e* a regra nova já rodou verde nos projetos de referência (Vendas PG e Vendas ORA). A pasta `e2e` (travas do banco, robôs de login, impressão digital das linhas, executor) é a base do motor e não é apagada. Os testes unitários do gerador (`src/lib/generator/__tests__`) também ficam: testam o gerador, não o app.
 
+## Testes sem banco (2026-12-03)
+
+Pasta `nodb/`, rodada por `npm run nodb:test` (ver o README): **19 testes** que não precisam de banco. 11 no app Node com login (sessão assinada e Central de Downloads por dono) e 8 no backend Java (filtro JWT e `/api-docs`). Fecham o buraco de **login** e de **Java sem banco**; o que depende de dados continua nas suítes `real/` e `oracle/` e no motor dinâmico.
+
 ## Resultado da bateria de 2026-10-22 (com as regras novas)
 
 Apps sincronizados pela IDE em `~\AGTech\MetaBuilderPRO`: `vendas-pg-node`, `vendas-pg-java`, `vendas-ora-node` e `vendas-ora-java`. Tipos rodados: funcional, integração e segurança (178 testes por app, de 16 telas do manifesto).
