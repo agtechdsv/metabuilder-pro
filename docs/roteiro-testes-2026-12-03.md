@@ -17,7 +17,13 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 **Java Spring** (`vendas-pg-java`, depois `vendas-ora-java`)
 7. **A7** Repetir A1 a A3 (Oracle incluído: aqui o id vem pelo JPA, por isso vale em Oracle). Conferir também com JWT ligado e, se houver, com regra de acesso por linha.
 
-**Fora do escopo (deve continuar como antes — só confirmar que não quebrou):** Node com Oracle, MySQL, SQL Server e Supabase gravam como sempre (sem transação do documento); salvar pelo **modal de um item** e **excluir** item/subitem continuam em chamadas separadas.
+**Node + Oracle** (`vendas-ora-node`, se existir): repetir A1 a A3. O id do registro criado volta por `RETURNING ... INTO`; conferir que pedido, itens e subitens ficam ligados certo.
+
+**Modal de um item e exclusão (Node PostgreSQL e Oracle)**
+- **A8** Abrir um item no modal, mudar o item e um subitem (e acrescentar outro) e salvar: tudo gravado; repetir com um subitem inválido: nada muda.
+- **A9** Excluir um item que tem subitens: some com os subitens. Excluir um registro que outra tabela referencia (chave estrangeira sem cascata): a exclusão falha com a mensagem do banco e **as dependências limpas voltam** (antes ficavam apagadas).
+
+**Fora do escopo (deve continuar como antes — só confirmar que não quebrou):** Node com MySQL, SQL Server e Supabase gravam como sempre (sem transação do documento); excluir nesses bancos segue sem transação; no Java, o modal de um item e a exclusão seguem como antes.
 
 ## B. Java: destinatários do sistema (e-mail)
 8. **B1** Fluxo com e-mail "usuários e grupos do sistema" num app Java **com login e sem aprovações**: o e-mail chega aos usuários/perfis escolhidos (antes caía no `BPM_MAIL_FALLBACK`). Conferir `backend/src/main/resources/bpm/approvals.json` com `"approvals": false`.
@@ -33,7 +39,7 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 
 ## D. Java: anexos no e-mail
 16. **D1** E-mail com anexo **CSV**, **JSON** e **OFX** do resultado da consulta: abrir cada arquivo (CSV no Excel: acentos, `;` como separador, datas e números).
-17. **D2** Pedir **xlsx** (o padrão) e **pdf**: o e-mail chega com o **CSV** e a execução registra o aviso "ainda não é gerado no app Java" (esperado até decidirmos levar Apache POI/OpenPDF).
+17. **D2** Pedir **xlsx** (o padrão) e **pdf**: o e-mail chega com a planilha e com o PDF. Abrir a planilha no Excel e no Google Planilhas (números com 2 casas nas colunas decimais, datas como data, acentos) e o PDF num leitor (título, data de geração, tabela, cabeçalho repetido em cada página, "Página n de N", acentos). Testar uma consulta com muitas linhas (várias páginas) e com mais de 5 colunas (página deitada).
 
 ## E. Auditoria de dependências
 18. **E1** `npm audit --omit=dev` sem vulnerabilidades altas/críticas. Restam 4 só de desenvolvimento/teste (vitest 3 e `xlsx`, que agora está em devDependencies; o `xlsx` de produção é o do CLI, só escrita).

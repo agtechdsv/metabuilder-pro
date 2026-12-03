@@ -19,7 +19,7 @@ public class BpmAttachmentRunner {
         JsonNode root = m.readTree(Files.readAllBytes(Paths.get(args[0])));
         for (JsonNode c : root.get("datasets")) {
             Map<String, Object> dataset = m.convertValue(c.get("dataset"), Map.class);
-            for (String format : new String[]{"csv", "json", "ofx"}) {
+            for (String format : new String[]{"csv", "json", "ofx", "xlsx", "pdf"}) {
                 BpmAttachments.File f = BpmAttachments.build(format, "x." + format, dataset);
                 System.out.println("ARQ " + c.get("name").asText() + " " + format + " " + Base64.getEncoder().encodeToString(f.content));
             }

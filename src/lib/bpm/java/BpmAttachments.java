@@ -26,9 +26,9 @@ import java.util.regex.Pattern;
 public final class BpmAttachments {
     private BpmAttachments() { }
 
-    /** Formatos que o app Java gera (os demais caem no CSV, avisado na execução). */
+    /** Formatos que o app Java gera (um formato desconhecido cai no CSV, avisado na execução). */
     public static boolean supports(String format) {
-        return "csv".equals(format) || "json".equals(format) || "ofx".equals(format);
+        return "csv".equals(format) || "json".equals(format) || "ofx".equals(format) || "xlsx".equals(format) || "pdf".equals(format);
     }
 
     public static final class File {
@@ -38,8 +38,8 @@ public final class BpmAttachments {
         File(String filename, String contentType, byte[] content) { this.filename = filename; this.contentType = contentType; this.content = content; }
     }
 
-    private static final Pattern NUMERIC_TYPE = Pattern.compile("numeric|decimal|double|real|float|money", Pattern.CASE_INSENSITIVE);
-    private static final Pattern INTEGER_TYPE = Pattern.compile("^(small|big)?int(eger)?\\d*$|serial", Pattern.CASE_INSENSITIVE);
+    static final Pattern NUMERIC_TYPE = Pattern.compile("numeric|decimal|double|real|float|money", Pattern.CASE_INSENSITIVE);
+    static final Pattern INTEGER_TYPE = Pattern.compile("^(small|big)?int(eger)?\\d*$|serial", Pattern.CASE_INSENSITIVE);
     private static final Pattern DATE_TYPE = Pattern.compile("date|time", Pattern.CASE_INSENSITIVE);
     private static final Pattern FLOAT_PREFIX = Pattern.compile("^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?");
     private static final DateTimeFormatter ISO_MILLIS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
@@ -49,7 +49,13 @@ public final class BpmAttachments {
     public static File build(String format, String filename, Map<String, Object> dataset) {
         if ("json".equals(format)) return new File(filename, "application/json; charset=utf-8", buildJson(dataset).getBytes(StandardCharsets.UTF_8));
         if ("ofx".equals(format)) return new File(filename, "application/x-ofx", buildOfx(dataset).getBytes(StandardCharsets.UTF_8));
+        if ("pdf".equals(format)) {
+            String name = text(dataset == null ? null : dataset.get("name"));
+            String title = text(dataset == null ? null : dataset.get("title"));
+            return new File(filename, "application/pdf", BpmPdf.build(dataset, title.isEmpty() ? "Relatório - " + (name.isEmpty() ? "consulta" : name) : title));
+        }
         List<List<Object>> aoa = datasetToRows(dataset);
+        if (!"csv".equals(format)) return new File(filename, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", BpmXlsx.build(dataset, aoa));
         StringBuilder sb = new StringBuilder("﻿");
         for (int i = 0; i < aoa.size(); i++) {
             if (i > 0) sb.append("\r\n");
@@ -70,7 +76,7 @@ public final class BpmAttachments {
         return v instanceof List ? (List<Map<String, Object>>) v : new ArrayList<>();
     }
 
-    private static String text(Object v) { return v == null ? "" : String.valueOf(v); }
+    static String text(Object v) { return v == null ? "" : String.valueOf(v); }
 
     private static String labelOf(Map<String, Object> c) {
         String l = text(c.get("label"));
@@ -127,7 +133,7 @@ public final class BpmAttachments {
         return out;
     }
 
-    private static String numberText(double n) { return BpmEngine.jsDouble(n); }
+    static String numberText(double n) { return BpmEngine.jsDouble(n); }
 
     /** Texto de uma célula de CSV (separador ";", como o Excel em português espera). */
     private static String csvCell(Object v) {
