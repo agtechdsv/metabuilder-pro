@@ -14,6 +14,8 @@ export interface ApprovalTask {
   decidedAt: string | null
   comment: string
   dueAt: string | null
+  /** prazo-limite opcional do bloco (só mede; não decide nada) */
+  deadlineAt?: string | null
   allowSelf: boolean
   /** só nas tarefas com quórum ou etapas: quantos já aprovaram, quantos faltam e em que etapa está */
   progress?: { votes: number; needed: number; stage: number; stages: number }
@@ -68,7 +70,10 @@ export interface ProcessStage { workflow: string; stage: string; count: number; 
 
 /** Indicadores das aprovações concluídas (op 'overview' com metrics). Tempos em minutos. */
 export interface ApprovalMetrics {
-  total: number; approved: number; rejected: number; cancelled: number; avgMinutes: number; late: number; truncated: boolean
+  total: number; approved: number; rejected: number; cancelled: number; avgMinutes: number; late: number
+  /** prazo-limite opcional: cumpridas, fora do prazo, sem prazo (entre as concluídas) e pendentes já vencidas */
+  deadlineMet: number; deadlineMissed: number; noDeadline: number; overdueNow: number
+  truncated: boolean
   byApprover: { name: string; decided: number; avgMinutes: number }[]
   byStage: { workflow: string; stage: string; decided: number; avgMinutes: number }[]
 }

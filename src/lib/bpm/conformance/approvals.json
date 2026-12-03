@@ -5,10 +5,26 @@
   },
   "recipients": "gerente@exemplo.com",
   "users": [
-    { "id": "10", "email": "ana@exemplo.com", "name": "Ana" },
-    { "id": "20", "email": "gil@exemplo.com", "name": "Gil" },
-    { "id": "30", "email": "zeca@exemplo.com", "name": "Zeca" },
-    { "id": "40", "email": "bia@exemplo.com", "name": "Bia" }
+    {
+      "id": "10",
+      "email": "ana@exemplo.com",
+      "name": "Ana"
+    },
+    {
+      "id": "20",
+      "email": "gil@exemplo.com",
+      "name": "Gil"
+    },
+    {
+      "id": "30",
+      "email": "zeca@exemplo.com",
+      "name": "Zeca"
+    },
+    {
+      "id": "40",
+      "email": "bia@exemplo.com",
+      "name": "Bia"
+    }
   ],
   "actors": {
     "ana": {
@@ -409,35 +425,94 @@
     },
     "hold_status_ramos": {
       "nodes": [
-        { "id": "t", "type": "trigger", "data": { "triggerType": ["BEFORE_UPDATE"], "triggerModelId": "m_orders" } },
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_UPDATE"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
         {
           "id": "ap",
           "type": "approval",
           "data": {
-            "emailGroupsUsers": { "Gerente": "all" },
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
             "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
             "approvalMode": "pending",
             "approvalStateField": "status",
             "approvalPendingValue": "Aguardando aprovação"
           }
         },
-        { "id": "ok", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Aprovado pedido {{pedidos.id}}" }] } },
-        { "id": "no", "type": "action", "data": { "actionType": "insert", "actionModelId": "m_log", "actionFields": [{ "field": "msg", "value": "Negado pedido {{pedidos.id}}" }] } }
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        }
       ],
       "edges": [
-        { "source": "t", "target": "ap" },
-        { "source": "ap", "target": "ok", "sourceHandle": "approved" },
-        { "source": "ap", "target": "no", "sourceHandle": "rejected" }
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
       ]
     },
     "hold_status_maiusculo": {
       "nodes": [
-        { "id": "t", "type": "trigger", "data": { "triggerType": ["BEFORE_UPDATE"], "triggerModelId": "m_orders" } },
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_UPDATE"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
         {
           "id": "ap",
           "type": "approval",
           "data": {
-            "emailGroupsUsers": { "Gerente": "all" },
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
             "approvalTitle": "Pedido {{pedidos.id}} acima do limite",
             "approvalMode": "pending",
             "approvalStateField": "STATUS",
@@ -446,7 +521,10 @@
         }
       ],
       "edges": [
-        { "source": "t", "target": "ap" }
+        {
+          "source": "t",
+          "target": "ap"
+        }
       ]
     },
     "hold_sem_trava": {
@@ -906,6 +984,75 @@
           "target": "ap"
         }
       ]
+    },
+    "com_limite": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido {{pedidos.id}} de {{pedidos.valor}}",
+            "approvalDeadlineHours": 24
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Aprovado por {{aprovacao.por}}: {{aprovacao.comentario}} ({{aprovacao.decisao}}) pedido {{pedidos.id}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Negado: {{aprovacao.comentario}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -963,13 +1110,43 @@
           "actor": "gil",
           "expect": {
             "result": {
-              "count": 1, "truncated": false,
-              "stages": [{ "workflow": "Fluxo", "stage": "Aprovação", "count": 1 }],
-              "tasks": [{ "title": "Pedido 7 de 50", "workflow": "Fluxo", "stage": "Aprovação", "table": "pedidos", "recordPk": "7", "requestedBy": "Ana", "waitingGroups": ["Gerente"], "waitingUsers": 0 }]
+              "count": 1,
+              "truncated": false,
+              "stages": [
+                {
+                  "workflow": "Fluxo",
+                  "stage": "Aprovação",
+                  "count": 1
+                }
+              ],
+              "tasks": [
+                {
+                  "title": "Pedido 7 de 50",
+                  "workflow": "Fluxo",
+                  "stage": "Aprovação",
+                  "table": "pedidos",
+                  "recordPk": "7",
+                  "requestedBy": "Ana",
+                  "waitingGroups": [
+                    "Gerente"
+                  ],
+                  "waitingUsers": 0
+                }
+              ]
             }
           }
         },
-        { "op": "overview", "actor": "gil", "countOnly": true, "expect": { "result": { "count": 1, "truncated": false } } },
+        {
+          "op": "overview",
+          "actor": "gil",
+          "countOnly": true,
+          "expect": {
+            "result": {
+              "count": 1,
+              "truncated": false
+            }
+          }
+        },
         {
           "op": "list",
           "actor": "gil",
@@ -1405,13 +1582,43 @@
           "actor": "gil",
           "expect": {
             "result": {
-              "count": 1, "truncated": false,
-              "stages": [{ "workflow": "Fluxo", "stage": "Aprovação", "count": 1 }],
-              "tasks": [{ "title": "Pedido 7 de 50", "workflow": "Fluxo", "stage": "Aprovação", "table": "pedidos", "recordPk": "7", "requestedBy": "Ana", "waitingGroups": ["Gerente"], "waitingUsers": 0 }]
+              "count": 1,
+              "truncated": false,
+              "stages": [
+                {
+                  "workflow": "Fluxo",
+                  "stage": "Aprovação",
+                  "count": 1
+                }
+              ],
+              "tasks": [
+                {
+                  "title": "Pedido 7 de 50",
+                  "workflow": "Fluxo",
+                  "stage": "Aprovação",
+                  "table": "pedidos",
+                  "recordPk": "7",
+                  "requestedBy": "Ana",
+                  "waitingGroups": [
+                    "Gerente"
+                  ],
+                  "waitingUsers": 0
+                }
+              ]
             }
           }
         },
-        { "op": "overview", "actor": "gil", "countOnly": true, "expect": { "result": { "count": 1, "truncated": false } } },
+        {
+          "op": "overview",
+          "actor": "gil",
+          "countOnly": true,
+          "expect": {
+            "result": {
+              "count": 1,
+              "truncated": false
+            }
+          }
+        },
         {
           "op": "decide",
           "task": 0,
@@ -1536,7 +1743,11 @@
       "flow": "hold_status_maiusculo",
       "tables": {
         "pedidos": [
-          { "id": 9, "status": "Em análise", "total": 100 }
+          {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          }
         ]
       },
       "steps": [
@@ -1544,19 +1755,43 @@
           "op": "sync",
           "table": "pedidos",
           "type": "BEFORE_UPDATE",
-          "row": { "id": 9, "status": "Aprovado", "Status": "Aprovado", "total": 62000 },
-          "oldRow": { "id": 9, "status": "Em análise", "total": 100 },
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "Status": "Aprovado",
+            "total": 62000
+          },
+          "oldRow": {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          },
           "actor": "ana",
           "expect": {
             "sync": {
               "success": true,
-              "data": { "id": 9, "status": "Aguardando aprovação", "Status": "Aguardando aprovação", "total": 62000 }
+              "data": {
+                "id": 9,
+                "status": "Aguardando aprovação",
+                "Status": "Aguardando aprovação",
+                "total": 62000
+              }
             },
             "tasks": [
               {
                 "status": "pending",
-                "ctx": { "stateField": "STATUS", "pendingValue": "Aguardando aprovação", "requestedValue": "Aprovado", "previousValue": "Em análise" },
-                "record_snapshot": { "id": 9, "status": "Aprovado", "Status": "Aprovado", "total": 62000 }
+                "ctx": {
+                  "stateField": "STATUS",
+                  "pendingValue": "Aguardando aprovação",
+                  "requestedValue": "Aprovado",
+                  "previousValue": "Em análise"
+                },
+                "record_snapshot": {
+                  "id": 9,
+                  "status": "Aprovado",
+                  "Status": "Aprovado",
+                  "total": 62000
+                }
               }
             ]
           }
@@ -1565,15 +1800,22 @@
           "op": "write",
           "table": "pedidos",
           "id": "9",
-          "data": { "status": "Aguardando aprovação", "total": 62000 },
+          "data": {
+            "status": "Aguardando aprovação",
+            "total": 62000
+          },
           "expect": {}
         },
         {
           "op": "write",
           "table": "pedidos",
           "id": "9",
-          "data": { "status": "Aprovado" },
-          "expect": { "error": "Este registro aguarda aprovação (pedido por Ana) e não pode ser alterado até a decisão." }
+          "data": {
+            "status": "Aprovado"
+          },
+          "expect": {
+            "error": "Este registro aguarda aprovação (pedido por Ana) e não pode ser alterado até a decisão."
+          }
         }
       ]
     },
@@ -1583,7 +1825,11 @@
       "flow": "hold_status_ramos",
       "tables": {
         "pedidos": [
-          { "id": 9, "status": "Aguardando aprovação", "total": 100 }
+          {
+            "id": 9,
+            "status": "Aguardando aprovação",
+            "total": 100
+          }
         ],
         "audit_log": []
       },
@@ -1592,13 +1838,25 @@
           "op": "sync",
           "table": "pedidos",
           "type": "BEFORE_UPDATE",
-          "row": { "id": 9, "status": "Aprovado", "total": 62000 },
-          "oldRow": { "id": 9, "status": "Em análise", "total": 100 },
+          "row": {
+            "id": 9,
+            "status": "Aprovado",
+            "total": 62000
+          },
+          "oldRow": {
+            "id": 9,
+            "status": "Em análise",
+            "total": 100
+          },
           "actor": "ana",
           "expect": {
-            "sync": { "success": true },
+            "sync": {
+              "success": true
+            },
             "queries": [],
-            "events": ["requested"]
+            "events": [
+              "requested"
+            ]
           }
         },
         {
@@ -1607,10 +1865,24 @@
           "decision": "approved",
           "actor": "gil",
           "expect": {
-            "result": { "ok": true, "resumed": true },
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
             "queries": [
-              { "sql": "UPDATE \"pedidos\" SET \"status\" = $1 WHERE \"id\" = $2", "params": ["Aprovado", "9"] },
-              { "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)", "params": ["Aprovado pedido 9"] }
+              {
+                "sql": "UPDATE \"pedidos\" SET \"status\" = $1 WHERE \"id\" = $2",
+                "params": [
+                  "Aprovado",
+                  "9"
+                ]
+              },
+              {
+                "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
+                "params": [
+                  "Aprovado pedido 9"
+                ]
+              }
             ]
           }
         }
@@ -4791,7 +5063,124 @@
                     "decided": 3,
                     "avgMinutes": 0
                   }
-                ]
+                ],
+                "noDeadline": 3,
+                "deadlineMet": 0,
+                "deadlineMissed": 0,
+                "overdueNow": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prazo-limite (opcional): cumprido, fora do prazo, sem prazo e atrasadas agora nos indicadores",
+      "dialect": "postgres",
+      "flow": "com_limite",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 31,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {}
+        },
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 32,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {}
+        },
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 0,
+                "overdueNow": 0
+              }
+            }
+          }
+        },
+        {
+          "op": "setTask",
+          "task": 1,
+          "ctx": {
+            "deadlineAt": "2020-01-01T00:00:00.000Z"
+          },
+          "expect": {}
+        },
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 0,
+                "overdueNow": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 1,
+                "deadlineMet": 1,
+                "deadlineMissed": 0,
+                "noDeadline": 0,
+                "overdueNow": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "metrics",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "metrics": {
+                "total": 2,
+                "deadlineMet": 1,
+                "deadlineMissed": 1,
+                "noDeadline": 0,
+                "overdueNow": 0
               }
             }
           }

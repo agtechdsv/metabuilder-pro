@@ -378,6 +378,11 @@ public class BpmApprovalRunner {
                     for (Map<String, Object> r : db.tables.getOrDefault(step.get("table").asText(), new ArrayList<>())) {
                         if (String.valueOf(r.get("id")).equals(step.get("id").asText())) r.putAll(M.convertValue(step.get("set"), Map.class));
                     }
+                } else if (op.equals("setTask")) {
+                    Map<String, Object> t = db.tasks.get(step.get("task").asInt());
+                    Map<String, Object> merged = t.get("ctx") == null ? new LinkedHashMap<>() : new LinkedHashMap<>(M.readValue(String.valueOf(t.get("ctx")), Map.class));
+                    merged.putAll(M.convertValue(step.get("ctx"), Map.class));
+                    t.put("ctx", M.writeValueAsString(merged));
                 } else if (op.equals("sweep")) {
                     int sent = engine.sweepApprovalReminders(new Date(System.currentTimeMillis() + (long) (step.get("nowPlusHours").asDouble() * 3600 * 1000)));
                     Map<String, Object> r = new LinkedHashMap<>();

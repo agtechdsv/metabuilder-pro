@@ -2531,6 +2531,9 @@ public class BpmEngine {
         ctx.put("datasets", store != null ? store.datasets : new LinkedHashMap<>());
         if (!Double.isNaN(repeatHours) && repeatHours > 0) ctx.put("repeatHours", Math.min(repeatHours, 8760));
         ctx.putAll(approvalRule(d));
+        // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
+        double limitHours = jsNumber(fromJson(d.get("approvalDeadlineHours")));
+        if (!Double.isNaN(limitHours) && limitHours > 0) ctx.put("deadlineAt", iso(java.time.Instant.now().plusMillis((long) (Math.min(limitHours, 8760) * 3600 * 1000))));
         if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
         String pk = pkOfRow(data);
@@ -2826,6 +2829,7 @@ public class BpmEngine {
         v.put("decidedAt", r.get("decided_at"));
         v.put("comment", r.get("decision_comment") == null ? "" : r.get("decision_comment"));
         v.put("dueAt", r.get("due_at"));
+        v.put("deadlineAt", parseJsonMap(r.get("ctx")).get("deadlineAt"));
         v.put("allowSelf", jsNumberOr0(r.get("allow_self")) != 0);
         List<List<String>> summary = new ArrayList<>();
         int n = 0;
@@ -2975,14 +2979,22 @@ public class BpmEngine {
     protected Map<String, Object> approvalMetrics() throws Exception {
         Map<String, Object> empty = new LinkedHashMap<>();
         Map<String, Object> em = new LinkedHashMap<>();
-        em.put("total", 0); em.put("approved", 0); em.put("rejected", 0); em.put("cancelled", 0); em.put("avgMinutes", 0); em.put("late", 0); em.put("truncated", false);
+        em.put("total", 0); em.put("approved", 0); em.put("rejected", 0); em.put("cancelled", 0); em.put("avgMinutes", 0); em.put("late", 0);
+        em.put("deadlineMet", 0); em.put("deadlineMissed", 0); em.put("noDeadline", 0); em.put("overdueNow", 0); em.put("truncated", false);
         em.put("byApprover", new ArrayList<>()); em.put("byStage", new ArrayList<>());
         empty.put("metrics", em);
         return approvalRead(() -> {
             List<Map<String, Object>> rows = executeQuery("SELECT * FROM mb_approval_tasks WHERE status <> 'pending' ORDER BY created_at DESC " + limitSql(1001), new ArrayList<>());
             boolean truncated = rows.size() > 1000;
             List<Map<String, Object>> list = truncated ? rows.subList(0, 1000) : rows;
-            int approved = 0, rejected = 0, cancelled = 0, late = 0, timed = 0;
+            List<Map<String, Object>> pending = executeQuery("SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at ASC " + limitSql(501), new ArrayList<>());
+            int approved = 0, rejected = 0, cancelled = 0, late = 0, timed = 0, deadlineMet = 0, deadlineMissed = 0, noDeadline = 0, overdueNow = 0;
+            double nowMs = (double) System.currentTimeMillis();
+            for (Map<String, Object> pr : pending.subList(0, Math.min(500, pending.size()))) {
+                Object dl = parseJsonMap(normRow(pr).get("ctx")).get("deadlineAt");
+                double limit = dl == null ? Double.NaN : instantMillis(dl);
+                if (!Double.isNaN(limit) && limit < nowMs) overdueNow++;
+            }
             double sum = 0;
             Map<String, double[]> approvers = new LinkedHashMap<>();
             Map<String, double[]> stages = new LinkedHashMap<>();
@@ -2997,6 +3009,11 @@ public class BpmEngine {
                 double a = instantMillis(t.get("created_at")), b = instantMillis(t.get("decided_at"));
                 Double minutes = !Double.isNaN(a) && !Double.isNaN(b) && b >= a ? (b - a) / 60000.0 : null;
                 if (minutes != null) { sum += minutes; timed++; }
+                Object dlObj = parseJsonMap(t.get("ctx")).get("deadlineAt");
+                double limitMs = dlObj == null ? Double.NaN : instantMillis(dlObj);
+                if (Double.isNaN(limitMs)) noDeadline++;
+                else if (!Double.isNaN(b) && b <= limitMs) deadlineMet++;
+                else deadlineMissed++;
                 String who = t.get("decided_by_name") != null && !String.valueOf(t.get("decided_by_name")).isEmpty() ? String.valueOf(t.get("decided_by_name")) : (t.get("decided_by") == null ? "" : String.valueOf(t.get("decided_by")));
                 metricsBump(approvers, who, minutes);
                 Flow flow = null;
@@ -3036,6 +3053,10 @@ public class BpmEngine {
             m.put("cancelled", cancelled);
             m.put("avgMinutes", timed > 0 ? Math.round(sum / timed) : 0L);
             m.put("late", late);
+            m.put("deadlineMet", deadlineMet);
+            m.put("deadlineMissed", deadlineMissed);
+            m.put("noDeadline", noDeadline);
+            m.put("overdueNow", overdueNow);
             m.put("truncated", truncated);
             m.put("byApprover", new ArrayList<>(byApprover.subList(0, Math.min(10, byApprover.size()))));
             m.put("byStage", new ArrayList<>(byStage.subList(0, Math.min(10, byStage.size()))));

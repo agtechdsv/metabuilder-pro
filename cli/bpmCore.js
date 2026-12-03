@@ -1719,7 +1719,10 @@ class BpmCore {
     const dueAt = Number.isFinite(hours) && hours > 0 ? new Date(Date.now() + Math.min(hours, 8760) * 3600 * 1000).toISOString() : null
     const repeatHours = Number(d.approvalRepeatHours)
     const repeat = Number.isFinite(repeatHours) && repeatHours > 0 ? { repeatHours: Math.min(repeatHours, 8760) } : {}
-    const rule = approvalRule(d)
+    // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
+    const limitHours = Number(d.approvalDeadlineHours)
+    const deadline = Number.isFinite(limitHours) && limitHours > 0 ? { deadlineAt: new Date(Date.now() + Math.min(limitHours, 8760) * 3600 * 1000).toISOString() } : {}
+    const rule = { ...approvalRule(d), ...deadline }
     let ctx = JSON.stringify({ datasets: store.datasets || {}, ...repeat, ...rule, ...(extraCtx || {}) })
     if (Buffer.byteLength(ctx) > APPROVAL_CTX_BYTES) ctx = JSON.stringify({ ...repeat, ...rule, ...(extraCtx || {}) }) // consulta grande demais para guardar: o fluxo retoma sem ela
     const task = {
@@ -1817,7 +1820,7 @@ class BpmCore {
       id: r.id, title: r.title, status: r.status, table: r.table_name, recordPk: r.record_pk, workflow: r.workflow_name,
       requestedBy: r.requested_by_name || r.requested_by || '', requestedById: r.requested_by || '', createdAt: r.created_at,
       decidedBy: r.decided_by_name || r.decided_by || '', decidedAt: r.decided_at || null, comment: r.decision_comment || '',
-      dueAt: r.due_at || null, allowSelf: !!Number(r.allow_self),
+      dueAt: r.due_at || null, deadlineAt: parseJson(r.ctx, {}).deadlineAt || null, allowSelf: !!Number(r.allow_self),
       summary: approvalSummary(snapshot), ...(full ? { record: snapshot } : {}),
       ...(r.status === 'pending' ? this.approvalProgress(r) : {}),
     }
@@ -1895,12 +1898,19 @@ class BpmCore {
    * de lembrete (atrasadas), e por aprovador e por etapa (a etapa mais lenta é o gargalo). Vem pela mesma ação do painel de processos (approval_overview).
    */
   async approvalMetrics() {
-    const empty = { total: 0, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, truncated: false, byApprover: [], byStage: [] }
+    // prazo-limite (opcional por bloco): cumpridas / fora do prazo / sem prazo entre as concluídas; atrasadas agora entre as pendentes
+    const empty = { total: 0, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, deadlineMet: 0, deadlineMissed: 0, noDeadline: 0, overdueNow: 0, truncated: false, byApprover: [], byStage: [] }
     return await this.approvalRead(async () => {
       const rows = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status <> 'pending' ORDER BY created_at DESC ${this.limitSql(1001)}`)
+      const pending = await this.executeQuery(`SELECT * FROM mb_approval_tasks WHERE status = 'pending' ORDER BY created_at ASC ${this.limitSql(501)}`)
       const truncated = rows.length > 1000
       const list = rows.slice(0, 1000)
-      const m = { total: list.length, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, truncated, byApprover: [], byStage: [] }
+      const m = { total: list.length, approved: 0, rejected: 0, cancelled: 0, avgMinutes: 0, late: 0, deadlineMet: 0, deadlineMissed: 0, noDeadline: 0, overdueNow: 0, truncated, byApprover: [], byStage: [] }
+      const nowMs = Date.now()
+      for (const r of pending.slice(0, 500)) {
+        const limit = Date.parse(String(parseJson((await this.normRow(r)).ctx, {}).deadlineAt || ''))
+        if (Number.isFinite(limit) && limit < nowMs) m.overdueNow += 1
+      }
       let sum = 0, timed = 0
       const approvers = new Map()
       const stages = new Map()
@@ -1919,6 +1929,10 @@ class BpmCore {
         const a = Date.parse(String(t.created_at)), b = Date.parse(String(t.decided_at))
         const minutes = Number.isFinite(a) && Number.isFinite(b) && b >= a ? (b - a) / 60000 : null
         if (minutes !== null) { sum += minutes; timed += 1 }
+        const limit = Date.parse(String(parseJson(t.ctx, {}).deadlineAt || ''))
+        if (!Number.isFinite(limit)) m.noDeadline += 1
+        else if (Number.isFinite(b) && b <= limit) m.deadlineMet += 1
+        else m.deadlineMissed += 1
         const who = String(t.decided_by_name || t.decided_by || '')
         bump(approvers, who, { name: who }, minutes)
         const flow = (this.workflows || []).find(w => w.id === t.workflow_id)

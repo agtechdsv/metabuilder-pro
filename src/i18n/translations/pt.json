@@ -3786,6 +3786,9 @@
       "reminder_title": "Lembrete por e-mail",
       "reminder_desc": "Se ninguém decidir no prazo, os aprovadores recebem um lembrete (no máximo 3). Deixe em branco para não lembrar. A conferência roda a cada 15 minutos.",
       "due_label": "Lembrar após (horas)",
+      "deadline_title": "Prazo-limite (opcional)",
+      "deadline_desc": "Prazo para a aprovação inteira, contado do pedido. Só mede: os indicadores mostram quantas ficaram no prazo e quantas estão atrasadas; nada é decidido sozinho. Deixe em branco se esta aprovação não tem prazo.",
+      "deadline_label": "Prazo-limite (horas)",
       "repeat_label": "Repetir a cada (horas)"
     },
     "scope": {
@@ -7435,6 +7438,12 @@
     "metrics_rejected": "Rejeitadas",
     "metrics_avg": "Tempo médio de decisão",
     "metrics_late": "Precisaram de lembrete",
+    "deadline_until": "Prazo-limite: {when}",
+    "deadline_overdue": "atrasada",
+    "metrics_deadline_met": "No prazo",
+    "metrics_deadline_missed": "Fora do prazo",
+    "metrics_deadline_none": "Sem prazo",
+    "metrics_overdue_now": "Atrasadas agora",
     "metrics_by_stage": "Gargalos: etapas mais lentas",
     "metrics_by_approver": "Por aprovador",
     "metrics_days": "dias",

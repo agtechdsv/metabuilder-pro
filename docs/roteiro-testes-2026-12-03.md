@@ -145,7 +145,7 @@ No painel **Processos em andamento** (plataforma, app Node e app Java; mesma per
 68. **P2** O gargalo mostra a etapa (nome do bloco) mais lenta primeiro. Conferir um caso que você sabe que demorou.
 69. **P3** Um perfil **sem** a permissão do painel não vê os indicadores (nem o painel). Sem nenhuma aprovação concluída a seção **não aparece**.
 70. **P4** Repetir P1 no app **Node** e no **Java** (PostgreSQL e Oracle).
-> Limites desta entrega: **não há "prazo cumprido"**: o prazo do bloco é de **lembrete**, não de limite; por isso o indicador é "precisaram de lembrete". Sem gráfico de evolução no tempo e sem filtro por período.
+> Limites desta entrega: sem gráfico de evolução no tempo e sem filtro por período. O "prazo cumprido" **passou a existir**: ver a seção S (prazo-limite opcional).
 
 ## Q. BI: exportar o painel para Excel e PDF (03/12/2026)
 No cabeçalho do painel de BI há dois botões novos (ao lado de atualizar): **Excel** e **PDF**. Saem os dados **como estão na tela** (mesmo período, filtros e regra de acesso: já vieram do servidor). Excel: aba **Resumo** com os indicadores de um valor só e **uma aba por gráfico**. PDF: relatório A4 com um quadro por indicador (até 60 linhas por quadro; o Excel leva tudo).
@@ -161,7 +161,18 @@ Conferi o código antes de mexer: a nota da memória (de outubro) estava **desat
 76. **R1** Com o Agente rodando, abrir uma tela do app publicado e uma consulta no Studio e conferir que ambos respondem (o tráfego passa pelo servidor). No **Testar conexão pelo servidor** do Studio, deve dizer "comando assinado".
 > **Limpeza feita (03/12/2026, sem clientes ainda):** o Agente agora ouve **só** o tópico privado (saiu o `commandChannel.js` e a escuta do canal público); a variável `TUNNEL_COMMAND_TOPIC=public` deixou de existir (se estiver na Vercel, pode apagar); `relayEnabled()` e os `if` mortos foram removidos. **Ordem:** mantive a regra do projeto (release da IDE primeiro, depois o deploy do servidor). Na prática: um Agente **novo** só ouve o tópico privado, então **não** funciona com um servidor que ainda publique no canal público (o servidor antigo com `TUNNEL_COMMAND_TOPIC=public` na Vercel); um Agente antigo funciona com o servidor novo. Teste: Agente novo + servidor novo, como no item R1.
 
-## S. Já codado antes e ainda sem teste seu (resumo)
+## S. Prazo-limite opcional da aprovação (03/12/2026)
+No bloco **Aguardar aprovação** (Studio) há um campo novo, **Prazo-limite (horas)**, **separado do lembrete**. É **opcional**: em branco, a aprovação funciona como sempre e entra nos indicadores como "Sem prazo". Preenchido, a tarefa guarda a data-limite (contada **do pedido**, vale para a aprovação inteira, mesmo com várias etapas). **Só mede**: nada é decidido nem escalado sozinho (isso fica para a Onda 5). Não precisou de SQL novo (a data vai dentro dos dados da tarefa). Vale na plataforma, no app Node e no app Java.
+- Na tarefa pendente aparece "Prazo-limite: data/hora" (em vermelho e "atrasada" depois de vencido).
+- O painel **Processos em andamento > Indicadores** ganha uma segunda linha de cartões quando existe ao menos uma tarefa com prazo: **No prazo**, **Fora do prazo**, **Sem prazo** (concluídas) e **Atrasadas agora** (pendentes já vencidas).
+77. **S1** Studio: no bloco, preencher **Prazo-limite (horas)** = 1 e salvar o fluxo. Disparar o fluxo: na tarefa (aberta em Minhas tarefas) aparece "Prazo-limite: ..." em âmbar.
+78. **S2** Decidir a tarefa **dentro** do prazo: em Indicadores, **No prazo** sobe 1.
+79. **S3** Deixar outra tarefa passar do prazo (ou usar prazo de 1 h e esperar): a tarefa mostra "atrasada" em vermelho e **Atrasadas agora** conta 1; ao decidi-la depois, ela vira **Fora do prazo** e **Atrasadas agora** volta a 0.
+80. **S4** Fluxo **sem** prazo-limite: nada aparece na tarefa e a decisão conta como **Sem prazo**. A linha de cartões só aparece se alguma tarefa teve prazo.
+81. **S5** Repetir S1 a S3 no app **Node** e no app **Java**.
+> Limites desta entrega: o prazo conta do **pedido** (não reinicia a cada etapa); tarefas já pendentes **não** ganham prazo (vale para as criadas depois); o horário comparado é o do servidor/Agente (relógio da máquina).
+
+## T. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.

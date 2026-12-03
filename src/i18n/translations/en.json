@@ -3786,6 +3786,9 @@
       "reminder_title": "Email reminder",
       "reminder_desc": "If nobody decides in time, the approvers get a reminder (up to 3). Leave blank for no reminder. The check runs every 15 minutes.",
       "due_label": "Remind after (hours)",
+      "deadline_title": "Deadline (optional)",
+      "deadline_desc": "Deadline for the whole approval, counted from the request. It only measures: the indicators show how many were on time and how many are late; nothing is decided automatically. Leave blank if this approval has no deadline.",
+      "deadline_label": "Deadline (hours)",
       "repeat_label": "Repeat every (hours)"
     },
     "scope": {
@@ -7435,6 +7438,12 @@
     "metrics_rejected": "Rejected",
     "metrics_avg": "Average decision time",
     "metrics_late": "Needed a reminder",
+    "deadline_until": "Deadline: {when}",
+    "deadline_overdue": "overdue",
+    "metrics_deadline_met": "On time",
+    "metrics_deadline_missed": "Past deadline",
+    "metrics_deadline_none": "No deadline",
+    "metrics_overdue_now": "Overdue now",
     "metrics_by_stage": "Bottlenecks: slowest stages",
     "metrics_by_approver": "By approver",
     "metrics_days": "days",

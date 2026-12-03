@@ -3874,6 +3874,9 @@
       "reminder_title": "Recordatorio por correo",
       "reminder_desc": "Si nadie decide a tiempo, los aprobadores reciben un recordatorio (máximo 3). Déjelo en blanco para no recordar. La revisión se hace cada 15 minutos.",
       "due_label": "Recordar tras (horas)",
+      "deadline_title": "Plazo límite (opcional)",
+      "deadline_desc": "Plazo para toda la aprobación, contado desde la solicitud. Solo mide: los indicadores muestran cuántas quedaron a tiempo y cuántas están atrasadas; nada se decide solo. Déjelo en blanco si esta aprobación no tiene plazo.",
+      "deadline_label": "Plazo límite (horas)",
       "repeat_label": "Repetir cada (horas)"
     },
     "scope": {
@@ -7524,6 +7527,12 @@
     "metrics_rejected": "Rechazadas",
     "metrics_avg": "Tiempo medio de decisión",
     "metrics_late": "Necesitaron recordatorio",
+    "deadline_until": "Plazo límite: {when}",
+    "deadline_overdue": "atrasada",
+    "metrics_deadline_met": "A tiempo",
+    "metrics_deadline_missed": "Fuera de plazo",
+    "metrics_deadline_none": "Sin plazo",
+    "metrics_overdue_now": "Atrasadas ahora",
     "metrics_by_stage": "Cuellos de botella: etapas más lentas",
     "metrics_by_approver": "Por aprobador",
     "metrics_days": "días",

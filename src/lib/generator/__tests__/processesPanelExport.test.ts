@@ -77,7 +77,9 @@ describe('painel de processos em andamento: app Node exportado', () => {
       const client = files.get(`${PANEL}/ProcessesClient.tsx`)!
       expect(client).toContain("from '@/app/actions/approvals'")
       expect(client).not.toMatch(/decideApproval|cancelApproval/)
-      // a página volta ao início para quem não tem permissão
+      // prazo-limite opcional: cartões só aparecem quando alguma aprovação teve prazo
+      expect(client).toContain('Atrasadas agora')
+      expect(client).toContain('metrics.deadlineMet')      // a página volta ao início para quem não tem permissão
       expect(files.get(`${PANEL}/page.tsx`)).toContain("redirect('/')")
       // padrão NEGADO: sem sessão com permissões, nega
       const access = files.get('lib/processes-access.ts')!

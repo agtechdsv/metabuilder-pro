@@ -395,6 +395,12 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                     </span>
                     <span>·</span><span>{when(detail.createdAt)}</span>
                   </p>
+                  {detail.status === 'pending' && detail.deadlineAt && (
+                    <p className={`text-[11px] font-bold ${Date.parse(detail.deadlineAt) < Date.now() ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                      {t('approvals.deadline_until', 'Prazo-limite: {when}').replace('{when}', when(detail.deadlineAt))}
+                      {Date.parse(detail.deadlineAt) < Date.now() && ` · ${t('approvals.deadline_overdue', 'atrasada')}`}
+                    </p>
+                  )}
                   {detail.status === 'pending' && detail.progress && (
                     <p className="text-[11px] font-bold text-violet-600 dark:text-violet-400">
                       {detail.progress.needed > 1 && t('approvals.progress_votes', '{votes} de {needed} aprovações').replace('{votes}', String(detail.progress.votes)).replace('{needed}', String(detail.progress.needed))}

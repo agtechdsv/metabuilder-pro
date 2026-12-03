@@ -729,6 +729,7 @@ export default function TasksClient() {
                   <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + st.cls}>{st.label}</span>
                 </div>
                 {t.dueAt && t.status === 'pending' && <div className="text-xs text-amber-600 mt-2">Prazo: {when(t.dueAt)}</div>}
+                {t.deadlineAt && t.status === 'pending' && <div className={'text-xs mt-1 ' + (Date.parse(t.deadlineAt) < Date.now() ? 'text-red-600' : 'text-amber-600')}>Prazo-limite: {when(t.deadlineAt)}{Date.parse(t.deadlineAt) < Date.now() ? ' · atrasada' : ''}</div>}
                 {t.progress && t.status === 'pending' && <div className="text-xs text-violet-600 mt-1">{t.progress.needed > 1 ? t.progress.votes + ' de ' + t.progress.needed + ' aprovações' : ''}{t.progress.needed > 1 && t.progress.stages > 1 ? ' · ' : ''}{t.progress.stages > 1 ? 'Etapa ' + t.progress.stage + ' de ' + t.progress.stages : ''}</div>}
               </button>
             )
@@ -1002,6 +1003,16 @@ export default function ProcessesClient() {
               </div>
             ))}
           </div>
+          {(metrics.deadlineMet || 0) + (metrics.deadlineMissed || 0) + (metrics.overdueNow || 0) > 0 && (
+            <div className="mt-3 grid gap-3 grid-cols-2 lg:grid-cols-4">
+              {[['No prazo', String(metrics.deadlineMet || 0)], ['Fora do prazo', String(metrics.deadlineMissed || 0)], ['Sem prazo', String(metrics.noDeadline || 0)], ['Atrasadas agora', String(metrics.overdueNow || 0)]].map(([label, value]) => (
+                <div key={label} className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-neutral-400">{label}</div>
+                  <div className="mt-1 text-xl font-black text-neutral-900 dark:text-white">{value}</div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
               <div className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-2">Gargalos: etapas mais lentas</div>

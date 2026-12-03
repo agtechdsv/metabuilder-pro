@@ -182,6 +182,24 @@ export function ApprovalPropertiesPanel(props: any) {
         </div>
       </div>
 
+      <div>
+        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.deadline_title', 'Prazo-limite (opcional)')}</label>
+        <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
+          {t('bpm.approval.deadline_desc', 'Prazo para a aprovação inteira, contado do pedido. Só mede: os indicadores mostram quantas ficaram no prazo e quantas estão atrasadas; nada é decidido sozinho. Deixe em branco se esta aprovação não tem prazo.')}
+        </p>
+        <label className="block">
+          <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_label', 'Prazo-limite (horas)')}</span>
+          <input
+            type="number"
+            min={1}
+            max={8760}
+            value={selectedNode.data?.approvalDeadlineHours ?? ''}
+            onChange={(e) => updateNodeData(selectedNode.id, { approvalDeadlineHours: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)) })}
+            className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
+          />
+        </label>
+      </div>
+
       <label className="flex items-start gap-2 cursor-pointer">
         <input
           type="checkbox"

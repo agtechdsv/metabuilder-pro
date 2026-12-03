@@ -59,6 +59,21 @@ export function ProcessesPanel({ projectId, refreshKey, onCount }: { projectId: 
           </div>
         ))}
       </div>
+      {metrics.deadlineMet + metrics.deadlineMissed + metrics.overdueNow > 0 && (
+        <div className="mt-3 grid gap-3 grid-cols-2 lg:grid-cols-4" data-testid="approval-deadline-metrics">
+          {[
+            [t('approvals.metrics_deadline_met', 'No prazo'), String(metrics.deadlineMet)],
+            [t('approvals.metrics_deadline_missed', 'Fora do prazo'), String(metrics.deadlineMissed)],
+            [t('approvals.metrics_deadline_none', 'Sem prazo'), String(metrics.noDeadline)],
+            [t('approvals.metrics_overdue_now', 'Atrasadas agora'), String(metrics.overdueNow)],
+          ].map(([label, value]) => (
+            <div key={label} className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4">
+              <p className="text-[10px] font-black uppercase tracking-widest text-neutral-400">{label}</p>
+              <p className="mt-1 text-xl font-black text-neutral-900 dark:text-white">{value}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4">
           <p className="text-[10px] font-black uppercase tracking-widest text-neutral-400 mb-2">{t('approvals.metrics_by_stage', 'Gargalos: etapas mais lentas')}</p>
