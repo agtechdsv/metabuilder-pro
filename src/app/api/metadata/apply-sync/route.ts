@@ -292,6 +292,36 @@ export async function POST(request: Request) {
                     group.rules.forEach((rule: any) => {
                        // A regra de condição salva seu próprio modelId
                        if (rule.field) rule.field = replaceColName(rule.modelId || node.data.triggerModelId, rule.field);
+                       // regra "Campo calculado": tabela filha, chaves e colunas da fórmula guardadas por NOME (a tabela do registro é a do gatilho)
+                       if (rule.source === 'calc' && rule.calc && typeof rule.calc === 'object') {
+                          const calc = rule.calc;
+                          const sameTable = (a: string, b: string) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+                          const renameColOf = (table: string, col: string) => {
+                             if (!table || !col) return col;
+                             for (const [fieldId, newColName] of Object.entries(mappedFields)) {
+                                const of = oldFieldNames[fieldId];
+                                if (of && of.col === col && sameTable(of.table, table)) { nodeChanged = true; return newColName as string; }
+                             }
+                             return col;
+                          };
+                          const renameTable = (table: string) => {
+                             for (const [modelId, newTableName] of Object.entries(mappedTables)) {
+                                if (sameTable(oldTableNames[modelId], table)) { nodeChanged = true; return newTableName as string; }
+                             }
+                             return table;
+                          };
+                          const triggerTable = oldTableNames[rule.modelId || node.data.triggerModelId] || '';
+                          // sem função (campo calculado do caso de uso) a fórmula usa colunas da tabela do gatilho; com função, da tabela filha
+                          const exprTable = calc.fn ? calc.childTable : triggerTable;
+                          if (Array.isArray(calc.expr)) {
+                             calc.expr.forEach((tk: any) => { if (tk && tk.t === 'col' && typeof tk.v === 'string') tk.v = renameColOf(exprTable, tk.v); });
+                          }
+                          if (calc.fn) {
+                             if (calc.fk) calc.fk = renameColOf(calc.childTable, calc.fk);
+                             if (calc.localKey) calc.localKey = renameColOf(triggerTable, calc.localKey);
+                             if (calc.childTable) calc.childTable = renameTable(calc.childTable);
+                          }
+                       }
                     });
                  }
               });

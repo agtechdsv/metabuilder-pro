@@ -1,6 +1,8 @@
 import { RouteNode, AppAST } from '../../ast'
 import { renderFormField, getByocComponentName, toPascalCase, findDisplayColumn } from './helpers'
 import { exportMenuHtml, exportImportLine } from '../export'
+import { isAutocompleteField, autocompleteProps } from '../autocomplete'
+import { fieldSearchTrigger, normalizeSearchMode } from '../../../filterSearchMode'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Timeline Page (Server Component)
@@ -480,6 +482,32 @@ export function generateTimelineClient(route: RouteNode): string {
       }).join('\n')
     : ''
 
+  // filtros da Timeline (a filtragem é no navegador): Autocomplete (busca no servidor, o filtro leva só o valor escolhido) e gatilho "pesquisar ao alterar"
+  const tlFilterFields = route.filterFields && route.filterFields.length > 0 ? route.filterFields : route.gridFields
+  const searchMode = normalizeSearchMode((route as any).rawLayoutConfig?.filter_search_mode)
+  const changeCols = tlFilterFields.filter(f => fieldSearchTrigger({ config: f.config }, searchMode) === 'change').map(f => f.dbColumn)
+  const acFilters = tlFilterFields.filter(f => isAutocompleteField(f, 'filter'))
+  const acBlocks = acFilters.map(f => {
+    const col = JSON.stringify(f.dbColumn)
+    const change = changeCols.includes(f.dbColumn)
+    return `              if (f.dbColumn === ${col}) {
+                return (
+                  <div key={f.dbColumn} className={'flex flex-col gap-1.5 ' + colSpanClass}>
+                    <label className="text-[10px] font-black tracking-widest text-neutral-400 uppercase ml-1">
+                      {f.label}
+                    </label>
+                    <AutocompleteInput
+                      value={filterValues[f.dbColumn] || ''}
+                      ${autocompleteProps(f, 'filter')}
+                      onChange={(v: any) => ${change ? 'applyNow(f.dbColumn, String(v ?? ""))' : 'setFilterValues(prev => ({ ...prev, [f.dbColumn]: String(v ?? "") }))'}}
+                    />
+                  </div>
+                )
+              }
+`
+  }).join('\n')
+  const acImport = acFilters.length > 0 ? "import { AutocompleteInput } from '@/components/AutocompleteInput'\n" : ''
+
   const schemaImports = `import { filterFields, timelineConfig${modalTabConstNames.length > 0 ? `, ${modalTabConstNames.join(', ')}` : ''} } from './schema'`
 
   return `'use client'
@@ -490,7 +518,7 @@ import { useRouter } from 'next/navigation'
 import { delete${mn}, update${mn}, create${mn} } from '@/app/actions/${mnLower}'
 import { TimelineBoard } from '@/components/TimelineBoard'
 import { DynamicIcon } from '@/app/components/DynamicIcon'
-${byocImports ? `${byocImports}\n` : ''}${relationImports ? `${relationImports}\n` : ''}${schemaImports}
+${acImport}${byocImports ? `${byocImports}\n` : ''}${relationImports ? `${relationImports}\n` : ''}${schemaImports}
 import { Plus, Search, RefreshCcw, Zap, Download, Pencil, X, Save } from 'lucide-react'
 
 function formatDateForInput(v: any) {
@@ -671,6 +699,14 @@ ${hasRelationTabs ? route.relationTabs.map(tab => `      get${tab.relatedModelNa
     setVisibleCount(BATCH_SIZE)
   }
 
+  // filtros com "pesquisar ao alterar": aplica na hora (combo, data e Autocomplete); campo de texto só no Enter/Pesquisar
+  const CHANGE_COLS = new Set<string>(${JSON.stringify(changeCols)})
+  const applyNow = (col: string, v: string) => {
+    setFilterValues(prev => ({ ...prev, [col]: v }))
+    setActiveFilters(prev => ({ ...prev, [col]: v }))
+    setVisibleCount(BATCH_SIZE)
+  }
+
   const handleClear = () => {
     setFilterValues({})
     setActiveFilters({})
@@ -767,6 +803,7 @@ ${hasRelationTabs ? `      // Salva alterações nas abas de detalhe (relações
               const options = relationalOptions?.[f.dbColumn] || f.config?.options || []
               const isDate = f.dataType === 'date' || f.dataType === 'timestamp' || f.dataType === 'timestamptz' || f.dbColumn.includes('data')
 
+${acBlocks}
               if (options && options.length > 0) {
                 return (
                   <div key={f.dbColumn} className={'flex flex-col gap-1.5 ' + colSpanClass}>
@@ -775,7 +812,7 @@ ${hasRelationTabs ? `      // Salva alterações nas abas de detalhe (relações
                     </label>
                     <select
                       value={filterValues[f.dbColumn] || ''}
-                      onChange={e => setFilterValues(prev => ({ ...prev, [f.dbColumn]: e.target.value }))}
+                      onChange={e => CHANGE_COLS.has(f.dbColumn) ? applyNow(f.dbColumn, e.target.value) : setFilterValues(prev => ({ ...prev, [f.dbColumn]: e.target.value }))}
                       className="w-full h-[42px] px-4 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl text-sm text-neutral-900 dark:text-neutral-300 outline-none focus:border-indigo-500 transition-all shadow-sm cursor-pointer"
                     >
                       <option value="">Todos</option>
@@ -796,7 +833,7 @@ ${hasRelationTabs ? `      // Salva alterações nas abas de detalhe (relações
                     <input
                       type="date"
                       value={filterValues[f.dbColumn] || ''}
-                      onChange={e => setFilterValues(prev => ({ ...prev, [f.dbColumn]: e.target.value }))}
+                      onChange={e => CHANGE_COLS.has(f.dbColumn) ? applyNow(f.dbColumn, e.target.value) : setFilterValues(prev => ({ ...prev, [f.dbColumn]: e.target.value }))}
                       className="w-full h-[42px] px-4 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl text-sm text-neutral-900 dark:text-neutral-300 outline-none focus:border-indigo-500 transition-all shadow-sm"
                     />
                   </div>

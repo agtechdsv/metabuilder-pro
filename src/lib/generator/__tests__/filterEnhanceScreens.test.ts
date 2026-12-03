@@ -6,6 +6,7 @@ import { generateGanttPage } from '../layers/routes/gantt-page'
 import { generateSchedulerPage } from '../layers/routes/scheduler-page'
 import { generateAnalyticsPage } from '../layers/routes/analytics-page'
 import { generateBlueprintPage } from '../layers/routes/blueprint-page'
+import { generateTimelineClient } from '../layers/routes/timeline-page'
 
 /**
  * Filtros Autocomplete e "pesquisar ao alterar" nas telas Kanban, Galeria, Gantt, Agenda, BI e Blueprint do app exportado
@@ -74,3 +75,34 @@ for (const [name, gen] of screens) {
     })
   })
 }
+
+// Timeline: a filtragem é no navegador (TimelineClient), então o Autocomplete é controlado e o "pesquisar ao alterar" aplica o filtro na hora
+describe('filtros da tela Timeline no app exportado', () => {
+  const tl = (filters: any[], layout: any = {}) => ({ ...route(filters, layout), type: 'timeline', logicType: 'timeline', relationTabs: [], timelineConfig: { dateField: 'criado_em', titleField: 'titulo' } })
+
+  it('Autocomplete: usa o AutocompleteInput controlado e aplica ao escolher quando o gatilho é "ao alterar"', () => {
+    const src = generateTimelineClient(tl([clienteAc('change')]) as any)
+    expect(src).toContain("import { AutocompleteInput } from '@/components/AutocompleteInput'")
+    expect(src).toContain('if (f.dbColumn === "cliente_id") {')
+    expect(src).toContain('table="clientes"')
+    expect(src).toContain('applyNow(f.dbColumn, String(v ?? ""))')
+    expect(src).toContain('new Set<string>(["cliente_id"])')
+    expect(syntaxErrors(src), 'TSX gerado com erro de sintaxe').toBe(0)
+  })
+
+  it('Autocomplete com gatilho "só ao pesquisar": só guarda o valor; o filtro vale no Pesquisar', () => {
+    const src = generateTimelineClient(tl([clienteAc('manual')]) as any)
+    expect(src).toContain('<AutocompleteInput')
+    expect(src).not.toContain('applyNow(f.dbColumn, String(v')
+    expect(src).toContain('new Set<string>([])')
+    expect(syntaxErrors(src)).toBe(0)
+  })
+
+  it('combo e data com "pesquisar ao alterar" aplicam na hora (CHANGE_COLS); sem Autocomplete não há import dele', () => {
+    const src = generateTimelineClient(tl([combo('change')]) as any)
+    expect(src).not.toContain("import { AutocompleteInput }")
+    expect(src).toContain('new Set<string>(["status"])')
+    expect(src).toContain('CHANGE_COLS.has(f.dbColumn) ? applyNow(f.dbColumn, e.target.value)')
+    expect(syntaxErrors(src)).toBe(0)
+  })
+})

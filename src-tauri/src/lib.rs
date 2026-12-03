@@ -211,14 +211,15 @@ fn dev_server_list(state: State<'_, DevServers>) -> Vec<DevInfo> {
     state.sessions.lock().unwrap().iter().map(|(k, s)| DevInfo { key: k.clone(), port: s.port }).collect()
 }
 
-/// Processos `next` de projetos do MetaBuilder (pasta AGTech\MetaBuilderPRO) que ficaram vivos de uma execução anterior (queda ou fechamento forçado).
+/// Processos `next` e `java` (Spring Boot) de projetos do MetaBuilder (pasta AGTech\MetaBuilderPRO) que ficaram vivos de uma execução anterior (queda ou fechamento forçado).
 /// Sem o app que lia a saída deles, esses servidores travam (a página carrega para sempre) e ainda seguram a porta: não há o que aproveitar.
 #[cfg(target_os = "windows")]
 fn scan_orphans() -> Vec<u32> {
     use std::process::Command;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\AGTech\\MetaBuilderPRO\\*' -and $_.CommandLine -like '*next*' } | ForEach-Object { $_.ProcessId }";
+    // node (servidor `next`) e java (Spring Boot e o Maven que o iniciou) de projetos do MetaBuilder; outro node ou java da máquina nunca entra
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='node.exe' OR Name='java.exe'\" | Where-Object { $_.CommandLine -like '*\\AGTech\\MetaBuilderPRO\\*' -and ( ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*next*') -or ($_.Name -eq 'java.exe' -and ($_.CommandLine -like '*spring*' -or $_.CommandLine -like '*classworlds*')) ) } | ForEach-Object { $_.ProcessId }";
     let out = match Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(CREATE_NO_WINDOW)
