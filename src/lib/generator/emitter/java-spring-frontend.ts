@@ -2,6 +2,7 @@ import { AppAST, ModelNode } from '../ast'
 import { generateRoutes } from '../layers/routes'
 import { javaBpmHooked, applyJavaBpmRestWrappers, patchJavaBpmCustomActions, javaApprovalsEnabled, generateJavaApprovalsFrontend } from './java-spring-bpm'
 import { addApprovalsNavigation } from '../layers/approvals'
+import { addDownloadsNavigation } from '../layers/downloads'
 import { patchBpmForm } from '../layers/bpm'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
 import { generateActions } from '../layers/actions'
@@ -27,6 +28,7 @@ import { routesNeedExport } from '../layers/export'
 export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jwtSecret?: string): void {
   // aprovações (Aguardar aprovação): o item Minhas tarefas entra no menu ANTES de o menu ser gerado
   addApprovalsNavigation(ast)
+  addDownloadsNavigation(ast)
 
   // 1. package.json — SEM drivers de banco
   generateFrontendPackageJson(ast, files)

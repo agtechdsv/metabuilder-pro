@@ -35,6 +35,12 @@ const APPROVAL_FLOW = flow('w4', [
   { id: 'a', type: 'approval', data: { approvalTitle: 'Pedido {{pedidos.id}}', emailGroupsUsers: { Gerentes: 'all' } } },
 ], [{ source: 't', target: 'a' }])
 const FLOWS_APPROVAL = [...FLOWS, APPROVAL_FLOW]
+const DOWNLOAD_FLOW = flow('w5', [
+  { id: 't', type: 'trigger', data: { triggerType: ['INSERT'], triggerModelId: 'mp' } },
+  { id: 'q', type: 'action', data: { actionType: 'query', queryName: 'pend', queryModelId: 'mp', queryColumns: [{ field: 'id', label: 'Pedido', type: 'integer' }] } },
+  { id: 'd', type: 'action', data: { actionType: 'download', downloadDataset: 'pend', downloadFormat: 'pdf', emailGroupsUsers: { Gerentes: 'all' } } },
+], [{ source: 't', target: 'q' }, { source: 'q', target: 'd' }])
+const FLOWS_DOWNLOAD = [...FLOWS, DOWNLOAD_FLOW]
 
 const world = (flows: any[] = FLOWS, db = 'postgres', auth = false) => fakeSupabase({
   projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: db },
@@ -188,7 +194,7 @@ describe('app Java exportado: automações (BPM)', () => {
     const noJwt = await gen(FLOWS_APPROVAL, { jwtEnabled: false }, true)
     expect(has(noJwt)).toBe(false) // sem JWT
     expect(java(noJwt, 'bpm/BpmService.java')).toBeTruthy() // as demais automações seguem
-    expect(noJwt.get('backend/README.md')).toContain('Aguardar aprovação precisa de JWT ligado')
+    expect(noJwt.get('backend/README.md')).toContain('precisa de JWT ligado')
   })
 
   it('e-mail para usuários e grupos do sistema: com login a tabela de usuários vai no app (mesmo sem aprovações); sem login, não', async () => {
@@ -196,11 +202,25 @@ describe('app Java exportado: automações (BPM)', () => {
     const j = JSON.parse(sem.get('backend/src/main/resources/bpm/approvals.json')!)
     expect(j.approvals).toBe(false)
     expect(j.auth).toMatchObject({ db_table_name: 'usuarios', db_email_column: 'email' })
-    expect(java(sem, 'bpm/BpmService.java')).toContain('if (recipientsOn) p.recipients')
+    expect(java(sem, 'bpm/BpmService.java')).toContain('p.recipients = new BpmPorts.Recipients()')
     expect(sem.has('backend/src/main/java/com/vendas/bpm/BpmApprovalController.java')).toBe(false)
     const com = JSON.parse((await gen(FLOWS_APPROVAL, { accessAdmin: true }, true)).get('backend/src/main/resources/bpm/approvals.json')!)
     expect(com.approvals).toBe(true)
     expect((await gen(FLOWS, {}, false)).has('backend/src/main/resources/bpm/approvals.json')).toBe(false)
+  })
+
+  it('ação Download: com login liga a porta, a pasta da Central (EXPORT_DIR) e o volume compartilhado; sem login ou sem a ação, nada disso', async () => {
+    const com = await gen(FLOWS_DOWNLOAD, { generateEnvExample: true }, true)
+    expect(JSON.parse(com.get('backend/src/main/resources/bpm/approvals.json')!).downloads).toBe(true)
+    expect(com.get('backend/src/main/resources/application.properties')).toContain('app.bpm.export-dir=${EXPORT_DIR:}')
+    expect(com.get('backend/.env.example') || '').toContain('EXPORT_DIR=')
+    expect(java(com, 'bpm/BpmService.java')).toContain('p.downloads = this::deliverDownload')
+    const compose = [...com.entries()].filter(([k]) => /docker-compose/.test(k)).map(([, v]) => v).join('\n')
+    if (compose) expect(compose).toContain('EXPORT_DIR: /data/exports')
+    const semLogin = await gen(FLOWS_DOWNLOAD, {}, false)
+    expect(semLogin.has('backend/src/main/resources/bpm/approvals.json')).toBe(false)
+    const semAcao = await gen(FLOWS, {}, true)
+    expect(JSON.parse(semAcao.get('backend/src/main/resources/bpm/approvals.json')!).downloads).toBe(false)
   })
 
   it('o app Node continua sem os arquivos Java e o app Java sem os do Node', async () => {
@@ -604,6 +624,21 @@ describe.skipIf(!jdk || !mvn)('app Java exportado: o backend com automações (M
       }
     }, 600000)
   }
+
+  it('com ação Download: compila (PostgreSQL e Oracle)', async () => {
+    for (const db of ['postgres', 'oracle'] as const) {
+      const files = await gen(FLOWS_DOWNLOAD, db === 'oracle' ? { dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/s' } : {}, true)
+      const dir = mkdtempSync(join(tmpdir(), 'mb-java-dl-'))
+      try {
+        writeProject(files, dir)
+        const r = maven(dir, ['compile', '-DskipTests'])
+        expect(r.out.split(/\r?\n/).filter(l => /ERROR|error:/.test(l)).join('\n'), db + ': saída do Maven').toBe('')
+        expect(r.status).toBe(0)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }, 1200000)
 
   it('com aprovações: compila (PostgreSQL e Oracle) e a API confere o JWT, valida as entradas e responde (Spring sem banco)', async () => {
     for (const db of ['postgres', 'oracle'] as const) {

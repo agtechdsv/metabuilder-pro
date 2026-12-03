@@ -95,6 +95,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
     generateJavaAccess(ast, files, basePkg, groupId)
     if (ast.jwtEnabled) files.set(`${basePkg}/security/JwtFilter.java`, jwtFilterWithUser(groupId))
   }
+  // .env.example antes das automações: elas acrescentam as próprias variáveis (SMTP, EXPORT_DIR...)
+  if (ast.generateEnvExample) files.set('backend/.env.example', generateEnvExample(ast, jwtSecret))
   // automações (BPM): motor em Java, ligação ao Spring, retrato dos fluxos e ganchos nos controladores
   generateJavaBpm(ast, files, basePkg, groupId)
   if (ast.generateMigrations) generateMigrationFiles(ast, files)
@@ -104,7 +106,6 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
   if ((ast.generateServiceTests || ast.generateControllerTests) && javaNeedsAccess(ast)) generateJavaAccessTests(ast, files, groupId)
   if (ast.generateDockerfile) files.set('backend/Dockerfile', generateBackendDockerfile(ast))
   if (ast.generateDockerCompose) files.set('docker-compose.yml', generateDockerCompose(ast))
-  if (ast.generateEnvExample) files.set('backend/.env.example', generateEnvExample(ast, jwtSecret))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { AppAST } from '../ast'
 import { approvalsEnabledFor } from '../layers/approvals'
+import { downloadsEnabledFor } from '../layers/downloads'
 
 /** Parágrafo do guia (DEPLOY.md) quando o app leva fluxos com "Aguardar aprovação". */
 const APPROVALS_DEPLOY_NOTE = `- **Aprovações ("Aguardar aprovação"):** o app tem a tela **Minhas tarefas** (no menu, com a quantidade de pendentes) e o botão **Histórico de aprovações** nos registros das tabelas com fluxo de aprovação. Quem aprova é a pessoa **logada no app** (sessão assinada). **Aprovar por perfil exige a opção Gestão de acesso na exportação** (é ela que diz quem é de cada perfil); sem ela, só valem usuários específicos. As tarefas ficam nas tabelas \`mb_approval_tasks\` e \`mb_approval_history\` do banco do app (criadas sozinhas na primeira aprovação, se o usuário do banco puder criar tabelas; senão, \`npm run db:setup\` ou \`db/automacoes.sql\`, com UPDATE concedido). Os lembretes de prazo saem pelo SMTP da empresa, pelo mesmo agendador dos fluxos agendados (\`BPM_SCHEDULER\` não pode estar \`off\` em todas as instâncias). "Usuários e perfis do sistema" como destinatários do e-mail de aprovação são resolvidos pelas tabelas de usuários e grupos do app.
@@ -317,7 +318,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: \${SPRING_DATASOURCE_PASSWORD:?defina SPRING_DATASOURCE_PASSWORD no .env}
       JWT_SECRET: \${JWT_SECRET:?defina JWT_SECRET no .env}
       APP_CORS_ALLOWED_ORIGINS: https://\${DOMAIN:-localhost}
-    expose:
+${downloadsEnabledFor(ast) ? '      # ação Download das automações: a mesma pasta de exportações do frontend (a Central de Downloads lê dela)\n      EXPORT_DIR: /data/exports\n    volumes:\n      - exports:/data/exports\n' : ''}    expose:
       - "${port}"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${port}/api-docs > /dev/null || exit 1"]

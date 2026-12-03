@@ -2,6 +2,7 @@ import type { AppAST, ModelNode } from '../ast'
 import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../layers/bpm'
+import { downloadsEnabledFor } from '../layers/downloads'
 import { approvalsEnabledFor, approvalAuthConfig, approvalTableDdl, generateApprovalsScreens, patchApprovalsSidebar, patchApprovalsRecordHistory, patchApprovalsRecordLock } from '../layers/approvals'
 
 /**
@@ -63,7 +64,7 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
   // aprovações: quem são os usuários e os grupos (gestão de acesso do app) para achar os aprovadores e os e-mails
   // o mesmo arquivo serve ao e-mail "usuários e grupos do sistema": sai também sem aprovações, desde que o app tenha tabela de usuários
   const authCfg = approvalAuthConfig(ast)
-  if (approvals || authCfg) files.set('backend/src/main/resources/bpm/approvals.json', JSON.stringify({ approvals, auth: authCfg || {} }, null, 2))
+  if (approvals || authCfg) files.set('backend/src/main/resources/bpm/approvals.json', JSON.stringify({ approvals, downloads: downloadsEnabledFor(ast), auth: authCfg || {} }, null, 2))
 
   // script das tabelas de apoio (o app as cria sozinho na primeira execução, se o usuário do banco puder criar tabelas)
   files.set('db/automacoes.sql', javaBpmSetupSql(dialect, approvals))
@@ -98,6 +99,8 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       'app.bpm.runs-retention-days=${BPM_RUNS_RETENTION_DAYS:30}',
       '# Modo detalhado do log (dados dos registros são dados pessoais): só para investigação',
       'app.bpm.verbose=${BPM_VERBOSE:false}',
+      '# Ação Download: pasta da Central de Downloads (a MESMA do frontend, EXPORT_DIR; com backend e frontend em máquinas ou containers diferentes, use uma pasta compartilhada)',
+      'app.bpm.export-dir=${EXPORT_DIR:}',
       '',
     ].join('\n'))
   }
@@ -126,6 +129,8 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       'BPM_ERROR_EMAIL=',
       '# Agendamentos: on (padrão) ou off',
       'BPM_SCHEDULER=on', 'BPM_TIMEZONE=America/Sao_Paulo', 'BPM_RUNS_RETENTION_DAYS=30',
+      '# Ação Download: pasta da Central de Downloads (a mesma EXPORT_DIR do frontend; vazio = Downloads/MetaBuilderExports do usuário que roda o backend)',
+      'EXPORT_DIR=',
       '',
     ].join('\n'))
   }
@@ -151,9 +156,9 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
       ...(approvals
         ? [
           '- **Aprovações ("Aguardar aprovação"):** tarefas nas tabelas `mb_approval_tasks` e `mb_approval_history` (criadas sozinhas na primeira aprovação, se o usuário do banco puder criar tabelas; senão, `db/automacoes.sql`, com UPDATE concedido). A API fica em `/api/bpm/approvals/*` e quem decide vem do JWT que o frontend assina com a sessão (e-mail, nome e grupos). **Aprovar por perfil exige a opção Gestão de acesso na exportação** (é ela que diz quem é de cada perfil); sem ela só valem usuários específicos. Os lembretes de prazo saem pelo SMTP da empresa, pelo mesmo agendador (`BPM_SCHEDULER` não pode estar `off` em todas as instâncias). A tela Minhas tarefas fica no frontend.',
-          '- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** planilha (xlsx), CSV, PDF, JSON e OFX do resultado. **Ainda não existe no app Java:** Download (o fluxo para nesse passo, com aviso na execução).',
+          '- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** planilha (xlsx), CSV, PDF, JSON e OFX do resultado. **Download:** guarda o arquivo do resultado (xlsx, csv, pdf, json ou ofx) na Central de Downloads do app, só para os usuários e grupos escolhidos (precisa de login; a pasta é `EXPORT_DIR`, a mesma do frontend).',
         ]
-        : ['- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** planilha (xlsx), CSV, PDF, JSON e OFX do resultado. **Ainda não existem no app Java:** Download e Aguardar aprovação (o fluxo para nesses passos, com aviso na execução). Aguardar aprovação precisa de JWT ligado.']),
+        : ['- **Consultar dados:** lê o banco (só leitura) e guarda o resultado na execução: `{{nome.tabela}}` e `{{nome.total}}` valem no e-mail e nas condições. **Anexo no e-mail:** planilha (xlsx), CSV, PDF, JSON e OFX do resultado. **Download:** guarda o arquivo do resultado na Central de Downloads (precisa de login; a pasta é `EXPORT_DIR`, a mesma do frontend). **Ainda não existe no app Java:** Aguardar aprovação (o fluxo para nesse passo, com aviso na execução; precisa de JWT ligado).']),
       '',
     ].join('\n'))
   }
