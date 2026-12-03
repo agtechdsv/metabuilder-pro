@@ -62,7 +62,13 @@ Pré-requisito: `npm run build` limpo (feito) e, para a IDE, `npm run tauri dev`
 29. **H2** Exportar com a opção **ligada** (Flyway) e subir contra um banco **que já tem as tabelas**: o app sobe, cria `flyway_schema_history` e **não** roda o `V1__init.sql` (baseline). Contra um banco **vazio**: o V1 cria as tabelas.
 30. **H3** Criar um `V2__teste.sql` simples, subir de novo (roda uma vez) e depois editar o V1 já aplicado: o app deve recusar subir por checksum, como o README avisa. Conferir também `SPRING_FLYWAY_ENABLED=false` (sobe sem o Flyway).
 
-## I. Já codado antes e ainda sem teste seu (resumo)
+## I. Versões do backend Java (03/12/2026)
+Subiram: Spring Boot 3.3.0 → **3.5.16**, jjwt 0.11.5 → **0.13.0** (API nova: `subject()`, `signWith(chave, Jwts.SIG.HS256)`, `Jwts.parser().verifyWith()`) e springdoc 2.5.0 → **2.8.17**. O Maven compilou o backend gerado e os testes com token JWT passaram; falta ver rodando de verdade.
+31. **I1** Exportar um app Java **com JWT** e subir contra o banco: entrar pelo frontend (login) e navegar. O token que o frontend assina (HS256, mesmo segredo) deve ser aceito pelo backend; um token adulterado ou expirado deve dar 401.
+32. **I2** Com `SWAGGER_ENABLED=true`: abrir `/swagger-ui.html` e `/api-docs` (springdoc 2.8) e conferir que listam a API. Sem a variável, ficam desligados.
+33. **I3** Subir o backend Java de um projeto com **Flyway ligado** (Spring Boot 3.5 traz o Flyway 11): conferir que o módulo do seu banco (PostgreSQL ou Oracle) é reconhecido, sem "Unsupported Database".
+
+## J. Já codado antes e ainda sem teste seu (resumo)
 - Filtros Autocomplete e "pesquisar ao alterar" na **Timeline** exportada.
 - Java: coluna obrigatória vira **400 com a lista** do que falta; gravação em transação no serviço.
 - IDE encerra `java.exe` órfão ao fechar.

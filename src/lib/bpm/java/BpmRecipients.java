@@ -54,7 +54,7 @@ final class BpmRecipients {
 
         JsonNode sel = data == null ? null : data.get("emailGroupsUsers");
         if (sel == null || !sel.isObject()) return new ArrayList<>();
-        java.util.Iterator<Map.Entry<String, JsonNode>> it = sel.fields();
+        java.util.Iterator<Map.Entry<String, JsonNode>> it = sel.properties().iterator();
         while (it.hasNext()) {
             Map.Entry<String, JsonNode> e = it.next();
             String groupName = e.getKey();

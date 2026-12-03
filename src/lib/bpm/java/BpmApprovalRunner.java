@@ -228,7 +228,7 @@ public class BpmApprovalRunner {
     static List<String> run(JsonNode fx, JsonNode sc) throws Exception {
         Db db = new Db(sc.get("dialect").asText());
         if (sc.has("tables")) {
-            java.util.Iterator<Map.Entry<String, JsonNode>> ti = sc.get("tables").fields();
+            java.util.Iterator<Map.Entry<String, JsonNode>> ti = sc.get("tables").properties().iterator();
             while (ti.hasNext()) {
                 Map.Entry<String, JsonNode> te = ti.next();
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -356,7 +356,7 @@ public class BpmApprovalRunner {
             else if (ex.has("result") && !subset(ex.get("result"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": resultado esperado " + ex.get("result") + " e veio " + result);
             if (ex.has("sync") && !subset(ex.get("sync"), result == null ? NullNode.getInstance() : result)) failures.add(label + ": sync esperado " + ex.get("sync") + " e veio " + result);
             if (ex.has("tableRows")) {
-                Iterator<Map.Entry<String, JsonNode>> tr = ex.get("tableRows").fields();
+                Iterator<Map.Entry<String, JsonNode>> tr = ex.get("tableRows").properties().iterator();
                 while (tr.hasNext()) {
                     Map.Entry<String, JsonNode> e = tr.next();
                     JsonNode got = M.valueToTree(db.tables.getOrDefault(e.getKey(), new ArrayList<>()));
@@ -389,7 +389,7 @@ public class BpmApprovalRunner {
                 JsonNode want = ex.get("tasks");
                 if (db.tasks.size() != want.size()) failures.add(label + ": " + db.tasks.size() + " tarefa(s) em vez de " + want.size());
                 else for (int ti = 0; ti < want.size(); ti++) {
-                    Iterator<Map.Entry<String, JsonNode>> it = want.get(ti).fields();
+                    Iterator<Map.Entry<String, JsonNode>> it = want.get(ti).properties().iterator();
                     while (it.hasNext()) {
                         Map.Entry<String, JsonNode> e = it.next();
                         Object got = db.tasks.get(ti).get(e.getKey());

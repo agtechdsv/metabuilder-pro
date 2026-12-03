@@ -296,7 +296,6 @@ class BpmFlowTest {
 const JUNIT_APPROVALS = `package com.vendas;
 
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -336,9 +335,9 @@ class BpmApprovalTest {
     JdbcTemplate jdbc;
 
     private String token(String email, String... groups) {
-        var b = Jwts.builder().setSubject(email == null ? "mb-frontend" : email);
+        var b = Jwts.builder().subject(email == null ? "mb-frontend" : email);
         if (email != null) b.claim("email", email).claim("name", "Gil").claim("groups", List.of(groups));
-        return "Bearer " + b.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256).compact();
+        return "Bearer " + b.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), Jwts.SIG.HS256).compact();
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder call(String path, String auth, String json) {
@@ -584,17 +583,13 @@ function findMvn(): string | null {
 }
 const mvn = findMvn()
 
-/** Grava o backend gerado numa pasta de teste. O cache offline desta máquina só tem o starter de e-mail na versão 3.3.2: no teste, as mesmas
- *  bibliotecas entram com as versões que existem (o pom entregue ao cliente continua com o starter, que o Maven baixa normalmente). */
+/** Grava o backend gerado numa pasta de teste. O Maven roda offline (-o) com o cache ~/.m2; para baixar versões novas, rode uma vez com MB_MVN_ONLINE=1. */
 function writeProject(files: Map<string, string>, dir: string, extra: Record<string, string> = {}) {
   for (const [p, c] of files) {
     if (!p.startsWith('backend/')) continue
     const target = join(dir, p.slice('backend/'.length))
     mkdirSync(dirname(target), { recursive: true })
-    const text = p === 'backend/pom.xml'
-      ? c.replace('<artifactId>spring-boot-starter-mail</artifactId>\n    </dependency>', '<artifactId>spring-context-support</artifactId>\n      <version>6.1.11</version>\n    </dependency>\n    <dependency>\n      <groupId>org.eclipse.angus</groupId>\n      <artifactId>angus-mail</artifactId>\n      <version>2.0.1</version>\n    </dependency>\n    <dependency>\n      <groupId>jakarta.mail</groupId>\n      <artifactId>jakarta.mail-api</artifactId>\n      <version>2.1.1</version>\n    </dependency>')
-          .replace('<groupId>org.springframework.boot</groupId>\n      <artifactId>spring-context-support', '<groupId>org.springframework</groupId>\n      <artifactId>spring-context-support')
-      : c
+    const text = c
     writeFileSync(target, text, 'utf8')
   }
   for (const [p, c] of Object.entries(extra)) {
@@ -605,7 +600,7 @@ function writeProject(files: Map<string, string>, dir: string, extra: Record<str
 }
 
 function maven(dir: string, args: string[]) {
-  const run = spawnSync(mvn!, ['-o', '-q', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, JAVA_HOME: jdk }, shell: process.platform === 'win32' })
+  const run = spawnSync(mvn!, [...(process.env.MB_MVN_ONLINE ? [] : ['-o']), '-q', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, JAVA_HOME: jdk }, shell: process.platform === 'win32' })
   return { out: (run.stdout || '') + (run.stderr || ''), status: run.status }
 }
 

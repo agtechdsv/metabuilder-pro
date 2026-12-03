@@ -1467,7 +1467,7 @@ public class BpmEngine {
         try {
             if (headersStr != null && !headersStr.trim().isEmpty()) {
                 JsonNode h = mapper.readTree(headersStr);
-                if (h.isObject()) h.fields().forEachRemaining(e -> headers.put(e.getKey(), e.getValue().asText()));
+                if (h.isObject()) h.properties().forEach(e -> headers.put(e.getKey(), e.getValue().asText()));
             }
         } catch (Exception e) {
             warn("[BPM] Falha ao fazer parse do Webhook Headers (JSON inválido). Usando vazio.");
@@ -2176,7 +2176,7 @@ public class BpmEngine {
         Set<String> groups = new java.util.LinkedHashSet<>();
         JsonNode sel = data == null ? null : data.get("emailGroupsUsers");
         if (sel != null && sel.isObject()) {
-            sel.fields().forEachRemaining(e -> {
+            sel.properties().forEach(e -> {
                 if (e.getValue().isArray()) {
                     for (JsonNode u : e.getValue()) if (!u.isNull() && !u.asText().isEmpty()) users.add(u.asText());
                 } else if (e.getValue().isTextual() && "all".equals(e.getValue().asText()) && !e.getKey().isEmpty()) {

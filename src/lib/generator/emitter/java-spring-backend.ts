@@ -348,18 +348,18 @@ function generatePomXml(ast: AppAST): string {
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-api</artifactId>
-      <version>0.11.5</version>
+      <version>0.13.0</version>
     </dependency>
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-impl</artifactId>
-      <version>0.11.5</version>
+      <version>0.13.0</version>
       <scope>runtime</scope>
     </dependency>
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-jackson</artifactId>
-      <version>0.11.5</version>
+      <version>0.13.0</version>
       <scope>runtime</scope>
     </dependency>` : ''
 
@@ -397,7 +397,7 @@ function generatePomXml(ast: AppAST): string {
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.3.0</version>
+    <version>3.5.16</version>
     <relativePath/>
   </parent>
 
@@ -427,7 +427,7 @@ function generatePomXml(ast: AppAST): string {
 ${ast.generateOpenApi === false ? '' : `    <dependency>
       <groupId>org.springdoc</groupId>
       <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-      <version>2.5.0</version>
+      <version>2.8.17</version>
     </dependency>
 `}    <dependency>
       <groupId>org.projectlombok</groupId>
@@ -1611,7 +1611,7 @@ Execute a suíte de testes com o Maven Wrapper:
 
 <p align="center">
   <img src="https://img.shields.io/badge/Java-${javaVersion}%20LTS-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java ${javaVersion}" />
-  <img src="https://img.shields.io/badge/Spring%20Boot-3.3.0-6DB33F?style=for-the-badge&logo=springboot&logoColor=white" alt="Spring Boot 3" />
+  <img src="https://img.shields.io/badge/Spring%20Boot-3.5.16-6DB33F?style=for-the-badge&logo=springboot&logoColor=white" alt="Spring Boot 3" />
   <img src="https://img.shields.io/badge/Database-${dbStackUpper}-336791?style=for-the-badge&logo=database&logoColor=white" alt="Database ${dbStackUpper}" />
   <img src="https://img.shields.io/badge/Swagger-OpenAPI%203.0-85EA2D?style=for-the-badge&logo=swagger&logoColor=black" alt="Swagger OpenAPI" />${jwtBadges}${migrationBadge}${dockerBadge}
 </p>
@@ -2067,13 +2067,12 @@ public class SecurityConfig {
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
-import java.security.Key;
 import java.util.Date;
 
 @Component
@@ -2085,7 +2084,7 @@ public class JwtUtil {
     @Value("\${jwt.expiration-ms:86400000}")
     private long expirationMs;
 
-    private Key getSigningKey() {
+    private SecretKey getSigningKey() {
         byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
         // chave curta enfraquece a assinatura: recusa subir em vez de completar com zeros
         if (keyBytes.length < 32) {
@@ -2096,10 +2095,10 @@ public class JwtUtil {
 
     public String generateToken(String subject) {
         return Jwts.builder()
-                .setSubject(subject)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + expirationMs))
-                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .subject(subject)
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + expirationMs))
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -2108,11 +2107,11 @@ public class JwtUtil {
     }
 
     public Claims extractClaims(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(getSigningKey())
+        return Jwts.parser()
+                .verifyWith(getSigningKey())
                 .build()
-                .parseClaimsJws(token)
-                .getBody();
+                .parseSignedClaims(token)
+                .getPayload();
     }
 
     public boolean validateToken(String token) {

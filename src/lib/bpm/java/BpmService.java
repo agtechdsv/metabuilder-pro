@@ -131,7 +131,7 @@ public class BpmService {
     private void loadSnapshot() {
         try (InputStream in = new ClassPathResource("bpm/workflows.json").getInputStream()) {
             JsonNode root = mapper.readTree(in);
-            root.path("models").fields().forEachRemaining(e -> models.put(e.getKey(), e.getValue().asText()));
+            root.path("models").properties().forEach(e -> models.put(e.getKey(), e.getValue().asText()));
             for (JsonNode w : root.path("workflows")) flows.add(new BpmEngine.Flow(w.path("id").asText(), w.path("name").asText(), w.path("flow_data")));
         } catch (Exception e) {
             log.error("[BPM] Não foi possível ler bpm/workflows.json: {}", e.getMessage());
@@ -144,7 +144,7 @@ public class BpmService {
                 approvalsOn = root.path("approvals").asBoolean(true);
                 recipientsOn = true;
                 downloadsOn = root.path("downloads").asBoolean(false);
-                root.path("auth").fields().forEachRemaining(e -> approvalAuth.put(e.getKey(), e.getValue().isBoolean() ? (Object) e.getValue().asBoolean() : e.getValue().asText()));
+                root.path("auth").properties().forEach(e -> approvalAuth.put(e.getKey(), e.getValue().isBoolean() ? (Object) e.getValue().asBoolean() : e.getValue().asText()));
             } catch (Exception e) {
                 log.error("[BPM] Não foi possível ler bpm/approvals.json: {}", e.getMessage());
             }

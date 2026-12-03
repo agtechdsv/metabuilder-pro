@@ -163,7 +163,7 @@ ${pkCases}
                         // troca a referência do pai pelo id gerado; pai retido para aprovação: o dependente não é gravado
                         ObjectNode data = mapper.createObjectNode();
                         boolean skip = false;
-                        Iterator<Map.Entry<String, JsonNode>> it = raw.fields();
+                        Iterator<Map.Entry<String, JsonNode>> it = raw.properties().iterator();
                         while (it.hasNext()) {
                             Map.Entry<String, JsonNode> en = it.next();
                             JsonNode r = resolve(en.getValue(), ids, held);

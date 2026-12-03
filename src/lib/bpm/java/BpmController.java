@@ -100,7 +100,7 @@ public class BpmController {
                 JsonNode json = mapper.readTree(raw);
                 if (json.isObject()) {
                     Map<String, Object> flat = new LinkedHashMap<>();
-                    json.fields().forEachRemaining(e -> flat.put(e.getKey(), e.getValue()));
+                    json.properties().forEach(e -> flat.put(e.getKey(), e.getValue()));
                     toFlowData(flat, data);
                 }
             } catch (Exception e) {
