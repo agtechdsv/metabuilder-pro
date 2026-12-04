@@ -24,6 +24,8 @@ export interface DocumentSaveResult {
   error?: string
   /** o Agente não conhece o comando (versão antiga): nada foi gravado, use o caminho antigo */
   unsupported?: boolean
+  /** o documento ficou retido para aprovação: nada foi gravado ainda */
+  held?: boolean
   /** código estável do erro do banco (ex.: not_null) e seus parâmetros: a tela traduz no idioma do usuário */
   errorCode?: string
   errorParams?: { field?: string; max?: number }
@@ -91,7 +93,12 @@ export function sendDocumentSave({ channel, project, ops, schemaName, tableName,
           ...(typeof p.errorCode === 'string' ? { errorCode: p.errorCode, errorParams: p.errorParams || {} } : {}),
         })
       }
-      else done({ success: true, results: Array.isArray(p.data) ? p.data : [] })
+      else {
+        const results = Array.isArray(p.data) ? p.data : []
+        // "Só gravar após aprovar": o Agente guardou o documento na tarefa e NÃO gravou nada (a linha de retorno traz a marca no lugar do registro)
+        const heldMark = results.find((r: any) => r && typeof r === 'object' && (r._bpmHeld || r.row?._bpmHeld))
+        done(heldMark ? { success: true, held: true, results: [] } : { success: true, results })
+      }
     }
 
     const cleanup = () => {

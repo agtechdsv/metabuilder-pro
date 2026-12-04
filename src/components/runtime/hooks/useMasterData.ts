@@ -617,6 +617,7 @@ export function useMasterData({
       // Mestre com detalhes: monta as operações e manda ao Agente de uma vez (tudo ou nada). Sem detalhes, ou com Agente antigo
       // ("Ação não suportada", que não grava nada), segue o caminho de sempre: mestre e depois cada detalhe.
       let documentSaved = false
+      let documentHeld = false
       let documentMasterRow: any = null
       const hasDetails = Array.isArray(formData._details) && formData._details.length > 0
       const tunnelReadyForDocument = Boolean(project?.id && tunnelChannel && isTunnelReady)
@@ -649,6 +650,7 @@ export function useMasterData({
             return
           } else {
             documentSaved = true
+            documentHeld = Boolean(doc.held)
             documentMasterRow = (doc.results || []).find((r) => r.ref === 'm0')?.row || null
             docOps = null
           }
@@ -685,12 +687,16 @@ export function useMasterData({
 
       // Aviso logo depois de gravar: reler os itens do banco (abaixo) leva 1 a 2 segundos pelo túnel e a mensagem não deve esperar por isso
       invalidateRelOptions(project.id, modelName)
-      toast(
-        drawerMode === 'create'
-          ? t('runtime.create_success', 'Registro criado com sucesso!')
-          : t('runtime.update_success', 'Registro atualizado com sucesso!'),
-        'success'
-      )
+      // Retido para aprovação (nada foi gravado): o aviso "Enviado para aprovação" já saiu; não diga que o registro foi criado
+      const heldForApproval = documentHeld || Boolean(saveResult.data?.[0]?._bpmHeld)
+      if (!heldForApproval) {
+        toast(
+          drawerMode === 'create'
+            ? t('runtime.create_success', 'Registro criado com sucesso!')
+            : t('runtime.update_success', 'Registro atualizado com sucesso!'),
+          'success'
+        )
+      }
 
       const isEmbedded = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embedded') === 'true'
 
@@ -702,6 +708,12 @@ export function useMasterData({
           payload: formData,
           updatedRecord: { ...formData, id: selectedRow?.id || formData?.id },
         }, '*')
+      } else if (heldForApproval && action === 'insert') {
+        // não há registro para reabrir: volta ao formulário em branco (ler os itens com chave vazia deixava a aba Itens zerada com o resto preenchido)
+        setSelectedRow(null)
+        setDrawerMode('create')
+        setIsPageVisible(true)
+        setRefreshKey(prev => prev + 1)
       } else if (isCadastroOnly) {
         if (action === 'insert') {
           setSelectedRow(null)

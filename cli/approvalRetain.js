@@ -65,7 +65,7 @@ module.exports = function approvalRetain(deps) {
    * Nó de aprovação no modo "reter", dentro de um fluxo "Antes de criar/editar/excluir". Devolve { held: { taskId }, message } ou { block }
    * (configuração inválida ou ambiente sem como gravar depois: falha FECHADA, a alteração não é salva em vez de passar sem a aprovação).
    */
-  async function request(core, node, table, data, actionType) {
+  async function request(core, node, table, data, actionType, primaryId = null) {
     const d = (node && node.data) || {}
     const fail = (why) => ({ block: `Aprovação mal configurada: ${why}. A alteração não foi salva.` })
     if (!core.approvalsEnabled()) return fail('este ambiente não tem aprovações')
@@ -77,6 +77,15 @@ module.exports = function approvalRetain(deps) {
     const pk = action === 'create' ? null : pkOfRow(data)
     if (action !== 'create' && pk === null) return fail('o registro não tem chave')
 
+    // 2º fluxo (ou seguinte) que também pede aprovação para a MESMA gravação: não guarda a proposta (ela fica na tarefa principal), só espera a decisão
+    if (primaryId) {
+      const made2 = await core.requestApproval(node, table, data, {
+        mode: 'hold', action, primary: String(primaryId), lockEdits: d.approvalLockEdits !== false,
+        conflictPolicy: d.approvalConflictPolicy === 'notify' ? 'notify' : 'cancel', conflictScope: d.approvalConflictScope === 'any' ? 'any' : 'proposal',
+      })
+      if (!made2) return fail('não foi possível pedir a aprovação')
+      return { held: { taskId: made2.taskId }, message: has(d.approvalHoldMessage) ? String(d.approvalHoldMessage) : 'Enviado para aprovação. A alteração só será gravada depois da aprovação.' }
+    }
     const proposal = stripInternal(data)
     if (Buffer.byteLength(JSON.stringify(proposal)) > MAX_BYTES) return fail('a alteração é grande demais para ficar retida')
     let baseline = null
@@ -174,8 +183,13 @@ module.exports = function approvalRetain(deps) {
    * quantos itens a proposta leva. Devolve null se a tarefa não é do modo "reter".
    */
   async function detailOf(core, task) {
-    const ctx = parseJson(task.ctx, {})
+    let ctx = parseJson(task.ctx, {})
     if (ctx.mode !== 'hold') return null
+    // aprovação "secundária" (outro fluxo pediu para a mesma gravação): mostra a proposta da tarefa principal
+    if (ctx.primary) {
+      const g = await groupOf(core, task, ctx)
+      if (g) { task = { ...g.primary.t, status: task.status }; ctx = g.primary.ctx }
+    }
     const proposal = ctx.proposal || {}
     let current = null
     if (ctx.action !== 'create' && task.record_pk !== null && task.record_pk !== undefined && task.status === 'pending') {
@@ -202,6 +216,57 @@ module.exports = function approvalRetain(deps) {
     }
   }
 
+  /**
+   * Vários fluxos "Antes de..." pedindo aprovação para a MESMA gravação: a primeira tarefa é a principal (guarda a proposta e as operações) e as demais
+   * apontam para ela (ctx.primary); a principal lista as outras (ctx.peers). Devolve { primary: { t, ctx }, all: [{ t, ctx }] } ou null (tarefa sozinha).
+   */
+  async function groupOf(core, task, ctx) {
+    const primaryId = ctx.primary || ((Array.isArray(ctx.peers) && ctx.peers.length) ? task.id : null)
+    if (!primaryId) return null
+    const load = async (id) => {
+      if (String(id) === String(task.id)) return { t: task, ctx }
+      const rows = await core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${core.ph(1)}`, [String(id)])
+      if (!rows.length) return null
+      const t = await core.normRow(rows[0])
+      return { t, ctx: parseJson(t.ctx, {}) }
+    }
+    const primary = await load(primaryId)
+    if (!primary) return null
+    const all = [primary]
+    for (const id of Array.isArray(primary.ctx.peers) ? primary.ctx.peers : []) { const x = await load(id); if (x) all.push(x) }
+    return { primary, all }
+  }
+
+  /** Guarda na tarefa principal a lista das secundárias (depois que o pedido terminou de passar por todos os fluxos). */
+  async function linkGroup(core, primaryId, peerIds) {
+    if (!primaryId || !peerIds.length) return
+    const rows = await core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${core.ph(1)}`, [String(primaryId)])
+    if (!rows.length) return
+    const t = await core.normRow(rows[0])
+    const ctx = parseJson(t.ctx, {})
+    await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [JSON.stringify({ ...ctx, peers: peerIds.map(String) }), t.id])
+  }
+
+  /** Cancela as tarefas pendentes dadas (rejeição de uma delas, cancelamento do pedido ou bloqueio por outro fluxo). Não avisa ninguém. */
+  async function cancelTasks(core, tasks, actor, text) {
+    for (const t of tasks) {
+      if (!t || t.status !== 'pending') continue
+      await core.executeQuery(
+        `UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = ${core.ph(1)}, decided_by_name = ${core.ph(2)}, decided_at = ${core.ph(3)}, decision_comment = ${core.ph(4)} WHERE id = ${core.ph(5)} AND status = 'pending'`,
+        [actor ? actor.id : null, actor ? (actor.name || actor.email || null) : null, new Date().toISOString(), String(text).slice(0, 1000), t.id],
+      )
+      await core.addApprovalHistory(t, 'cancelled', actor, text)
+    }
+  }
+
+  /** Bloqueio (ou erro) de outro fluxo depois que alguns já tinham pedido aprovação: ninguém vai gravar, então as tarefas criadas não valem. */
+  async function discardIds(core, ids) {
+    for (const id of ids) {
+      const rows = await core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${core.ph(1)}`, [String(id)])
+      if (rows.length) await cancelTasks(core, [await core.normRow(rows[0])], null, 'Pedido bloqueado por outro fluxo: nada foi retido.')
+    }
+  }
+
   /** Aviso (e-mail) a quem pediu. Falha no envio não desfaz nada. */
   async function notifyRequester(core, task, subject, text) {
     try {
@@ -223,7 +288,7 @@ module.exports = function approvalRetain(deps) {
    *  - { needsConfirm, conflict }: política "avisar o gerente" e ainda sem confirmação (a tarefa continua pendente);
    *  - { cancelled, warning }: política "cancelar": a tarefa foi cancelada, nada foi gravado e quem pediu foi avisado.
    */
-  async function resolveConflict(core, task, ctx, actor, confirmConflict) {
+  async function resolveConflict(core, task, ctx, actor, confirmConflict, alsoCancel = []) {
     const conflict = await conflictOf(core, task, ctx)
     if (!conflict) return null
     if (ctx.conflictPolicy === 'notify' && !conflict.missing) {
@@ -231,11 +296,8 @@ module.exports = function approvalRetain(deps) {
       return { needsConfirm: true, conflict }
     }
     const warning = `Tarefa cancelada: ${conflictText(conflict)}. A alteração não foi gravada.`
-    await core.executeQuery(
-      `UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = ${core.ph(1)}, decided_by_name = ${core.ph(2)}, decided_at = ${core.ph(3)}, decision_comment = ${core.ph(4)} WHERE id = ${core.ph(5)} AND status = 'pending'`,
-      [actor.id, actor.name || actor.email || null, new Date().toISOString(), warning.slice(0, 1000), task.id],
-    )
-    await core.addApprovalHistory(task, 'cancelled', actor, warning)
+    // a tarefa principal já pode estar aprovada (a decisão que chegou agora é de uma secundária): só cancela as que ainda estão pendentes
+    await cancelTasks(core, [task, ...alsoCancel.filter((x) => x.id !== task.id)], actor, warning)
     await notifyRequester(core, task, `Aprovação cancelada: ${task.title}`, `${warning} Faça o pedido de novo se ainda for necessário.`)
     return { cancelled: true, warning }
   }
@@ -279,5 +341,5 @@ module.exports = function approvalRetain(deps) {
     }
   }
 
-  return { request, interceptWrite, attachOps, conflictOf, resolveConflict, apply, emitEvents, notifyRequester, detailOf, plainOps, scalars }
+  return { groupOf, linkGroup, cancelTasks, discardIds, request, interceptWrite, attachOps, conflictOf, resolveConflict, apply, emitEvents, notifyRequester, detailOf, plainOps, scalars }
 }

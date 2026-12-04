@@ -117,6 +117,12 @@ public class BpmEngine {
     protected final ThreadLocal<RunCtx> runCtx = new ThreadLocal<>();
     protected final ThreadLocal<Actor> actorCtx = new ThreadLocal<>();
     protected final ThreadLocal<Map<String, Object>> oldRowCtx = new ThreadLocal<>();
+    /** Uma gravação, vários fluxos "Antes de..." que retêm: a 1ª tarefa guarda a proposta (primary) e as outras esperam só a decisão (peers). */
+    static final class HoldGroup {
+        String primary;
+        final List<String> peers = new ArrayList<>();
+    }
+    protected final ThreadLocal<HoldGroup> holdGroupCtx = new ThreadLocal<>();
     /** Dentro de runSkipBefore: nenhum "Antes de..." roda (o documento, com os itens, que o aprovador já decidiu). */
     protected final ThreadLocal<Boolean> skipBeforeCtx = new ThreadLocal<>();
     protected volatile List<Flow> workflows = new ArrayList<>();
@@ -1892,7 +1898,8 @@ public class BpmEngine {
             } else if ("approval".equals(type)) {
                 if ("hold".equals(str(node.path("data"), "approvalMode"))) {
                     // "só gravar após aprovar": a alteração fica retida na tarefa e o chamador NÃO grava; o fluxo continua só depois da decisão
-                    BpmApprovalRetain.Kept kept = retain.request(node, triggerTable, current, actionType);
+                    HoldGroup group = holdGroupCtx.get();
+                    BpmApprovalRetain.Kept kept = retain.request(node, triggerTable, current, actionType, group == null ? null : group.primary);
                     SyncResult r = new SyncResult();
                     r.data = current;
                     if (kept.block != null) {
@@ -1901,6 +1908,7 @@ public class BpmEngine {
                         r.message = kept.block;
                         return r;
                     }
+                    if (group != null) { if (group.primary == null) group.primary = kept.taskId; else group.peers.add(kept.taskId); }
                     r.held = mapOf("taskId", kept.taskId);
                     r.message = kept.message;
                     r.steps = MAX_STEPS - maxSteps;
@@ -2108,6 +2116,10 @@ public class BpmEngine {
         }
         Actor prevActor = actorCtx.get();
         Map<String, Object> prevOld = oldRowCtx.get();
+        HoldGroup prevGroup = holdGroupCtx.get();
+        final HoldGroup heldGroup = new HoldGroup();
+        holdGroupCtx.set(heldGroup);
+        Map<String, Object> firstHeld = null;
         actorCtx.set(actor);
         oldRowCtx.set(oldRow);
         try {
@@ -2164,12 +2176,9 @@ public class BpmEngine {
                         if (result == null) throw new IllegalStateException("fluxo síncrono sem resultado");
                         current = result.data;
                         if (result.message != null) message = result.message; // a última mensagem vale
-                        if (result.success && result.held != null) { // retido: nada mais roda nem é gravado
-                            SyncResult held = new SyncResult();
-                            held.data = current;
-                            held.held = result.held;
-                            held.message = message;
-                            return held;
+                        if (result.success && result.held != null) { // retido: nada é gravado agora; os outros fluxos continuam (cada um pode pedir a sua aprovação para a mesma gravação)
+                            if (firstHeld == null) firstHeld = result.held;
+                            continue;
                         }
                         if (result.success && !done.isEmpty()) {
                             List<String> all = new ArrayList<>();
@@ -2179,6 +2188,7 @@ public class BpmEngine {
                         }
                         if (!result.success) {
                             error("[BPM] Fluxo SÍNCRONO bloqueou a ação!");
+                            discardHeld(heldGroup);
                             SyncResult blocked = new SyncResult();
                             blocked.success = false;
                             blocked.data = current;
@@ -2188,6 +2198,7 @@ public class BpmEngine {
                         }
                     } catch (Exception e) {
                         error("[BPM] Falha na execução do fluxo SÍNCRONO " + flow.name + ": " + e.getMessage());
+                        discardHeld(heldGroup);
                         SyncResult failed = new SyncResult();
                         failed.success = false;
                         failed.data = current;
@@ -2197,6 +2208,16 @@ public class BpmEngine {
                     }
                 }
             }
+            if (firstHeld != null) {
+                if (!heldGroup.peers.isEmpty()) {
+                    try { retain.linkGroup(heldGroup.primary, heldGroup.peers); } catch (Exception e) { error("[BPM] Não foi possível ligar as aprovações do pedido: " + e.getMessage()); }
+                }
+                SyncResult held = new SyncResult();
+                held.data = current;
+                held.held = firstHeld;
+                held.message = message;
+                return held;
+            }
             SyncResult ok = new SyncResult();
             ok.success = true;
             ok.data = current;
@@ -2205,6 +2226,20 @@ public class BpmEngine {
         } finally {
             actorCtx.set(prevActor);
             oldRowCtx.set(prevOld);
+            holdGroupCtx.set(prevGroup);
+        }
+    }
+
+    /** Um fluxo bloqueou (ou falhou) depois de outros já terem pedido aprovação: ninguém vai gravar, então essas tarefas não valem. */
+    private void discardHeld(HoldGroup g) {
+        if (g == null || g.primary == null) return;
+        try {
+            List<String> ids = new ArrayList<>();
+            ids.add(g.primary);
+            ids.addAll(g.peers);
+            retain.discardIds(ids);
+        } catch (Exception e) {
+            error("[BPM] Não foi possível cancelar as aprovações do pedido bloqueado: " + e.getMessage());
         }
     }
 
@@ -3355,6 +3390,14 @@ public class BpmEngine {
         up.add(actor.id); up.add(actor.name); up.add(iso(java.time.Instant.now())); up.add(String.valueOf(t.get("id")));
         executeQuery("UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = " + ph(1) + ", decided_by_name = " + ph(2) + ", decided_at = " + ph(3) + " WHERE id = " + ph(4) + " AND status = 'pending'", up);
         addApprovalHistory(String.valueOf(t.get("id")), str(t, "table_name"), str(t, "record_pk"), "cancelled", actor, null);
+        // pedido retido por mais de um fluxo: cancelar um cancela todos (sem a gravação, as outras aprovações não servem para nada)
+        Map<String, Object> tctx = parseJsonMap(t.get("ctx"));
+        BpmApprovalRetain.Group g = "hold".equals(tctx.get("mode")) ? retain.groupOf(t, tctx) : null;
+        if (g != null) {
+            List<Map<String, Object>> all = new ArrayList<>();
+            for (BpmApprovalRetain.Member m : g.all) all.add(m.task);
+            retain.cancelTasks(all, actor, "Pedido cancelado.");
+        }
         return mapOf("ok", true);
     }
 
@@ -3388,8 +3431,20 @@ public class BpmEngine {
         String note = comment == null || comment.isEmpty() ? null : clip(comment, 1000);
         Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
         // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão
-        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision)) {
-            BpmApprovalRetain.Outcome outcome = retain.resolveConflict(task, taskCtx, a, confirmConflict);
+        // pedido retido por mais de um fluxo: a gravação só acontece quando TODAS as tarefas do pedido estiverem aprovadas (a última decisão grava)
+        BpmApprovalRetain.Group group = "hold".equals(taskCtx.get("mode")) ? retain.groupOf(task, taskCtx) : null;
+        Map<String, Object> holderTask = group != null ? group.primary.task : task; // a tarefa que guarda a proposta
+        Map<String, Object> holderCtx = group != null ? group.primary.ctx : taskCtx;
+        boolean isFinal = true;
+        if (group != null) {
+            for (BpmApprovalRetain.Member m : group.all) {
+                if (!String.valueOf(m.task.get("id")).equals(String.valueOf(task.get("id"))) && !"approved".equals(m.task.get("status"))) isFinal = false;
+            }
+        }
+        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision) && isFinal) {
+            List<Map<String, Object>> also = new ArrayList<>();
+            also.add(task);
+            BpmApprovalRetain.Outcome outcome = retain.resolveConflict(holderTask, holderCtx, a, confirmConflict, also);
             if (outcome != null && outcome.needsConfirm) {
                 Map<String, Object> need = new LinkedHashMap<>();
                 need.put("ok", false);
@@ -3422,9 +3477,9 @@ public class BpmEngine {
 
         // retida (nível 2): aprovar grava a proposta (uma transação); se não gravar, a decisão é desfeita e a tarefa volta a pendente
         List<BpmPorts.Written> heldResults = new ArrayList<>();
-        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision)) {
+        if ("hold".equals(taskCtx.get("mode")) && "approved".equals(decision) && isFinal) {
             try {
-                heldResults = retain.apply(task, taskCtx, a);
+                heldResults = retain.apply(holderTask, holderCtx, a);
             } catch (Exception e) {
                 List<Object> rp = new ArrayList<>();
                 rp.add(id);
@@ -3434,7 +3489,13 @@ public class BpmEngine {
             }
         }
         addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), decision, a, note);
-        if (!heldResults.isEmpty()) retain.emitEvents(task, heldResults, a);
+        if (!heldResults.isEmpty()) retain.emitEvents(holderTask, heldResults, a);
+        // uma rejeição derruba o pedido inteiro: as outras aprovações pendentes do mesmo pedido são canceladas
+        if (group != null && "rejected".equals(decision)) {
+            List<Map<String, Object>> others = new ArrayList<>();
+            for (BpmApprovalRetain.Member m : group.all) if (!String.valueOf(m.task.get("id")).equals(id)) others.add(m.task);
+            retain.cancelTasks(others, a, "Outra aprovação do mesmo pedido foi rejeitada: nada foi gravado.");
+        }
 
         // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
         String stateWarning = "pending".equals(taskCtx.get("mode")) ? hold.applyStateDecision(task, taskCtx, decision, a) : null;

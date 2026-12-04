@@ -3487,7 +3487,7 @@
       "calc_pick_virtual": "Choose the calculated field...",
       "calc_no_virtual": "This table has no calculated field in the use cases (or the formula is not supported).",
       "calc_no_children": "This table has no child table in the project relations.",
-      "calc_hint": "The table above must be the trigger table. The value is calculated in the database for the record: it works on \"On create/update/delete\" and \"Before update\". On \"Before create\" the record does not exist yet and the field is empty.",
+      "calc_hint": "The table above must be the trigger table. The value is calculated in the database for the record: it works on \"On create/update/delete\" and \"Before update\". On \"Before create\" the record does not exist yet: the calculation uses the items the screen sends (with no items sent, the field is missing and the rule does not match).",
       "use_old_hint": "Compares with the record as it is in the database, before the edit. Applies to edit triggers (e.g. Before Save (Edit)); on a new record the field is empty.",
       "select_enum": "Select Enum...",
       "select_value": "Select Value...",

@@ -118,7 +118,7 @@ export function CalcRuleBuilder(props: any) {
         </div>
       )}
       {rule.field && <p className="text-[9px] font-mono text-amber-600 dark:text-amber-400">{rule.field}</p>}
-      <p className="text-[9px] text-neutral-400 leading-snug">{t('bpm.canvas.calc_hint', 'A tabela acima precisa ser a do gatilho. O valor é calculado no banco para o registro: vale em "Ao criar/editar/excluir" e em "Antes de editar". Em "Antes de criar" o registro ainda não existe e o campo vale vazio.')}</p>
+      <p className="text-[9px] text-neutral-400 leading-snug">{t('bpm.canvas.calc_hint', 'A tabela acima precisa ser a do gatilho. O valor é calculado no banco para o registro: vale em "Ao criar/editar/excluir" e em "Antes de editar". Em "Antes de criar" o registro ainda não existe: o cálculo é feito sobre os itens que a tela envia (sem itens enviados, o campo fica ausente e a regra não vale).')}</p>
     </div>
   );
 }

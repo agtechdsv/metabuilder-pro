@@ -3575,7 +3575,7 @@
       "calc_pick_virtual": "Elija el campo calculado...",
       "calc_no_virtual": "Esta tabla no tiene campo calculado en los casos de uso (o la fórmula no es compatible).",
       "calc_no_children": "Esta tabla no tiene tabla hija en las relaciones del proyecto.",
-      "calc_hint": "La tabla de arriba debe ser la del disparador. El valor se calcula en la base de datos para el registro: vale en \"Al crear/editar/eliminar\" y en \"Antes de editar\". En \"Antes de crear\" el registro aún no existe y el campo queda vacío.",
+      "calc_hint": "La tabla de arriba debe ser la del disparador. El valor se calcula en la base de datos para el registro: vale en \"Al crear/editar/eliminar\" y en \"Antes de editar\". En \"Antes de crear\" el registro aún no existe: el cálculo se hace sobre los ítems que envía la pantalla (sin ítems enviados, el campo queda ausente y la regla no se cumple).",
       "use_old_hint": "Compara con el registro como está en la base, antes de la edición. Vale en los disparadores de edición (ej.: Antes de guardar (edición)); en un registro nuevo el campo está vacío.",
       "select_enum": "Seleccione el Enum...",
       "select_value": "Seleccione el Valor...",

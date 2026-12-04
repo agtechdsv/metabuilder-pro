@@ -294,6 +294,10 @@ public class BpmApprovalRunner {
         BpmEngine engine = new BpmEngine(ports);
         List<BpmEngine.Flow> flows = new ArrayList<>();
         flows.add(new BpmEngine.Flow("f1", "Fluxo", fx.get("flows").get(sc.get("flow").asText())));
+        if (sc.has("flowsExtra")) {
+            int n = 2;
+            for (JsonNode extra : sc.get("flowsExtra")) flows.add(new BpmEngine.Flow("f" + (n++), "Fluxo " + (n - 1), fx.get("flows").get(extra.asText())));
+        }
         engine.setWorkflows(flows);
 
         List<String> failures = new ArrayList<>();

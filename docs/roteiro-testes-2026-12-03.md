@@ -200,6 +200,17 @@ O "Tema padrão" de **Configurar Login > Personalização visual** não era apli
 100. **U3** Trocar para **Automático**: o login segue o tema que o navegador já tinha (o botão de tema aparece na tela).
 > Limite: o tema é aplicado ao abrir (pode haver um instante com o tema anterior antes de trocar). O app **exportado** tem a própria tela de login, que não foi alterada.
 
+## X. Mais de um fluxo retendo o MESMO pedido (04/12/2026)
+Antes, quando um fluxo "Antes de salvar" retinha o pedido ("só gravar após aprovar"), os **outros fluxos nem rodavam** (por isso o fluxo dos 10.000 nunca era avaliado). Agora **todos os fluxos rodam**: cada um que pede aprovação cria a sua tarefa e o pedido só é gravado quando **todas** estiverem aprovadas (a última decisão grava).
+102. **X1** Dois fluxos "Antes de salvar (Novo)" em pedidos, ambos com "Só gravar após aprovar": um sem condição (aprovador A) e outro com a condição Total >= 10000 (aprovador B). Criar um pedido de **15.000**: nascem **2 tarefas** (A e B recebem o e-mail e veem a sua em "A decidir"); o pedido **não** é gravado.
+103. **X2** A aprova: o pedido continua **não gravado**. B aprova: o pedido **é gravado** (com os itens) e os fluxos "Ao criar" disparam uma vez.
+104. **X3** Novo pedido de 15.000: A **rejeita**. A tarefa de B é **cancelada** e nada é gravado.
+105. **X4** Novo pedido de **500** (só o fluxo sem condição vale): nasce **1 tarefa**; aprovando, grava (como antes).
+106. **X5** Quem pediu **cancela** o pedido (aba "Meus pedidos"): as duas tarefas ficam canceladas.
+107. **X6** Pedido de 15.000 em que um terceiro fluxo **bloqueia** a gravação (Resposta/Bloqueio): o pedido é recusado e **nenhuma** tarefa fica pendente.
+108. **X7** Salvar um pedido retido: aparece **só** "Enviado para aprovação" (sem "Registro criado com sucesso!") e o formulário volta **em branco** (a aba Itens não fica zerada com o resto preenchido).
+> Limites: o fluxo de "Aprovado/Rejeitado" de cada tarefa continua pela sua própria decisão (o e-mail de "aprovado" do primeiro sai quando ele aprova, mesmo que a outra ainda esteja pendente). Vale também para "Antes de editar/excluir". Os conflitos de edição (registro mudou) são conferidos na decisão final.
+
 ## V. Exportar o painel de BI no app Node exportado (03/12/2026)
 O painel de BI do **app Node** exportado (com PostgreSQL, Oracle, MySQL ou SQL Server) ganhou o botão **Exportar** (Excel, CSV, JSON e PDF com gráficos), no cabeçalho, ao lado de atualizar. Aqui o arquivo é **baixado direto** no navegador (o app exportado não tem Agente nem Central de Downloads). O **Excel é montado no servidor do app** (biblioteca `exceljs`, a mesma dos demais Excel do app exportado; o SheetJS **não** vai no app exportado); CSV, JSON e PDF são montados no navegador (o PDF usa `jspdf`). O `package.json` do app passa a incluir `jspdf` e `exceljs` quando o painel de BI ao vivo existe.
 - **Fora desta entrega:** app com **Supabase** (sem SQL direto; o painel dele agrega em JavaScript) e app com backend **Java** (o frontend Java **não recebe o motor de BI**: não há painel completo para exportar).

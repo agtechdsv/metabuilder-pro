@@ -3487,7 +3487,7 @@
       "calc_pick_virtual": "Escolha o campo calculado...",
       "calc_no_virtual": "Esta tabela não tem campo calculado nos casos de uso (ou a fórmula não é suportada).",
       "calc_no_children": "Esta tabela não tem tabela filha nas relações do projeto.",
-      "calc_hint": "A tabela acima precisa ser a do gatilho. O valor é calculado no banco para o registro: vale em \"Ao criar/editar/excluir\" e em \"Antes de editar\". Em \"Antes de criar\" o registro ainda não existe e o campo vale vazio.",
+      "calc_hint": "A tabela acima precisa ser a do gatilho. O valor é calculado no banco para o registro: vale em \"Ao criar/editar/excluir\" e em \"Antes de editar\". Em \"Antes de criar\" o registro ainda não existe: o cálculo é feito sobre os itens que a tela envia (sem itens enviados, o campo fica ausente e a regra não vale).",
       "use_old_hint": "Compara com o registro como está no banco, antes da edição. Vale nos gatilhos de edição (ex.: Antes de salvar (edição)); em um registro novo o campo vale vazio.",
       "select_enum": "Selecione o Enum...",
       "select_value": "Selecione o Valor...",

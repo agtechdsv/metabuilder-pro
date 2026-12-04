@@ -146,7 +146,7 @@ async function runScenario(sc: any) {
     features: { approvals: true },
     writer: fakeWriter(sc, db, writes),
   })
-  core.setWorkflows([{ id: 'f1', name: 'Fluxo', flow_data: (scenariosFile.flows as any)[sc.flow] }])
+  core.setWorkflows([{ id: 'f1', name: 'Fluxo', flow_data: (scenariosFile.flows as any)[sc.flow] }, ...((sc.flowsExtra || []) as string[]).map((n, i) => ({ id: 'f' + (i + 2), name: 'Fluxo ' + (i + 2), flow_data: (scenariosFile.flows as any)[n] }))])
 
   const failures: string[] = []
   for (const [i, step] of (sc.steps as Step[]).entries()) {

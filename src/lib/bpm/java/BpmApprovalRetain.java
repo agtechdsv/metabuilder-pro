@@ -153,6 +153,11 @@ final class BpmApprovalRetain {
      * (configuração inválida ou ambiente sem como gravar depois: falha FECHADA, a alteração não é salva em vez de passar sem a aprovação).
      */
     Kept request(JsonNode node, String table, Map<String, Object> data, String actionType) throws Exception {
+        return request(node, table, data, actionType, null);
+    }
+
+    /** primaryId: 2º fluxo (ou seguinte) que também pede aprovação para a MESMA gravação; não guarda a proposta (ela fica na tarefa principal). */
+    Kept request(JsonNode node, String table, Map<String, Object> data, String actionType, String primaryId) throws Exception {
         JsonNode d = node.path("data");
         if (!host.approvalsEnabled()) return fail("este ambiente não tem aprovações");
         if (host.writer() == null) return fail("este ambiente não consegue gravar depois da aprovação");
@@ -163,6 +168,22 @@ final class BpmApprovalRetain {
         String pk = "create".equals(action) ? null : BpmEngine.pkOfRow(data);
         if (!"create".equals(action) && pk == null) return fail("o registro não tem chave");
 
+        if (primaryId != null) {
+            Map<String, Object> sec = new LinkedHashMap<>();
+            sec.put("mode", "hold");
+            sec.put("action", action);
+            sec.put("primary", primaryId);
+            sec.put("lockEdits", !(d.has("approvalLockEdits") && d.get("approvalLockEdits").isBoolean() && !d.get("approvalLockEdits").asBoolean()));
+            sec.put("conflictPolicy", "notify".equals(BpmEngine.str(d, "approvalConflictPolicy")) ? "notify" : "cancel");
+            sec.put("conflictScope", "any".equals(BpmEngine.str(d, "approvalConflictScope")) ? "any" : "proposal");
+            String secId = host.requestApproval(node, table, data, sec);
+            if (secId == null) return fail("não foi possível pedir a aprovação");
+            Object m2 = BpmEngine.fromJson(d.get("approvalHoldMessage"));
+            Kept k2 = new Kept();
+            k2.taskId = secId;
+            k2.message = BpmApprovalHold.has(m2) ? String.valueOf(m2) : "Enviado para aprovação. A alteração só será gravada depois da aprovação.";
+            return k2;
+        }
         Map<String, Object> proposal = stripInternal(data);
         if (host.toJson(proposal).getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) return fail("a alteração é grande demais para ficar retida");
         Map<String, Object> baseline = null;
@@ -323,6 +344,16 @@ final class BpmApprovalRetain {
     Map<String, Object> detailOf(Map<String, Object> task) throws Exception {
         Map<String, Object> ctx = host.parseJsonMap(task.get("ctx"));
         if (!"hold".equals(ctx.get("mode"))) return null;
+        // aprovação "secundária" (outro fluxo pediu para a mesma gravação): mostra a proposta da tarefa principal
+        if (ctx.get("primary") != null) {
+            Group g = groupOf(task, ctx);
+            if (g != null) {
+                Map<String, Object> shown = new LinkedHashMap<>(g.primary.task);
+                shown.put("status", task.get("status"));
+                task = shown;
+                ctx = g.primary.ctx;
+            }
+        }
         Map<String, Object> proposal = ctx.get("proposal") instanceof Map ? (Map<String, Object>) ctx.get("proposal") : new LinkedHashMap<>();
         Map<String, Object> baseline = ctx.get("baseline") instanceof Map ? (Map<String, Object>) ctx.get("baseline") : null;
         String action = text(ctx.get("action"));
@@ -378,6 +409,95 @@ final class BpmApprovalRetain {
         return m;
     }
 
+    /** Uma tarefa do pedido e o seu ctx. */
+    static final class Member {
+        final Map<String, Object> task;
+        final Map<String, Object> ctx;
+        Member(Map<String, Object> task, Map<String, Object> ctx) {
+            this.task = task;
+            this.ctx = ctx;
+        }
+    }
+
+    /** As tarefas de um mesmo pedido retido por mais de um fluxo: a principal (guarda a proposta) e todas (principal primeiro). */
+    static final class Group {
+        Member primary;
+        final List<Member> all = new ArrayList<>();
+    }
+
+    private Member loadMember(String id, Map<String, Object> task, Map<String, Object> ctx) throws Exception {
+        if (id.equals(text(task.get("id")))) return new Member(task, ctx);
+        List<Object> p = new ArrayList<>();
+        p.add(id);
+        List<Map<String, Object>> rows = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), p);
+        if (rows.isEmpty()) return null;
+        Map<String, Object> t = host.normRow(rows.get(0));
+        return new Member(t, host.parseJsonMap(t.get("ctx")));
+    }
+
+    /**
+     * Vários fluxos "Antes de..." pedindo aprovação para a MESMA gravação: a primeira tarefa é a principal e as demais apontam para ela (ctx.primary); a
+     * principal lista as outras (ctx.peers). Devolve null quando a tarefa está sozinha.
+     */
+    Group groupOf(Map<String, Object> task, Map<String, Object> ctx) throws Exception {
+        String primaryId = ctx.get("primary") != null ? text(ctx.get("primary")) : (ctx.get("peers") instanceof List && !((List<?>) ctx.get("peers")).isEmpty() ? text(task.get("id")) : null);
+        if (primaryId == null) return null;
+        Member primary = loadMember(primaryId, task, ctx);
+        if (primary == null) return null;
+        Group g = new Group();
+        g.primary = primary;
+        g.all.add(primary);
+        if (primary.ctx.get("peers") instanceof List) {
+            for (Object id : (List<?>) primary.ctx.get("peers")) {
+                Member m = loadMember(String.valueOf(id), task, ctx);
+                if (m != null) g.all.add(m);
+            }
+        }
+        return g;
+    }
+
+    /** Guarda na tarefa principal a lista das secundárias (depois que o pedido terminou de passar por todos os fluxos). */
+    void linkGroup(String primaryId, List<String> peerIds) throws Exception {
+        if (primaryId == null || peerIds.isEmpty()) return;
+        List<Object> p = new ArrayList<>();
+        p.add(primaryId);
+        List<Map<String, Object>> rows = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), p);
+        if (rows.isEmpty()) return;
+        Map<String, Object> t = host.normRow(rows.get(0));
+        Map<String, Object> next = new LinkedHashMap<>(host.parseJsonMap(t.get("ctx")));
+        next.put("peers", new ArrayList<>(peerIds));
+        List<Object> up = new ArrayList<>();
+        up.add(host.toJson(next));
+        up.add(t.get("id"));
+        host.query("UPDATE mb_approval_tasks SET ctx = " + host.ph(1) + " WHERE id = " + host.ph(2), up);
+    }
+
+    /** Cancela as tarefas pendentes dadas (rejeição de uma delas, cancelamento do pedido ou bloqueio por outro fluxo). Não avisa ninguém. */
+    void cancelTasks(List<Map<String, Object>> tasks, BpmEngine.Actor actor, String why) throws Exception {
+        for (Map<String, Object> t : tasks) {
+            if (t == null || !"pending".equals(t.get("status"))) continue;
+            List<Object> p = new ArrayList<>();
+            p.add(actor == null ? null : actor.id);
+            p.add(actor == null ? null : (actor.name != null ? actor.name : actor.email));
+            p.add(BpmEngine.iso(java.time.Instant.now()));
+            p.add(why.length() > 1000 ? why.substring(0, 1000) : why);
+            p.add(t.get("id"));
+            host.query("UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = " + host.ph(1) + ", decided_by_name = " + host.ph(2) + ", decided_at = " + host.ph(3)
+                + ", decision_comment = " + host.ph(4) + " WHERE id = " + host.ph(5) + " AND status = 'pending'", p);
+            host.addHistory(text(t.get("id")), text(t.get("table_name")), text(t.get("record_pk")), "cancelled", actor, why);
+        }
+    }
+
+    /** Bloqueio (ou erro) de outro fluxo depois que alguns já tinham pedido aprovação: ninguém vai gravar, então as tarefas criadas não valem. */
+    void discardIds(List<String> ids) throws Exception {
+        for (String id : ids) {
+            List<Object> p = new ArrayList<>();
+            p.add(id);
+            List<Map<String, Object>> rows = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), p);
+            if (!rows.isEmpty()) cancelTasks(List.of(host.normRow(rows.get(0))), null, "Pedido bloqueado por outro fluxo: nada foi retido.");
+        }
+    }
+
     /** Aviso (e-mail) a quem pediu. Falha no envio não desfaz nada. */
     private void notifyRequester(Map<String, Object> task, String subject, String message) {
         try {
@@ -404,6 +524,10 @@ final class BpmApprovalRetain {
      * pediu foi avisado).
      */
     Outcome resolveConflict(Map<String, Object> task, Map<String, Object> ctx, BpmEngine.Actor actor, boolean confirm) throws Exception {
+        return resolveConflict(task, ctx, actor, confirm, new ArrayList<>());
+    }
+
+    Outcome resolveConflict(Map<String, Object> task, Map<String, Object> ctx, BpmEngine.Actor actor, boolean confirm, List<Map<String, Object>> alsoCancel) throws Exception {
         Conflict conflict = conflictOf(task, ctx);
         if (conflict == null) return null;
         Outcome o = new Outcome();
@@ -414,15 +538,11 @@ final class BpmApprovalRetain {
             return o;
         }
         String warning = "Tarefa cancelada: " + conflictText(conflict) + ". A alteração não foi gravada.";
-        List<Object> p = new ArrayList<>();
-        p.add(actor.id);
-        p.add(actor.name != null ? actor.name : actor.email);
-        p.add(BpmEngine.iso(java.time.Instant.now()));
-        p.add(warning.length() > 1000 ? warning.substring(0, 1000) : warning);
-        p.add(task.get("id"));
-        host.query("UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = " + host.ph(1) + ", decided_by_name = " + host.ph(2) + ", decided_at = " + host.ph(3)
-            + ", decision_comment = " + host.ph(4) + " WHERE id = " + host.ph(5) + " AND status = 'pending'", p);
-        host.addHistory(text(task.get("id")), text(task.get("table_name")), text(task.get("record_pk")), "cancelled", actor, warning);
+        // a tarefa principal já pode estar aprovada (a decisão que chegou agora é de uma secundária): só cancela as que ainda estão pendentes
+        List<Map<String, Object>> toCancel = new ArrayList<>();
+        toCancel.add(task);
+        for (Map<String, Object> x : alsoCancel) if (!String.valueOf(x.get("id")).equals(String.valueOf(task.get("id")))) toCancel.add(x);
+        cancelTasks(toCancel, actor, warning);
         notifyRequester(task, "Aprovação cancelada: " + task.get("title"), warning + " Faça o pedido de novo se ainda for necessário.");
         o.cancelled = true;
         o.warning = warning;

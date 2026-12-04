@@ -1206,6 +1206,39 @@
           "sourceHandle": "rejected"
         }
       ]
+    },
+    "reter_criar_zeca": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Vendas": [
+                "30"
+              ]
+            },
+            "approvalTitle": "Segunda aprovação em pedidos",
+            "approvalMode": "hold"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -5745,6 +5778,278 @@
                 "status": "approved"
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 com DOIS fluxos \"Antes de criar\": os dois pedem aprovação, só a última decisão grava e o registro nasce uma vez",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "flowsExtra": [
+        "reter_criar_zeca"
+      ],
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "id": 7,
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação.",
+              "data": {
+                "id": 7,
+                "status": "Novo",
+                "total": 20000
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "title": "Alteração em pedidos",
+                "ctx": {
+                  "mode": "hold",
+                  "action": "create",
+                  "proposal": {
+                    "id": 7,
+                    "status": "Novo",
+                    "total": 20000
+                  }
+                }
+              },
+              {
+                "status": "pending",
+                "title": "Segunda aprovação em pedidos",
+                "ctx": {
+                  "mode": "hold",
+                  "action": "create"
+                }
+              }
+            ],
+            "events": [
+              "requested",
+              "requested"
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": []
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "approved",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              },
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": []
+            },
+            "events": [
+              "requested",
+              "requested",
+              "approved"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              },
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [
+              {
+                "action": "create",
+                "table": "pedidos",
+                "proposal": {
+                  "id": 7,
+                  "status": "Novo",
+                  "total": 20000
+                }
+              }
+            ],
+            "tableRows": {
+              "pedidos": [
+                {
+                  "id": 7,
+                  "status": "Novo",
+                  "total": 20000
+                }
+              ]
+            },
+            "events": [
+              "requested",
+              "requested",
+              "approved",
+              "approved"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 com dois fluxos: rejeitar uma das aprovações cancela a outra e nada é gravado",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "flowsExtra": [
+        "reter_criar_zeca"
+      ],
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "id": 7,
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação.",
+              "data": {
+                "id": 7,
+                "status": "Novo",
+                "total": 20000
+              }
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "rejected",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "cancelled"
+              },
+              {
+                "status": "rejected"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": []
+            },
+            "events": [
+              "requested",
+              "requested",
+              "rejected",
+              "cancelled"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Esta tarefa já foi decidida."
+          }
+        }
+      ]
+    },
+    {
+      "name": "nível 2 com dois fluxos: o pedido que aguarda a segunda aprovação já pode ser cancelado por quem pediu (cancela as duas)",
+      "dialect": "postgres",
+      "flow": "reter_criar",
+      "flowsExtra": [
+        "reter_criar_zeca"
+      ],
+      "tables": {
+        "pedidos": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "id": 7,
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "message": "Enviado para aprovação. A alteração só será gravada depois da aprovação.",
+              "data": {
+                "id": 7,
+                "status": "Novo",
+                "total": 20000
+              }
+            }
+          }
+        },
+        {
+          "op": "cancel",
+          "task": 0,
+          "actor": "ana",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "cancelled"
+              },
+              {
+                "status": "cancelled"
+              }
+            ],
+            "writes": []
           }
         }
       ]

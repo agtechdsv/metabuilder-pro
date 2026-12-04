@@ -22,12 +22,13 @@ Pré-requisitos: IDE 1.0.32 instalada e Agente rodando; servidor com o último d
 - [x] **R1** Canal privado: Testar conexão pelo servidor diz "comando assinado"; uma tela do app publicado e uma consulta no Studio respondem.
 - [x] **L1** Permissões: linha "Processos em andamento" desligada para todos os perfis; usuário final sem a aba.
 - [x] **S1, S2, S3, S4** Prazo-limite: tarefa com prazo, no prazo, atrasada, sem prazo.
+- [ ] **X1, X2, X3, X4, X5, X6, X7** Dois fluxos retendo o mesmo pedido (Aprovação 01 sem condição + Aprovação Pedido >= 10000): duas tarefas, grava só na última aprovação, rejeitar/cancelar derruba as duas, bloqueio descarta, aviso e formulário após reter. (Precisa do CLI novo: `cd cli; node index.js`.)
 - [x] **T1, T2, T3, T4, T5** Maioria automática (3 gerentes = "0 de 2"), solicitante não conta, congelada, voltar para fixa, etapa 2 com usuários específicos.
-- [x] **O1, O2, O3, O4**
-- [ ] **O6** Quórum 2, uma rejeição rejeita, voto repetido, etapa 2, fluxo antigo.
-- [ ] **N1, N2, N3, N4, N5** Delegação (inclusive dono do projeto na aba Todas).
-- [ ] **L2, L3, L4** Painel Processos em andamento (perfil liberado, dono, só leitura, 3 idiomas).
-- [ ] **P1, P2, P3** Indicadores (depois de ter decidido algumas tarefas nas etapas acima).
+- [x] **O1, O2, O3, O4** Quórum 2, uma rejeição rejeita, voto repetido, etapa 2.
+- [x] **O6** Projetos de aprovação antigos (sem os campos novos) continuam com uma só aprovação.
+- [x] **N1, N2, N3, N4, N5** Delegação (inclusive dono do projeto na aba Todas).
+- [x] **L2, L3, L4** Painel Processos em andamento (perfil liberado, dono, só leitura, 3 idiomas).
+- [x] **P1, P2, P3** Indicadores (depois de ter decidido algumas tarefas nas etapas acima).
 - [ ] **J1, J2** Campo calculado em "Antes de criar" (SOMA >= 1000 e CONTAGEM).
 - [ ] **Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9** BI: combo Exportar (Excel, PDF com gráficos, CSV, JSON), Central de Downloads, Agente desligado, usuário final, arquivo grande.
 - [ ] **E1** `npm audit --omit=dev`.

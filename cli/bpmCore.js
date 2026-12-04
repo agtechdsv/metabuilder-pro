@@ -355,6 +355,7 @@ class BpmCore {
     this.runCtx = new AsyncLocalStorage()
     this.actorCtx = new AsyncLocalStorage() // quem agiu, durante o processamento de um evento
     this.oldRowCtx = new AsyncLocalStorage() // o registro como estava ANTES da edição (para regras "valor anterior" das condições)
+    this.holdGroupCtx = new AsyncLocalStorage() // uma gravação, vários fluxos "Antes de..." que retêm: { primary, peers } (a 1ª tarefa guarda a proposta)
     this.unheldCtx = new AsyncLocalStorage() // dentro de runUnheld: os blocos "só gravar após aprovar" deixam passar (a gravação JÁ foi aprovada)
     this.skipBeforeCtx = new AsyncLocalStorage() // dentro de runSkipBefore: nenhum "Antes de..." roda (os itens de um documento já aprovado)
     this.workflows = []
@@ -2062,6 +2063,10 @@ class BpmCore {
     await this.executeQuery(`UPDATE mb_approval_tasks SET status = 'cancelled', decided_by = ${this.ph(1)}, decided_by_name = ${this.ph(2)}, decided_at = ${this.ph(3)} WHERE id = ${this.ph(4)} AND status = 'pending'`,
       [actor ? actor.id : null, actor ? (actor.name || null) : null, new Date().toISOString(), t.id])
     await this.addApprovalHistory(t, 'cancelled', actor, null)
+    // pedido retido por mais de um fluxo: cancelar um cancela todos (sem a gravação, as outras aprovações não servem para nada)
+    const tctx = parseJson(t.ctx, {})
+    const g = tctx.mode === 'hold' ? await retain.groupOf(this, t, tctx) : null
+    if (g) await retain.cancelTasks(this, g.all.map(x => x.t), actor, 'Pedido cancelado.')
     return { ok: true }
   }
 
@@ -2210,8 +2215,12 @@ class BpmCore {
     const note = comment ? String(comment).slice(0, 1000) : null
     const taskCtx = parseJson(task.ctx, {})
     // retida (nível 2): se o registro mudou durante a espera, a política do bloco decide ANTES de gravar a decisão
-    if (taskCtx.mode === 'hold' && decision === 'approved') {
-      const outcome = await retain.resolveConflict(this, task, taskCtx, a, confirmConflict === true)
+    // pedido retido por mais de um fluxo: a gravação só acontece quando TODAS as tarefas do pedido estiverem aprovadas (a última decisão grava)
+    const group = taskCtx.mode === 'hold' ? await retain.groupOf(this, task, taskCtx) : null
+    const holder = group ? group.primary : { t: task, ctx: taskCtx } // a tarefa que guarda a proposta
+    const isFinal = !group || group.all.every(x => x.t.id === task.id || x.t.status === 'approved')
+    if (taskCtx.mode === 'hold' && decision === 'approved' && isFinal) {
+      const outcome = await retain.resolveConflict(this, holder.t, holder.ctx, a, confirmConflict === true, [task])
       if (outcome && outcome.needsConfirm) return { ok: false, needsConfirm: true, conflict: outcome.conflict, error: 'O registro mudou desde o pedido. Confira o que mudou e confirme para gravar por cima.' }
       if (outcome && outcome.cancelled) return { ok: true, resumed: false, cancelled: true, messages: [], warning: outcome.warning }
     }
@@ -2226,9 +2235,9 @@ class BpmCore {
 
     // retida (nível 2): aprovar grava a proposta (uma transação); se não gravar, a decisão é desfeita e a tarefa volta a pendente
     let heldResults = []
-    if (taskCtx.mode === 'hold' && decision === 'approved') {
+    if (taskCtx.mode === 'hold' && decision === 'approved' && isFinal) {
       try {
-        heldResults = await retain.apply(this, task, taskCtx, a)
+        heldResults = await retain.apply(this, holder.t, holder.ctx, a)
       } catch (e) {
         await this.executeQuery(
           `UPDATE mb_approval_tasks SET status = 'pending', decided_by = NULL, decided_by_name = NULL, decided_at = NULL, decision_comment = NULL WHERE id = ${this.ph(1)} AND decided_by = ${this.ph(2)}`,
@@ -2238,7 +2247,9 @@ class BpmCore {
       }
     }
     await this.addApprovalHistory(task, decision, a, note)
-    if (heldResults.length) await retain.emitEvents(this, task, heldResults, a)
+    if (heldResults.length) await retain.emitEvents(this, holder.t, heldResults, a)
+    // uma rejeição derruba o pedido inteiro: as outras aprovações pendentes do mesmo pedido são canceladas
+    if (group && decision === 'rejected') await retain.cancelTasks(this, group.all.map(x => x.t).filter(t => t.id !== task.id), a, 'Outra aprovação do mesmo pedido foi rejeitada: nada foi gravado.')
 
     // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
     const stateWarning = taskCtx.mode === 'pending' ? await hold.applyStateDecision(this, task, taskCtx, decision, a) : null
@@ -2495,8 +2506,10 @@ class BpmCore {
         }
         if (currentNode.data && currentNode.data.approvalMode === 'hold') {
           // "só gravar após aprovar": a alteração fica retida na tarefa e o chamador NÃO grava; o fluxo continua só depois da decisão
-          const kept = await retain.request(this, currentNode, triggerTable, currentData, actionType)
+          const group = this.holdGroupCtx.getStore()
+          const kept = await retain.request(this, currentNode, triggerTable, currentData, actionType, group ? group.primary : null)
           if (kept.block) return { success: false, data: currentData, error: kept.block, message: kept.block }
+          if (group) { if (!group.primary) group.primary = kept.held.taskId; else group.peers.push(kept.held.taskId) }
           return { success: true, data: currentData, held: kept.held, message: kept.message, steps: MAX_STEPS - maxSteps, loop: false }
         }
         if (currentNode.data && currentNode.data.approvalMode === 'pending') {
@@ -2530,7 +2543,7 @@ class BpmCore {
   }
 
   processSyncEvent(tableName, actionType, rowData, oldRow = null, actor = null) {
-    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this._processSyncEvent(tableName, actionType, rowData, oldRow)))
+    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this.holdGroupCtx.run({ primary: null, peers: [] }, () => this._processSyncEvent(tableName, actionType, rowData, oldRow))))
   }
 
   async _processSyncEvent(tableName, actionType, rowData, oldRow = null) {
@@ -2557,6 +2570,14 @@ class BpmCore {
       return { success, data: currentData, message, error: null }
     }
 
+    let firstHeld = null
+    const heldGroup = this.holdGroupCtx.getStore()
+    // um fluxo bloqueou (ou falhou) depois de outros já terem pedido aprovação: ninguém vai gravar, então essas tarefas não valem
+    const discardHeld = async () => {
+      if (!heldGroup || !heldGroup.primary) return
+      try { await retain.discardIds(this, [heldGroup.primary, ...heldGroup.peers]) } catch (e) { this.log.error(`[BPM] Não foi possível cancelar as aprovações do pedido bloqueado: ${e && e.message ? e.message : e}`) }
+    }
+
     for (const flow of this.workflows) {
       const flowData = flow.flow_data
       if (!flowData || !flowData.nodes) continue
@@ -2580,20 +2601,29 @@ class BpmCore {
             if (!result) throw new Error('fluxo síncrono sem resultado')
             currentData = result.data
             if (result.message) message = result.message // Last message wins
-            if (result.success && result.held) return { success: true, data: currentData, held: result.held, message, error: null } // retido: nada mais roda nem é gravado
+            if (result.success && result.held) { // retido: nada é gravado agora; os outros fluxos continuam (cada um pode pedir a sua aprovação para a mesma gravação)
+              if (!firstHeld) firstHeld = result.held
+              continue
+            }
             if (result.success && doneMessages && doneMessages.length) message = [message, ...doneMessages.map(m => m.text)].filter(Boolean).join('\n')
             if (!result.success) {
               this.log.error('[BPM] Fluxo SÍNCRONO bloqueou a ação!')
+              await discardHeld()
               return { success: false, data: currentData, error: result.error || 'Ação bloqueada pelo fluxo.', message }
             }
           } catch (e) {
             this.log.error(`[BPM] Falha na execução do fluxo SÍNCRONO ${flow.name}: ${e && e.message ? e.message : e}`)
+            await discardHeld()
             return { success: false, data: currentData, error: 'Erro interno na execução da automação.', message }
           }
         }
       }
     }
 
+    if (firstHeld) {
+      if (heldGroup && heldGroup.peers.length) await retain.linkGroup(this, heldGroup.primary, heldGroup.peers)
+      return { success: true, data: currentData, held: firstHeld, message, error: null }
+    }
     return { success, data: currentData, message, error: null }
   }
 }
