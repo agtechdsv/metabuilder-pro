@@ -728,6 +728,8 @@ export default function TasksClient() {
                   </div>
                   <span className={'shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ' + st.cls}>{st.label}</span>
                 </div>
+                {t.reason && <div className="text-xs text-neutral-600 dark:text-neutral-300 mt-2">{t.reason}</div>}
+                {t.parts > 1 && <div className="text-xs font-semibold text-violet-600 mt-1">{'Aprovação ' + t.part + ' de ' + t.parts + ' deste pedido'}</div>}
                 {t.dueAt && t.status === 'pending' && <div className="text-xs text-amber-600 mt-2">Prazo: {when(t.dueAt)}</div>}
                 {t.deadlineAt && t.status === 'pending' && <div className={'text-xs mt-1 ' + (Date.parse(t.deadlineAt) < Date.now() ? 'text-red-600' : 'text-amber-600')}>Prazo-limite: {when(t.deadlineAt)}{Date.parse(t.deadlineAt) < Date.now() ? ' · atrasada' : ''}</div>}
                 {t.progress && t.status === 'pending' && <div className="text-xs text-violet-600 mt-1">{t.progress.needed > 1 ? t.progress.votes + ' de ' + t.progress.needed + ' aprovações' : ''}{t.progress.needed > 1 && t.progress.stages > 1 ? ' · ' : ''}{t.progress.stages > 1 ? 'Etapa ' + t.progress.stage + ' de ' + t.progress.stages : ''}</div>}
@@ -743,6 +745,8 @@ export default function TasksClient() {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-lg font-black text-neutral-900 dark:text-white">{open.title}</h2>
+                {open.reason && <div className="text-sm text-neutral-600 dark:text-neutral-300 mt-1">{open.reason}</div>}
+                {open.parts > 1 && <div className="text-xs font-semibold text-violet-600 mt-1">{'Aprovação ' + open.part + ' de ' + open.parts + ' deste pedido'}</div>}
                 <div className="text-xs text-neutral-500 mt-1">
                   {open.workflow ? open.workflow + ' · ' : ''}{open.requestedBy ? 'Pedido por ' + open.requestedBy + ' · ' : ''}{when(open.createdAt)}
                 </div>

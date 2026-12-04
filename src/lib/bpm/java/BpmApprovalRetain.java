@@ -464,12 +464,30 @@ final class BpmApprovalRetain {
         List<Map<String, Object>> rows = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), p);
         if (rows.isEmpty()) return;
         Map<String, Object> t = host.normRow(rows.get(0));
+        int parts = peerIds.size() + 1;
         Map<String, Object> next = new LinkedHashMap<>(host.parseJsonMap(t.get("ctx")));
         next.put("peers", new ArrayList<>(peerIds));
+        next.put("part", 1);
+        next.put("parts", parts);
         List<Object> up = new ArrayList<>();
         up.add(host.toJson(next));
         up.add(t.get("id"));
         host.query("UPDATE mb_approval_tasks SET ctx = " + host.ph(1) + " WHERE id = " + host.ph(2), up);
+        // cada tarefa sabe qual é a sua parte ("Aprovação 2 de 3 deste pedido")
+        for (int i = 0; i < peerIds.size(); i++) {
+            List<Object> q = new ArrayList<>();
+            q.add(peerIds.get(i));
+            List<Map<String, Object>> r = host.query("SELECT * FROM mb_approval_tasks WHERE id = " + host.ph(1), q);
+            if (r.isEmpty()) continue;
+            Map<String, Object> pt = host.normRow(r.get(0));
+            Map<String, Object> pctx = new LinkedHashMap<>(host.parseJsonMap(pt.get("ctx")));
+            pctx.put("part", i + 2);
+            pctx.put("parts", parts);
+            List<Object> pu = new ArrayList<>();
+            pu.add(host.toJson(pctx));
+            pu.add(pt.get("id"));
+            host.query("UPDATE mb_approval_tasks SET ctx = " + host.ph(1) + " WHERE id = " + host.ph(2), pu);
+        }
     }
 
     /** Cancela as tarefas pendentes dadas (rejeição de uma delas, cancelamento do pedido ou bloqueio por outro fluxo). Não avisa ninguém. */

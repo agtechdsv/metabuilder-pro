@@ -16,6 +16,11 @@ export interface ApprovalTask {
   dueAt: string | null
   /** prazo-limite opcional do bloco (só mede; não decide nada) */
   deadlineAt?: string | null
+  /** motivo opcional do bloco (texto com variáveis já resolvido) */
+  reason?: string
+  /** só quando o mesmo pedido tem mais de uma aprovação (vários fluxos): esta é a parte `part` de `parts` */
+  part?: number
+  parts?: number
   allowSelf: boolean
   /** só nas tarefas com quórum ou etapas: quantos já aprovaram, quantos faltam e em que etapa está */
   progress?: { votes: number; needed: number; stage: number; stages: number }

@@ -119,6 +119,17 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     expect(plain.files.has('components/ApprovalHistoryButton.tsx')).toBe(false)
   })
 
+  it('a tela Minhas tarefas do app exportado mostra o motivo e "Aprovação X de N deste pedido" (cartão e detalhe)', async () => {
+    const { files } = await build('postgres', [APPROVAL_FLOW])
+    const client = files.get('app/(protected)/minhas-tarefas/TasksClient.tsx')!
+    expect(client).toContain('{t.reason &&')
+    expect(client).toContain('{open.reason &&')
+    expect(client).toContain("'Aprovação ' + t.part + ' de ' + t.parts + ' deste pedido'")
+    expect(client).toContain("'Aprovação ' + open.part + ' de ' + open.parts + ' deste pedido'")
+    expect(syntaxErrors(client, 'TasksClient.tsx')).toEqual([])
+    expect(client).not.toContain('${')
+  })
+
   it('trava de edição: o registro abre somente leitura com aviso e a lista ganha o cadeado (só nas tabelas com aprovação)', async () => {
     const { files } = await build('postgres', [APPROVAL_FLOW])
     const detail = [...files.entries()].filter(([, s]) => s.includes('<ApprovalLockBanner table={"pedidos"} pk={id} onLock={setApprovalLock} />'))

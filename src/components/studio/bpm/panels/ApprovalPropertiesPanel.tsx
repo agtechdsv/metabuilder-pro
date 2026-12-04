@@ -164,6 +164,18 @@ export function ApprovalPropertiesPanel(props: any) {
       </div>
 
       <div>
+        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.reason_label', 'Motivo (opcional)')}</label>
+        <input
+          type="text"
+          value={selectedNode.data?.approvalReason || ''}
+          onChange={(e) => updateNodeData(selectedNode.id, { approvalReason: e.target.value })}
+          placeholder={t('bpm.approval.reason_placeholder', 'Ex.: Pedido acima de {{pedidos.total}}')}
+          className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
+        />
+        <p className="text-[9px] text-neutral-400 mt-1 leading-relaxed">{t('bpm.approval.reason_hint', 'Aparece no e-mail e na tarefa de quem aprova e fica disponível como {{aprovacao.motivo}} nos e-mails de resposta. Útil quando mais de um fluxo pede aprovação para o mesmo pedido.')}</p>
+      </div>
+
+      <div>
         <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block mb-1">{t('bpm.approval.reminder_title', 'Lembrete por e-mail')}</label>
         <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
           {t('bpm.approval.reminder_desc', 'Se ninguém decidir no prazo, os aprovadores recebem um lembrete (no máximo 3). Deixe em branco para não lembrar. A conferência roda a cada 15 minutos.')}
@@ -292,7 +304,7 @@ export function ApprovalPropertiesPanel(props: any) {
 
       <div className="space-y-1 text-[9px] text-neutral-400 leading-relaxed">
         <p>{t('bpm.approval.after_save_only', 'No modo informativo, use um gatilho de depois de salvar, agendado ou botão (em "Antes de salvar" não funciona: ele precisa responder na hora). Para segurar a edição, use "Gravar como pendente" em "Antes de editar".')}</p>
-        <p>{t('bpm.approval.vars_hint', 'Depois da decisão, os textos das ações seguintes aceitam {{aprovacao.decisao}}, {{aprovacao.comentario}} e {{aprovacao.por}}.')}</p>
+        <p>{t('bpm.approval.vars_hint', 'Depois da decisão, os textos das ações seguintes aceitam {{aprovacao.decisao}}, {{aprovacao.comentario}}, {{aprovacao.por}}, {{aprovacao.motivo}}, {{aprovacao.parte}} e {{aprovacao.titulo}}.')}</p>
       </div>
     </div>
   );

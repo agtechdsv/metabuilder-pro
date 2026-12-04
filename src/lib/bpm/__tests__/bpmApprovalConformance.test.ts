@@ -218,6 +218,7 @@ async function runScenario(sc: any) {
       else ex.mails.forEach((want: any, mi: number) => {
         if (want.to !== undefined && got[mi].to !== want.to) fail(`e-mail ${mi} para ${got[mi].to}`)
         if (want.template !== undefined && got[mi].template !== want.template) fail(`e-mail ${mi} com modelo ${got[mi].template}`)
+        for (const frag of want.bodyHas || []) if (!String(got[mi].body).includes(frag)) fail(`e-mail ${mi} sem o trecho "${frag}"`)
         if (want.subjectStarts !== undefined && !String(got[mi].subject).startsWith(want.subjectStarts)) fail(`e-mail ${mi} com assunto "${got[mi].subject}"`)
       })
     }

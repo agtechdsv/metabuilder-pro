@@ -121,6 +121,22 @@ public class BpmEngine {
     static final class HoldGroup {
         String primary;
         final List<String> peers = new ArrayList<>();
+        /** Avisos aos aprovadores que esperam todos os fluxos terminarem (aí se sabe o "1 de 2"). */
+        final List<Notice> notices = new ArrayList<>();
+    }
+    static final class Notice {
+        final String taskId;
+        final JsonNode d;
+        final String title;
+        final Actor actor;
+        final String reason;
+        Notice(String taskId, JsonNode d, String title, Actor actor, String reason) {
+            this.taskId = taskId;
+            this.d = d;
+            this.title = title;
+            this.actor = actor;
+            this.reason = reason;
+        }
     }
     protected final ThreadLocal<HoldGroup> holdGroupCtx = new ThreadLocal<>();
     /** Dentro de runSkipBefore: nenhum "Antes de..." roda (o documento, com os itens, que o aprovador já decidiu). */
@@ -548,7 +564,7 @@ public class BpmEngine {
         }
         if ("aprovacao".equals(table)) {
             RunCtx ctx = runCtx.get();
-            boolean known = "decisao".equals(field) || "comentario".equals(field) || "por".equals(field);
+            boolean known = "decisao".equals(field) || "comentario".equals(field) || "por".equals(field) || "motivo".equals(field) || "parte".equals(field) || "titulo".equals(field);
             if (ctx != null && ctx.approval != null && known) return ctx.approval.getOrDefault(field, "");
             if (human && known) return "";
             return UNDEF;
@@ -2212,6 +2228,12 @@ public class BpmEngine {
                 if (!heldGroup.peers.isEmpty()) {
                     try { retain.linkGroup(heldGroup.primary, heldGroup.peers); } catch (Exception e) { error("[BPM] Não foi possível ligar as aprovações do pedido: " + e.getMessage()); }
                 }
+                // agora que se sabe quantas aprovações o pedido tem, avisa os aprovadores (cada e-mail diz "Aprovação 1 de 2 deste pedido")
+                List<String> ids = new ArrayList<>();
+                ids.add(heldGroup.primary);
+                ids.addAll(heldGroup.peers);
+                for (Notice n : heldGroup.notices) notifyApprovers(n.d, n.title, n.actor, false, n.reason, ids.indexOf(n.taskId) + 1, ids.size());
+                heldGroup.notices.clear();
                 SyncResult held = new SyncResult();
                 held.data = current;
                 held.held = firstHeld;
@@ -2233,6 +2255,7 @@ public class BpmEngine {
     /** Um fluxo bloqueou (ou falhou) depois de outros já terem pedido aprovação: ninguém vai gravar, então essas tarefas não valem. */
     private void discardHeld(HoldGroup g) {
         if (g == null || g.primary == null) return;
+        g.notices.clear(); // ninguém vai aprovar nada: não avisa
         try {
             List<String> ids = new ArrayList<>();
             ids.add(g.primary);
@@ -2560,6 +2583,9 @@ public class BpmEngine {
         String title = htmlToText(rawTitle);
         if (title.isEmpty()) title = str(d, "label") != null && !str(d, "label").isEmpty() ? str(d, "label") : "Aprovação em " + table;
         title = clip(title, 500);
+        // Motivo (opcional): texto livre com variáveis, mostrado a quem aprova (e-mail, cartão) e disponível como {{aprovacao.motivo}}
+        String rawReason = replaceVariables(str(d, "approvalReason") == null ? "" : str(d, "approvalReason"), table, data, null, null, true);
+        String reason = clip(htmlToText(rawReason), 500);
         Flow flow = store != null ? store.flow : null;
         double hours = jsNumber(fromJson(d.get("approvalDueHours")));
         String dueAt = !Double.isNaN(hours) && hours > 0 ? iso(java.time.Instant.now().plusMillis((long) (Math.min(hours, 8760) * 3600 * 1000))) : null;
@@ -2576,6 +2602,7 @@ public class BpmEngine {
         // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
         String limitAt = approvalDeadlineAt(d, java.time.Instant.now());
         if (limitAt != null) ctx.put("deadlineAt", limitAt);
+        if (!reason.isEmpty()) ctx.put("reason", reason);
         if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
         String pk = pkOfRow(data);
@@ -2608,8 +2635,18 @@ public class BpmEngine {
         addApprovalHistory(taskId, table, pk, "requested", actor, title);
         if (store != null) store.waiting = true;
         info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
-        notifyApprovers(d, title, actor, false);
+        // pedido retido por vários fluxos: o aviso espera todos os fluxos terminarem (aí se sabe o "1 de 2"); sem grupo, avisa já
+        HoldGroup grp = holdGroupCtx.get();
+        if (extraCtx != null && "hold".equals(extraCtx.get("mode")) && grp != null) grp.notices.add(new Notice(taskId, d, title, actor, reason));
+        else notifyApprovers(d, title, actor, false, reason, 0, 0);
         return taskId;
+    }
+
+    /** Motivo e "parte X de N" que vão no e-mail ao aprovador (guardados no ctx da tarefa). */
+    private void notifyApproversOf(JsonNode d, Map<String, Object> task, Actor actor, boolean reminder) {
+        Map<String, Object> c = parseJsonMap(task.get("ctx"));
+        notifyApprovers(d, String.valueOf(task.get("title")), actor, reminder, c.get("reason") == null ? "" : String.valueOf(c.get("reason")),
+            c.get("part") instanceof Number ? ((Number) c.get("part")).intValue() : 0, c.get("parts") instanceof Number ? ((Number) c.get("parts")).intValue() : 0);
     }
 
     /**
@@ -2800,7 +2837,7 @@ public class BpmEngine {
             addApprovalHistory(id, str(task, "table_name"), str(task, "record_pk"), "stage_approved", a, note);
             Object req = task.get("requested_by");
             Actor requester = req == null ? null : new Actor(String.valueOf(req), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
-            notifyApprovers(wrap, String.valueOf(task.get("title")), requester, false);
+            notifyApproversOf(wrap, task, requester, false);
             progress.put("votes", 0);
             progress.put("needed", needed);
             progress.put("stage", stage + 1);
@@ -2870,7 +2907,7 @@ public class BpmEngine {
             fake.set("emailGroupsUsers", sel);
             Object by = t.get("requested_by");
             Actor requester = by == null ? null : new Actor(String.valueOf(by), null, t.get("requested_by_name") == null ? null : String.valueOf(t.get("requested_by_name")), null);
-            notifyApprovers(fake, String.valueOf(t.get("title")), requester, true);
+            notifyApproversOf(fake, t, requester, true);
             sent++;
         }
         return sent;
@@ -2882,7 +2919,7 @@ public class BpmEngine {
     }
 
     /** E-mail aos aprovadores (o mesmo seletor de usuários e grupos do nó de e-mail). Falha no envio não desfaz a tarefa. */
-    private void notifyApprovers(JsonNode d, String title, Actor actor, boolean reminder) {
+    private void notifyApprovers(JsonNode d, String title, Actor actor, boolean reminder, String reason, int part, int parts) {
         try {
             String resolved = ports.recipients != null ? ports.recipients.resolveSystem(d) : null;
             String to = resolved == null ? "" : resolved;
@@ -2896,6 +2933,8 @@ public class BpmEngine {
                 + "<div style=\"border-left: 4px solid " + (reminder ? "#ef4444" : "#3b82f6") + "; background-color: #f9fafb; border-radius: 8px; padding: 16px 18px; margin: 0 0 24px 0;\">"
                 + "<p style=\"margin: 0 0 8px 0; font-size: 11px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; color: #9ca3af;\">Aprovação</p>"
                 + "<p style=\"margin: 0 0 10px 0; font-size: 18px; font-weight: bold; color: #111827;\">" + escapeHtml(title) + "</p>"
+                + (reason == null || reason.isEmpty() ? "" : "<p style=\"margin: 0 0 10px 0; font-size: 14px; color: #374151;\">" + escapeHtml(reason) + "</p>")
+                + (parts > 1 ? "<p style=\"margin: 0 0 6px 0; font-size: 13px; color: #6b7280;\">Aprovação <b style=\"color: #374151;\">" + part + " de " + parts + "</b> deste pedido</p>" : "")
                 + row
                 + "</div>"
                 + "<p style=\"margin: 0 0 6px 0;\">Para aprovar ou rejeitar, abra <b>Minhas tarefas</b> no aplicativo.</p>"
@@ -2936,7 +2975,13 @@ public class BpmEngine {
         v.put("decidedAt", r.get("decided_at"));
         v.put("comment", r.get("decision_comment") == null ? "" : r.get("decision_comment"));
         v.put("dueAt", r.get("due_at"));
-        v.put("deadlineAt", parseJsonMap(r.get("ctx")).get("deadlineAt"));
+        Map<String, Object> tctx = parseJsonMap(r.get("ctx"));
+        v.put("deadlineAt", tctx.get("deadlineAt"));
+        if (tctx.get("reason") != null && !String.valueOf(tctx.get("reason")).isEmpty()) v.put("reason", String.valueOf(tctx.get("reason")));
+        if (tctx.get("parts") instanceof Number && ((Number) tctx.get("parts")).intValue() > 1) {
+            v.put("part", ((Number) tctx.get("part")).intValue());
+            v.put("parts", ((Number) tctx.get("parts")).intValue());
+        }
         v.put("allowSelf", jsNumberOr0(r.get("allow_self")) != 0);
         List<List<String>> summary = new ArrayList<>();
         int n = 0;
@@ -3372,7 +3417,7 @@ public class BpmEngine {
         addApprovalHistory(String.valueOf(task.get("id")), str(task, "table_name"), str(task, "record_pk"), "delegated", actor, clip(by + " → " + label + (note.isEmpty() ? "" : ": " + note), 1000));
         Object req = task.get("requested_by");
         Actor requester = req == null ? null : new Actor(String.valueOf(req), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
-        notifyApprovers(fake, String.valueOf(task.get("title")), requester, false);
+        notifyApproversOf(fake, task, requester, false);
         return mapOf("ok", true);
     }
 
@@ -3410,6 +3455,7 @@ public class BpmEngine {
     }
 
     /** confirmConflict: o aprovador viu o que mudou no registro (política "avisar o gerente" do nível 2) e confirma gravar por cima. */
+    @SuppressWarnings("unchecked")
     protected Map<String, Object> decideApproval(String taskId, String decision, String comment, Actor actor, boolean confirmConflict) throws Exception {
         Actor a = cleanActor(actor);
         if (a == null) throw new IllegalStateException("Usuário não identificado.");
@@ -3500,20 +3546,70 @@ public class BpmEngine {
         // modo "gravar como pendente": aprovar aplica o valor pedido ao campo de estado; rejeitar devolve o anterior
         String stateWarning = "pending".equals(taskCtx.get("mode")) ? hold.applyStateDecision(task, taskCtx, decision, a) : null;
 
+        // pedido retido por mais de um fluxo: as saídas "Aprovado" só correm quando a gravação acontece (na última aprovação), todas de uma vez;
+        // antes disso esta decisão fica registrada e o fluxo espera. Rejeitar retoma só a saída "Rejeitado" desta tarefa (as outras foram canceladas)
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (group != null && "approved".equals(decision) && !isFinal) {
+            result.put("ok", true);
+            result.put("resumed", false);
+            result.put("waiting", true);
+            result.put("messages", new ArrayList<>());
+            if (stateWarning != null) result.put("warning", stateWarning);
+            return result;
+        }
+        List<Object[]> queue = new ArrayList<>(); // { tarefa, quem decidiu (Actor), comentário }
+        if (group != null && "approved".equals(decision)) {
+            for (BpmApprovalRetain.Member m : group.all) {
+                if (String.valueOf(m.task.get("id")).equals(id)) queue.add(new Object[]{task, a, note});
+                else queue.add(new Object[]{m.task, new Actor(text(m.task.get("decided_by")), null, text(m.task.get("decided_by_name")), null), text(m.task.get("decision_comment"))});
+            }
+        } else queue.add(new Object[]{task, a, note});
+        List<Object> msgs = new ArrayList<>();
+        boolean resumed = false;
+        String warning = null;
+        for (Object[] q : queue) {
+            ResumeOut out = resumeApprovalTask((Map<String, Object>) q[0], decision, (Actor) q[1], (String) q[2]);
+            for (UserMessage um : out.messages) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("text", um.text);
+                m.put("type", um.type);
+                msgs.add(m);
+            }
+            if (out.resumed) resumed = true;
+            else if (out.warning != null && String.valueOf(((Map<String, Object>) q[0]).get("id")).equals(id)) warning = out.warning;
+        }
+        result.put("ok", true);
+        result.put("resumed", resumed);
+        result.put("messages", resumed ? msgs : new ArrayList<>());
+        if (!resumed && warning != null) result.put("warning", (stateWarning == null ? "" : stateWarning + " ") + warning);
+        else if (stateWarning != null) result.put("warning", stateWarning);
+        return result;
+    }
+
+    private static String text(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    static final class ResumeOut {
+        boolean resumed;
+        List<UserMessage> messages = new ArrayList<>();
+        String warning;
+    }
+
+    /** Retoma o fluxo de uma tarefa decidida pela saída "approved" ou "rejected" do bloco (com {{aprovacao.*}} disponível). */
+    private ResumeOut resumeApprovalTask(Map<String, Object> task, String decision, Actor decider, String note) throws Exception {
+        ResumeOut out = new ResumeOut();
+        Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
         Flow flow = null;
         for (Flow f : workflows) if (f.id.equals(String.valueOf(task.get("workflow_id")))) flow = f;
         JsonNode node = null;
         if (flow != null && arr(flow.data, "nodes") != null) {
             for (JsonNode n : arr(flow.data, "nodes")) if (String.valueOf(task.get("node_id")).equals(str(n, "id")) && "approval".equals(str(n, "type"))) node = n;
         }
-        Map<String, Object> result = new LinkedHashMap<>();
         if (node == null) {
             warn("[BPM] Decisão registrada, mas o fluxo (ou o bloco de aprovação) não existe mais ou está inativo.");
-            result.put("ok", true);
-            result.put("resumed", false);
-            result.put("messages", new ArrayList<>());
-            result.put("warning", (stateWarning == null ? "" : stateWarning + " ") + "A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.");
-            return result;
+            out.warning = "A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.";
+            return out;
         }
         Map<String, Object> record = new LinkedHashMap<>(parseJsonMap(task.get("record_snapshot")));
         try { // registro como está hoje (pode ter mudado desde o pedido); sem o registro, vale o guardado
@@ -3534,17 +3630,22 @@ public class BpmEngine {
         final String table = String.valueOf(task.get("table_name"));
         final String dec = decision;
         final String noteF = note;
-        final Actor decider = a;
+        final Actor who = decider;
+        final String motivo = taskCtx.get("reason") == null ? "" : String.valueOf(taskCtx.get("reason"));
+        final String parte = taskCtx.get("parts") instanceof Number && ((Number) taskCtx.get("parts")).intValue() > 1 ? ((Number) taskCtx.get("part")).intValue() + " de " + ((Number) taskCtx.get("parts")).intValue() : "";
+        final String titulo = task.get("title") == null ? "" : String.valueOf(task.get("title"));
         Actor prev = actorCtx.get();
         actorCtx.set(requester);
-        List<UserMessage> messages;
         try {
-            messages = runReported(fl, table, "aprovação", () -> {
+            out.messages = runReported(fl, table, "aprovação", () -> {
                 RunCtx ctx = runCtx.get();
                 Map<String, String> ap = new LinkedHashMap<>();
                 ap.put("decisao", "approved".equals(dec) ? "aprovado" : "rejeitado");
                 ap.put("comentario", noteF == null ? "" : noteF);
-                ap.put("por", decider.name != null ? decider.name : (decider.email != null ? decider.email : decider.id));
+                ap.put("por", who == null ? "" : (who.name != null ? who.name : (who.email != null ? who.email : (who.id == null ? "" : who.id))));
+                ap.put("motivo", motivo);
+                ap.put("parte", parte);
+                ap.put("titulo", titulo);
                 ctx.approval = ap;
                 restoreDatasets(ctx, taskCtx);
                 return traverseGraph(fl.data, nd, table, rec, dec);
@@ -3552,18 +3653,8 @@ public class BpmEngine {
         } finally {
             actorCtx.set(prev);
         }
-        result.put("ok", true);
-        result.put("resumed", true);
-        List<Object> msgs = new ArrayList<>();
-        for (UserMessage um : messages) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("text", um.text);
-            m.put("type", um.type);
-            msgs.add(m);
-        }
-        result.put("messages", msgs);
-        if (stateWarning != null) result.put("warning", stateWarning);
-        return result;
+        out.resumed = true;
+        return out;
     }
 
     /**

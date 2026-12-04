@@ -244,7 +244,15 @@ module.exports = function approvalRetain(deps) {
     if (!rows.length) return
     const t = await core.normRow(rows[0])
     const ctx = parseJson(t.ctx, {})
-    await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [JSON.stringify({ ...ctx, peers: peerIds.map(String) }), t.id])
+    const ids = [String(primaryId), ...peerIds.map(String)]
+    await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [JSON.stringify({ ...ctx, peers: peerIds.map(String), part: 1, parts: ids.length }), t.id])
+    // cada tarefa sabe qual é a sua parte ("Aprovação 2 de 3 deste pedido")
+    for (let i = 1; i < ids.length; i++) {
+      const r = await core.executeQuery(`SELECT * FROM mb_approval_tasks WHERE id = ${core.ph(1)}`, [ids[i]])
+      if (!r.length) continue
+      const pt = await core.normRow(r[0])
+      await core.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${core.ph(1)} WHERE id = ${core.ph(2)}`, [JSON.stringify({ ...parseJson(pt.ctx, {}), part: i + 1, parts: ids.length }), pt.id])
+    }
   }
 
   /** Cancela as tarefas pendentes dadas (rejeição de uma delas, cancelamento do pedido ou bloqueio por outro fluxo). Não avisa ninguém. */

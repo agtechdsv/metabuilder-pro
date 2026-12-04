@@ -1239,6 +1239,147 @@
           "target": "ap"
         }
       ]
+    },
+    "reter_criar_log": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido acima de 10.000",
+            "approvalMode": "hold",
+            "approvalReason": "Valor alto: {{pedidos.total}}"
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "A aprovado ({{aprovacao.parte}}) {{aprovacao.motivo}} por {{aprovacao.por}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "A negado ({{aprovacao.parte}})"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
+    },
+    "reter_criar_zeca_log": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Vendas": [
+                "30"
+              ]
+            },
+            "approvalTitle": "Aprovação padrão",
+            "approvalMode": "hold"
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "B aprovado ({{aprovacao.parte}}) {{aprovacao.motivo}} por {{aprovacao.por}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "no",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "B negado ({{aprovacao.parte}})"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        },
+        {
+          "source": "ap",
+          "target": "no",
+          "sourceHandle": "rejected"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -6050,6 +6191,239 @@
               }
             ],
             "writes": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "dois fluxos retendo o pedido: os e-mails aos aprovadores dizem \"Aprovação 1 de 2\" e o motivo; as saídas \"Aprovado\" só correm na última aprovação, todas juntas",
+      "dialect": "postgres",
+      "flow": "reter_criar_log",
+      "flowsExtra": [
+        "reter_criar_zeca_log"
+      ],
+      "tables": {
+        "pedidos": [],
+        "audit_log": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "id": 7,
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "data": {
+                "id": 7,
+                "status": "Novo",
+                "total": 20000
+              }
+            },
+            "mails": [
+              {
+                "to": "gerente@exemplo.com",
+                "template": "modern",
+                "subjectStarts": "Aprovação pendente: Pedido acima de 10.000",
+                "bodyHas": [
+                  "Aprovação <b style=\"color: #374151;\">1 de 2</b> deste pedido",
+                  "Valor alto: 20000"
+                ]
+              },
+              {
+                "to": "gerente@exemplo.com",
+                "template": "modern",
+                "subjectStarts": "Aprovação pendente: Aprovação padrão",
+                "bodyHas": [
+                  "Aprovação <b style=\"color: #374151;\">2 de 2</b> deste pedido"
+                ]
+              }
+            ],
+            "tasks": [
+              {
+                "status": "pending",
+                "ctx": {
+                  "part": 1,
+                  "parts": 2,
+                  "reason": "Valor alto: 20000"
+                }
+              },
+              {
+                "status": "pending",
+                "ctx": {
+                  "part": 2,
+                  "parts": 2
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "list",
+          "actor": "zeca",
+          "view": "pending",
+          "expect": {
+            "titles": [
+              "Aprovação padrão"
+            ],
+            "result": {
+              "tasks": [
+                {
+                  "part": 2,
+                  "parts": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "approved",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "waiting": true
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              },
+              {
+                "status": "approved"
+              }
+            ],
+            "tableRows": {
+              "pedidos": [],
+              "audit_log": []
+            },
+            "writes": [],
+            "queries": []
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "comment": "ok",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "writes": [
+              {
+                "action": "create",
+                "table": "pedidos"
+              }
+            ],
+            "queries": [
+              {
+                "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
+                "params": [
+                  "A aprovado (1 de 2) Valor alto: 20000 por Gil"
+                ]
+              },
+              {
+                "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
+                "params": [
+                  "B aprovado (2 de 2)  por Zeca"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "dois fluxos retendo o pedido: rejeitar roda só a saída \"Rejeitado\" da tarefa rejeitada (a outra é cancelada e nada de \"aprovado\" sai)",
+      "dialect": "postgres",
+      "flow": "reter_criar_log",
+      "flowsExtra": [
+        "reter_criar_zeca_log"
+      ],
+      "tables": {
+        "pedidos": [],
+        "audit_log": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "id": 7,
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {},
+              "data": {
+                "id": 7,
+                "status": "Novo",
+                "total": 20000
+              }
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 1,
+          "decision": "approved",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "waiting": true
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "rejected",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "tasks": [
+              {
+                "status": "rejected"
+              },
+              {
+                "status": "approved"
+              }
+            ],
+            "writes": [],
+            "tableRows": {
+              "pedidos": []
+            },
+            "queries": [
+              {
+                "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
+                "params": [
+                  "A negado (1 de 2)"
+                ]
+              }
+            ]
           }
         }
       ]

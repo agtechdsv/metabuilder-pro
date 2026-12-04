@@ -351,6 +351,10 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                     <h3 className="text-sm font-bold text-neutral-900 dark:text-white leading-snug">{task.title}</h3>
                     <Badge status={task.status} />
                   </div>
+                  {task.reason && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300 leading-snug">{task.reason}</p>}
+                  {task.parts && task.parts > 1 && (
+                    <p className="mt-1 text-[11px] font-semibold text-violet-600 dark:text-violet-400">{t('approvals.part_of', 'Aprovação {part} de {parts} deste pedido').replace('{part}', String(task.part)).replace('{parts}', String(task.parts))}</p>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-2.5 text-[11px] text-neutral-500">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-5 h-5 rounded-full bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300 text-[9px] font-black flex items-center justify-center">{initials(task.requestedBy)}</span>
@@ -388,6 +392,10 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
                 <div className="space-y-2 min-w-0">
                   <Badge status={detail.status} />
                   <h2 className="text-base font-black text-neutral-900 dark:text-white leading-snug">{detail.title}</h2>
+                  {detail.reason && <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-snug">{detail.reason}</p>}
+                  {detail.parts && detail.parts > 1 && (
+                    <p className="text-[11px] font-semibold text-violet-600 dark:text-violet-400">{t('approvals.part_of', 'Aprovação {part} de {parts} deste pedido').replace('{part}', String(detail.part)).replace('{parts}', String(detail.parts))}</p>
+                  )}
                   <p className="text-[11px] text-neutral-500 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-5 h-5 rounded-full bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300 text-[9px] font-black flex items-center justify-center">{initials(detail.requestedBy)}</span>

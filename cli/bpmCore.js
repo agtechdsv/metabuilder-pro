@@ -355,7 +355,7 @@ class BpmCore {
     this.runCtx = new AsyncLocalStorage()
     this.actorCtx = new AsyncLocalStorage() // quem agiu, durante o processamento de um evento
     this.oldRowCtx = new AsyncLocalStorage() // o registro como estava ANTES da edição (para regras "valor anterior" das condições)
-    this.holdGroupCtx = new AsyncLocalStorage() // uma gravação, vários fluxos "Antes de..." que retêm: { primary, peers } (a 1ª tarefa guarda a proposta)
+    this.holdGroupCtx = new AsyncLocalStorage() // uma gravação, vários fluxos "Antes de..." que retêm: { primary, peers, notices } (a 1ª tarefa guarda a proposta)
     this.unheldCtx = new AsyncLocalStorage() // dentro de runUnheld: os blocos "só gravar após aprovar" deixam passar (a gravação JÁ foi aprovada)
     this.skipBeforeCtx = new AsyncLocalStorage() // dentro de runSkipBefore: nenhum "Antes de..." roda (os itens de um documento já aprovado)
     this.workflows = []
@@ -592,8 +592,9 @@ class BpmCore {
     if (table === 'aprovacao') {
       // decisão que retomou o fluxo: {{aprovacao.decisao}} (aprovado/rejeitado), {{aprovacao.comentario}} e {{aprovacao.por}}
       const ap = store && store.approval
-      if (ap && (field === 'decisao' || field === 'comentario' || field === 'por')) return String(ap[field] || '')
-      if (human && (field === 'decisao' || field === 'comentario' || field === 'por')) return ''
+      const known = field === 'decisao' || field === 'comentario' || field === 'por' || field === 'motivo' || field === 'parte' || field === 'titulo'
+      if (ap && known) return String(ap[field] || '')
+      if (human && known) return ''
       return undefined
     }
     if (table === 'sistema') {
@@ -1717,6 +1718,9 @@ class BpmCore {
     const actor = this.actorCtx.getStore()
     const rawTitle = await this.replaceVariables(String(d.approvalTitle || ''), table, data, null, null, true)
     const title = String(htmlToText(rawTitle) || d.label || `Aprovação em ${table}`).slice(0, 500)
+    // Motivo (opcional): texto livre com variáveis, mostrado a quem aprova (e-mail, cartão) e disponível como {{aprovacao.motivo}}
+    const rawReason = await this.replaceVariables(String(d.approvalReason || ''), table, data, null, null, true)
+    const reason = String(htmlToText(rawReason) || '').slice(0, 500)
     const flow = store.flow || {}
     const hours = Number(d.approvalDueHours)
     const dueAt = Number.isFinite(hours) && hours > 0 ? new Date(Date.now() + Math.min(hours, 8760) * 3600 * 1000).toISOString() : null
@@ -1725,7 +1729,7 @@ class BpmCore {
     // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
     const limitAt = this.approvalDeadlineAt(d, new Date())
     const deadline = limitAt ? { deadlineAt: limitAt } : {}
-    const rule = { ...approvalRule(d), ...deadline }
+    const rule = { ...approvalRule(d), ...deadline, ...(reason ? { reason } : {}) }
     // "Maioria dos aprovadores": conta as pessoas escolhidas AGORA e grava o número na tarefa (não muda se o perfil mudar depois)
     if (d.approvalQuorumMode === 'majority') {
       const majority = await this.approvalMajority(d, actor)
@@ -1744,7 +1748,10 @@ class BpmCore {
     await this.addApprovalHistory(task, 'requested', actor, title)
     store.waiting = true
     this.log.info(`[BPM] Aprovação pedida: "${title}" (aguardando ${assignees.groups.length} perfil(is) e ${assignees.users.length} usuário(s)).`)
-    await this.notifyApprovers(d, title, actor)
+    // pedido retido por vários fluxos: o aviso espera todos os fluxos terminarem (aí se sabe o "1 de 2"); sem grupo, avisa já
+    const group = this.holdGroupCtx.getStore()
+    if (extraCtx && extraCtx.mode === 'hold' && group) group.notices.push({ taskId: task.id, d, title, actor, reason })
+    else await this.notifyApprovers(d, title, actor, false, { reason })
     return { taskId: task.id, title }
   }
 
@@ -1826,14 +1833,19 @@ class BpmCore {
       const a = parseJson(t.assignees, { users: [], groups: [] })
       // mesma escolha do bloco (perfis inteiros e usuários), remontada a partir da tarefa
       const emailGroupsUsers = { ...Object.fromEntries((a.groups || []).map(g => [g, 'all'])), ...((a.users || []).length ? { __usuarios: a.users } : {}) }
-      await this.notifyApprovers({ emailGroupsUsers }, t.title, t.requested_by ? { id: t.requested_by, name: t.requested_by_name || undefined } : null, true)
+      await this.notifyApprovers({ emailGroupsUsers }, t.title, t.requested_by ? { id: t.requested_by, name: t.requested_by_name || undefined } : null, true, this.approvalMailExtra(parseJson(t.ctx, {})))
       sent++
     }
     return sent
   }
 
+  /** Motivo e "parte X de N" que vão no e-mail ao aprovador (guardados no ctx da tarefa). */
+  approvalMailExtra(ctx) {
+    return { reason: ctx && ctx.reason ? String(ctx.reason) : '', part: ctx && ctx.part, parts: ctx && ctx.parts }
+  }
+
   /** E-mail aos aprovadores (o mesmo seletor de usuários e grupos do nó de e-mail). Falha no envio não desfaz a tarefa. */
-  async notifyApprovers(d, title, actor, reminder = false) {
+  async notifyApprovers(d, title, actor, reminder = false, extra = {}) {
     try {
       const rec = this.ports.recipients
       const to = rec && typeof rec.resolveSystem === 'function' ? ((await rec.resolveSystem(d)) || '') : ''
@@ -1850,6 +1862,8 @@ class BpmCore {
         + `<div style="border-left: 4px solid ${reminder ? '#ef4444' : '#3b82f6'}; background-color: #f9fafb; border-radius: 8px; padding: 16px 18px; margin: 0 0 24px 0;">`
         + `<p style="margin: 0 0 8px 0; font-size: 11px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; color: #9ca3af;">Aprovação</p>`
         + `<p style="margin: 0 0 10px 0; font-size: 18px; font-weight: bold; color: #111827;">${esc(title)}</p>`
+        + (extra.reason ? `<p style="margin: 0 0 10px 0; font-size: 14px; color: #374151;">${esc(extra.reason)}</p>` : '')
+        + (Number(extra.parts) > 1 ? `<p style="margin: 0 0 6px 0; font-size: 13px; color: #6b7280;">Aprovação <b style="color: #374151;">${Number(extra.part)} de ${Number(extra.parts)}</b> deste pedido</p>` : '')
         + row
         + `</div>`
         + `<p style="margin: 0 0 6px 0;">Para aprovar ou rejeitar, abra <b>Minhas tarefas</b> no aplicativo.</p>`
@@ -1869,7 +1883,9 @@ class BpmCore {
   /** Tarefa do banco → o que vai para a tela (a lista leva só um resumo do registro; o detalhe leva o registro todo). */
   taskView(r, full) {
     const snapshot = parseJson(r.record_snapshot, {})
+    const tctx = parseJson(r.ctx, {})
     return {
+      ...(tctx.reason ? { reason: String(tctx.reason) } : {}), ...(Number(tctx.parts) > 1 ? { part: Number(tctx.part), parts: Number(tctx.parts) } : {}),
       id: r.id, title: r.title, status: r.status, table: r.table_name, recordPk: r.record_pk, workflow: r.workflow_name,
       requestedBy: r.requested_by_name || r.requested_by || '', requestedById: r.requested_by || '', createdAt: r.created_at,
       decidedBy: r.decided_by_name || r.decided_by || '', decidedAt: r.decided_at || null, comment: r.decision_comment || '',
@@ -2148,7 +2164,7 @@ class BpmCore {
       [JSON.stringify(nextAssignees), task.id],
     )
     await this.addApprovalHistory(task, 'delegated', actor, `${by} → ${label}${note ? ': ' + note : ''}`.slice(0, 1000))
-    await this.notifyApprovers({ emailGroupsUsers: { __usuarios: [target] } }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null)
+    await this.notifyApprovers({ emailGroupsUsers: { __usuarios: [target] } }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null, false, this.approvalMailExtra(parseJson(task.ctx, {})))
     return { ok: true }
   }
 
@@ -2186,7 +2202,7 @@ class BpmCore {
       const next = { ...ctx, votes: [], stagesLeft: stages.slice(1), stage: stage + 1 }
       await this.executeQuery(`UPDATE mb_approval_tasks SET ctx = ${this.ph(1)}, assignees = ${this.ph(2)} WHERE id = ${this.ph(3)} AND status = 'pending'`, [JSON.stringify(next), JSON.stringify(assignees), task.id])
       await this.addApprovalHistory(task, 'stage_approved', a, note)
-      await this.notifyApprovers({ emailGroupsUsers: sel }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null)
+      await this.notifyApprovers({ emailGroupsUsers: sel }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null, false, this.approvalMailExtra(ctx))
       return { ok: true, resumed: false, messages: [], progress: { votes: 0, needed, stage: stage + 1, stages: stage + stages.length } }
     }
     throw new Error('Não foi possível registrar o seu voto agora. Tente de novo.')
@@ -2255,11 +2271,35 @@ class BpmCore {
     const stateWarning = taskCtx.mode === 'pending' ? await hold.applyStateDecision(this, task, taskCtx, decision, a) : null
     const withWarning = (r) => (stateWarning ? { ...r, warning: [stateWarning, r.warning].filter(Boolean).join(' ') } : r)
 
+    // pedido retido por mais de um fluxo: as saídas "Aprovado" só correm quando a gravação acontece (na última aprovação), todas de uma vez;
+    // antes disso esta decisão fica registrada e o fluxo espera. Rejeitar retoma só a saída "Rejeitado" desta tarefa (as outras foram canceladas)
+    if (group && decision === 'approved' && !isFinal) return withWarning({ ok: true, resumed: false, waiting: true, messages: [] })
+    const queue = group && decision === 'approved'
+      ? group.all.map(x => (x.t.id === task.id ? { t: task, by: a, note } : { t: x.t, by: { id: x.t.decided_by, name: x.t.decided_by_name }, note: x.t.decision_comment || null }))
+      : [{ t: task, by: a, note }]
+    const all = []
+    let warning = null
+    let resumed = false
+    for (const q of queue) {
+      const out = await this.resumeApprovalTask(q.t, decision, q.by, q.note)
+      all.push(...out.messages)
+      if (out.resumed) resumed = true
+      else if (out.warning && q.t.id === task.id) warning = out.warning
+    }
+    if (!resumed) return withWarning({ ok: true, resumed: false, messages: [], warning: warning || undefined })
+    return withWarning({ ok: true, resumed: true, messages: all })
+  }
+
+  /**
+   * Retoma o fluxo de uma tarefa decidida pela saída "approved" ou "rejected" do bloco (com {{aprovacao.*}} disponível). Devolve
+   * { resumed, messages } ou { resumed: false, warning } quando o fluxo (ou o bloco) não existe mais.
+   */
+  async resumeApprovalTask(task, decision, by, note) {
     const flow = (this.workflows || []).find(w => w.id === task.workflow_id)
     const node = flow && flow.flow_data && Array.isArray(flow.flow_data.nodes) ? flow.flow_data.nodes.find(n => n.id === task.node_id && n.type === 'approval') : null
     if (!node) {
       this.log.warn('[BPM] Decisão registrada, mas o fluxo (ou o bloco de aprovação) não existe mais ou está inativo.')
-      return withWarning({ ok: true, resumed: false, messages: [], warning: 'A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.' })
+      return { resumed: false, messages: [], warning: 'A decisão foi registrada, mas o fluxo foi alterado ou desativado e não continuou.' }
     }
     let record = parseJson(task.record_snapshot, {})
     try { // registro como está hoje (pode ter mudado desde o pedido); sem o registro, vale o guardado
@@ -2274,11 +2314,14 @@ class BpmCore {
     const messages = await this.actorCtx.run(requester, () => this.runReported(flow, task.table_name, 'aprovação', async () => {
       const store = this.runCtx.getStore()
       store.datasets = ctx.datasets || {}
-      store.approval = { decisao: decision === 'approved' ? 'aprovado' : 'rejeitado', comentario: note || '', por: a.name || a.email || a.id }
+      store.approval = {
+        decisao: decision === 'approved' ? 'aprovado' : 'rejeitado', comentario: note || '', por: (by && (by.name || by.email || by.id)) || '',
+        motivo: ctx.reason || '', parte: Number(ctx.parts) > 1 ? `${Number(ctx.part)} de ${Number(ctx.parts)}` : '', titulo: task.title || '',
+      }
       const result = await this.traverseGraph(flow.flow_data, { ...node, __resume: decision }, task.table_name, record)
       return { steps: result?.steps || 0, loop: !!result?.loop }
     }))
-    return withWarning({ ok: true, resumed: true, messages: messages || [] })
+    return { resumed: true, messages: messages || [] }
   }
 
   /** Como normRow, mas mantém o caso das chaves (o registro do app usa os nomes de coluna como estão). */
@@ -2543,7 +2586,7 @@ class BpmCore {
   }
 
   processSyncEvent(tableName, actionType, rowData, oldRow = null, actor = null) {
-    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this.holdGroupCtx.run({ primary: null, peers: [] }, () => this._processSyncEvent(tableName, actionType, rowData, oldRow))))
+    return this.actorCtx.run(cleanActor(actor), () => this.oldRowCtx.run(oldRow || null, () => this.holdGroupCtx.run({ primary: null, peers: [], notices: [] }, () => this._processSyncEvent(tableName, actionType, rowData, oldRow))))
   }
 
   async _processSyncEvent(tableName, actionType, rowData, oldRow = null) {
@@ -2575,6 +2618,7 @@ class BpmCore {
     // um fluxo bloqueou (ou falhou) depois de outros já terem pedido aprovação: ninguém vai gravar, então essas tarefas não valem
     const discardHeld = async () => {
       if (!heldGroup || !heldGroup.primary) return
+      heldGroup.notices.length = 0 // ninguém vai aprovar nada: não avisa
       try { await retain.discardIds(this, [heldGroup.primary, ...heldGroup.peers]) } catch (e) { this.log.error(`[BPM] Não foi possível cancelar as aprovações do pedido bloqueado: ${e && e.message ? e.message : e}`) }
     }
 
@@ -2622,6 +2666,12 @@ class BpmCore {
 
     if (firstHeld) {
       if (heldGroup && heldGroup.peers.length) await retain.linkGroup(this, heldGroup.primary, heldGroup.peers)
+      // agora que se sabe quantas aprovações o pedido tem, avisa os aprovadores (cada e-mail diz "Aprovação 1 de 2 deste pedido")
+      if (heldGroup) {
+        const ids = [heldGroup.primary, ...heldGroup.peers]
+        for (const n of heldGroup.notices) await this.notifyApprovers(n.d, n.title, n.actor, false, { reason: n.reason, part: ids.indexOf(n.taskId) + 1, parts: ids.length })
+        heldGroup.notices.length = 0
+      }
       return { success: true, data: currentData, held: firstHeld, message, error: null }
     }
     return { success, data: currentData, message, error: null }

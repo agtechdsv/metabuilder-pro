@@ -257,6 +257,7 @@ public class BpmApprovalRunner {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("to", to);
                 m.put("subject", subject);
+                m.put("body", body);
                 m.put("template", template);
                 mails.add(M.valueToTree(m));
             }
@@ -479,6 +480,7 @@ public class BpmApprovalRunner {
                     JsonNode w = want.get(mi);
                     if (w.has("to") && !w.get("to").asText().equals(got.get(mi).path("to").asText())) failures.add(label + ": e-mail " + mi + " para " + got.get(mi).path("to").asText());
                     if (w.has("template") && !w.get("template").asText().equals(got.get(mi).path("template").asText())) failures.add(label + ": e-mail " + mi + " com modelo " + got.get(mi).path("template").asText());
+                    if (w.has("bodyHas")) for (JsonNode frag : w.get("bodyHas")) if (!got.get(mi).path("body").asText().contains(frag.asText())) failures.add(label + ": e-mail " + mi + " sem o trecho \"" + frag.asText() + "\"");
                     if (w.has("subjectStarts") && !got.get(mi).path("subject").asText().startsWith(w.get("subjectStarts").asText())) failures.add(label + ": e-mail " + mi + " com assunto " + got.get(mi).path("subject").asText());
                 }
             }

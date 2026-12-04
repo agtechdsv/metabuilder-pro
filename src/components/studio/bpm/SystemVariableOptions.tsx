@@ -13,7 +13,7 @@ export const SYSTEM_VARIABLES = {
   sistema: ['data', 'hora', 'data_hora'],
   usuario: ['nome', 'email', 'id'],
   // só têm valor depois de um bloco "Aguardar aprovação" (a decisão que retomou o fluxo)
-  aprovacao: ['decisao', 'comentario', 'por'],
+  aprovacao: ['decisao', 'comentario', 'por', 'motivo', 'parte', 'titulo'],
 } as const;
 
 /** Nomes dos resultados das ações Consultar Dados do fluxo, normalizados como o motor faz (inválido ou vazio vira consulta). */
@@ -50,6 +50,9 @@ export function SystemVariableOptions({ t, queryNames }: { t: (key: string, fall
         <option value="aprovacao.decisao" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_decision', 'Decisão (aprovado ou rejeitado)')}</option>
         <option value="aprovacao.comentario" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_comment', 'Comentário do aprovador')}</option>
         <option value="aprovacao.por" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_by', 'Quem decidiu')}</option>
+        <option value="aprovacao.motivo" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_reason', 'Motivo da aprovação')}</option>
+        <option value="aprovacao.parte" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_part', 'Parte do pedido (ex.: 1 de 2)')}</option>
+        <option value="aprovacao.titulo" className={OPTION_CLASS}>{t('bpm.canvas.var_approval_title', 'Título da aprovação')}</option>
       </optgroup>
     </>
   );
