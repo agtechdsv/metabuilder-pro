@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { endUserMayDeleteFlow, FLOW_MAX_BYTES, parseFlowRequest } from '../automationsFlows'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { endUserMayDeleteFlow, FLOW_HISTORY_ACTION, FLOW_MAX_BYTES, flowStateOf, parseFlowRequest } from '../automationsFlows'
 import { endUserMayEditAutomations } from '../automationsAccess'
 
 const PID = '123e4567-e89b-42d3-a456-426614174000'
@@ -31,6 +33,33 @@ describe('parseFlowRequest', () => {
     expect(endUserMayDeleteFlow({ is_active: false, flow_data: flow })).toBe(true)
     expect(endUserMayDeleteFlow({ is_active: true, flow_data: flow })).toBe(false)
     expect(endUserMayDeleteFlow(null)).toBe(false)
+  })
+})
+
+describe('desativar e reativar um fluxo', () => {
+  const P = '11111111-1111-4111-8111-111111111111'
+  const W = '22222222-2222-4222-8222-222222222222'
+  it('aceita deactivate e activate só com o id do fluxo e deixa trilha no histórico', () => {
+    for (const op of ['deactivate', 'activate'] as const) {
+      expect(parseFlowRequest({ projectId: P, op, workflowId: W })).toMatchObject({ ok: true, req: { op, workflowId: W } })
+      expect(parseFlowRequest({ projectId: P, op })).toMatchObject({ ok: false })
+    }
+    expect(FLOW_HISTORY_ACTION.deactivate).toBe('deactivated')
+    expect(FLOW_HISTORY_ACTION.activate).toBe('activated')
+  })
+  it('flowStateOf: publicado, com rascunho, desativado e rascunho', () => {
+    expect(flowStateOf({ is_active: true, flow_data: {} })).toBe('published')
+    expect(flowStateOf({ is_active: true, flow_data: {}, draft_flow_data: {} })).toBe('pending')
+    expect(flowStateOf({ is_active: false, flow_data: {} })).toBe('inactive')
+    expect(flowStateOf({ is_active: false, flow_data: null, draft_flow_data: {} })).toBe('draft')
+    expect(flowStateOf(null)).toBe('draft')
+  })
+  it('a rota desativa e reativa, avisa o Agente e recusa reativar o que nunca foi publicado', () => {
+    const route = readFileSync(join(process.cwd(), 'src/app/api/automations/flows/route.ts'), 'utf8')
+    expect(route).toContain("r.op === 'deactivate'")
+    expect(route).toContain("is_active: false")
+    expect(route).toContain('Este fluxo nunca foi publicado')
+    expect(route).toContain("r.op === 'deactivate' || r.op === 'activate'")
   })
 })
 

@@ -94,6 +94,12 @@ export async function POST(req: NextRequest) {
       if (r.op === 'link_action') upd = null
       else if (r.op === 'save_draft') upd = sb.from('bpm_workflows').update({ draft_flow_data: r.flow, updated_at: now })
       else if (r.op === 'publish') upd = sb.from('bpm_workflows').update({ flow_data: r.flow, draft_flow_data: null, is_active: true, updated_at: now })
+      else if (r.op === 'deactivate') upd = sb.from('bpm_workflows').update({ is_active: false, updated_at: now })
+      else if (r.op === 'activate') {
+        // reativar liga de novo a versão que já estava publicada (o rascunho, se houver, continua rascunho); fluxo nunca publicado não tem o que ligar
+        if (!(cur.data as any).flow_data) return fail(422, 'Este fluxo nunca foi publicado: publique-o em vez de reativar.')
+        upd = sb.from('bpm_workflows').update({ is_active: true, updated_at: now })
+      }
       else if (r.op === 'rename') upd = sb.from('bpm_workflows').update({ name: r.name, updated_at: now })
       else upd = sb.from('bpm_workflows').delete()
       if (upd) {
@@ -110,9 +116,9 @@ export async function POST(req: NextRequest) {
       })
     } catch (e: any) { console.warn('[automations/flows] histórico não gravado:', e?.message) }
 
-    // publicar e excluir mudam o que roda: o servidor pede ao Agente CLI que recarregue os fluxos (o navegador não assina comandos)
+    // publicar, desativar, reativar e excluir mudam o que roda: o servidor pede ao Agente CLI que recarregue os fluxos (o navegador não assina comandos)
     let notified: boolean | undefined
-    if (r.op === 'publish' || r.op === 'delete') {
+    if (r.op === 'publish' || r.op === 'delete' || r.op === 'deactivate' || r.op === 'activate') {
       notified = false
       try {
         const token = await getProjectSecretToken(r.projectId)

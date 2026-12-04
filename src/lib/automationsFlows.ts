@@ -5,10 +5,21 @@
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete' | 'link_action'
+export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete' | 'link_action' | 'deactivate' | 'activate'
 
 /** Fluxo publicado = ativo e com versão publicada (mesmo critério do painel de escolha). */
 export const isFlowPublished = (w: { is_active?: unknown; flow_data?: unknown } | null | undefined): boolean => !!w && !!w.is_active && !!w.flow_data
+
+/**
+ * Estado de um fluxo: publicado (ativo), publicado com alterações no rascunho, desativado (já foi publicado, mas está desligado: não roda nem vai no app
+ * exportado, e a versão publicada fica guardada) ou rascunho (nunca publicado).
+ */
+export type FlowState = 'published' | 'pending' | 'inactive' | 'draft'
+export const flowStateOf = (w: { is_active?: unknown; flow_data?: unknown; draft_flow_data?: unknown } | null | undefined): FlowState => {
+  if (!w || !w.flow_data) return 'draft'
+  if (!w.is_active) return 'inactive'
+  return w.draft_flow_data ? 'pending' : 'published'
+}
 
 /** Excluir: o membro (dono/dev) exclui qualquer fluxo; o usuário final só exclui RASCUNHO (nunca o que já foi publicado). */
 export const endUserMayDeleteFlow = (w: { is_active?: unknown; flow_data?: unknown } | null | undefined): boolean => !!w && !isFlowPublished(w)
@@ -32,7 +43,7 @@ export function parseFlowRequest(body: unknown): { ok: true; req: FlowRequest } 
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Pedido inválido.' }
   const b = body as Record<string, unknown>
   if (typeof b.projectId !== 'string' || !UUID.test(b.projectId)) return { ok: false, error: 'Projeto inválido.' }
-  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete', 'link_action']
+  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete', 'link_action', 'deactivate', 'activate']
   if (typeof b.op !== 'string' || !ops.includes(b.op as FlowOp)) return { ok: false, error: 'Operação inválida.' }
   const op = b.op as FlowOp
   const req: FlowRequest = { projectId: b.projectId, op }
@@ -74,4 +85,6 @@ export const FLOW_HISTORY_ACTION: Record<FlowOp, string> = {
   rename: 'renamed',
   delete: 'deleted',
   link_action: 'action_linked',
+  deactivate: 'deactivated',
+  activate: 'activated',
 }

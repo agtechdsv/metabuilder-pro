@@ -139,6 +139,22 @@ export function useBpmWorkflows({
     }
   }
 
+  // Desativar: o fluxo deixa de rodar (e de ir no app exportado), mas a versão publicada fica guardada para reativar sem republicar
+  const handleSetActive = async (active: boolean) => {
+    if (!projectId || currentWorkflowId === 'new') return
+    try {
+      const { notified } = await flowsCall(projectId, { op: active ? 'activate' : 'deactivate', workflowId: currentWorkflowId })
+      if (!notified) toast(t('bpm.canvas.toasts.cli_not_notified_toggle', 'Alteração gravada, mas não foi possível avisar o Agente CLI. Reinicie o túnel para ele atualizar os fluxos.'), 'info')
+      toast(active
+        ? t('bpm.canvas.toasts.flow_activated', 'Fluxo reativado: ele volta a rodar.')
+        : t('bpm.canvas.toasts.flow_deactivated', 'Fluxo desativado: ele deixa de rodar. Aprovações pendentes dele só continuam depois de reativar.'), 'success')
+      setWorkflows(prev => prev.map(w => w.id === currentWorkflowId ? { ...w, is_active: active } : w))
+    } catch (err: any) {
+      console.error(err)
+      toast(err?.message || t('bpm.canvas.toasts.toggle_flow_error', 'Erro ao mudar o estado do fluxo.'), 'error')
+    }
+  }
+
   const handleRename = async () => {
     const wf = workflows.find(w => w.id === currentWorkflowId)
     if (!wf) return
@@ -207,6 +223,7 @@ export function useBpmWorkflows({
     confirmNameDialog,
     handleSave,
     handlePublish,
+    handleSetActive,
     handleRename,
     handleDelete,
     confirmDelete

@@ -7,11 +7,12 @@ import { useI18n } from '@/i18n/I18nContext'
 import { filterFlows, filterTables, sortFlows, sortTables, type FlowSort, type TableSort } from '@/lib/bpm/hubSort'
 
 interface HubTable { id: string; name: string; count: number; href: string }
-interface HubFlow { id: string; name: string; status: 'published' | 'pending' | 'draft'; scopes: string[]; href: string }
+interface HubFlow { id: string; name: string; status: 'published' | 'pending' | 'inactive' | 'draft'; scopes: string[]; href: string }
 
 const STATUS_STYLE: Record<HubFlow['status'], string> = {
   published: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400',
   pending: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400',
+  inactive: 'bg-neutral-800 text-neutral-100 dark:bg-neutral-600 dark:text-neutral-100',
   draft: 'bg-neutral-200 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300',
 }
 

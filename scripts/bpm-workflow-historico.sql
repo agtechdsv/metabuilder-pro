@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS public.bpm_workflow_history (
   project_id    uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
   workflow_id   uuid,
   workflow_name text,
-  action        text NOT NULL,            -- created | draft_saved | published | renamed | deleted
+  action        text NOT NULL,            -- created | draft_saved | published | renamed | deleted | action_linked | deactivated | activated
   actor_kind    text NOT NULL,            -- member (dono/dev) | end_user (usuário final do app)
   actor_id      text,
   actor_name    text,

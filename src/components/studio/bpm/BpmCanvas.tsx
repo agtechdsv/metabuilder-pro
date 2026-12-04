@@ -31,7 +31,7 @@ import { useBpmEmailActions } from './hooks/useBpmEmailActions';
 import { FlowSidebar } from './FlowSidebar';
 import { TriggerNode, ActionNode, ConditionNode, ResponseNode, ApprovalNode } from './nodes/CustomNodes';
 import RichTextEditor from './RichTextEditor';
-import { Save, Play, Wand2, X, ArrowLeft, Loader2, Plus, Trash2, Check, Edit2, Box, Minimize2, Maximize2, ZoomIn, LayoutGrid } from 'lucide-react';
+import { Power, PowerOff, Save, Play, Wand2, X, ArrowLeft, Loader2, Plus, Trash2, Check, Edit2, Box, Minimize2, Maximize2, ZoomIn, LayoutGrid } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { BpmNodePropertiesSidebar } from './BpmNodePropertiesSidebar';
 import { BpmModals } from './modals/BpmModals';
@@ -44,7 +44,7 @@ import { wrapEmailInTemplate, EmailTemplateType } from '@/utils/emailTemplates';
 import { useI18n } from '@/i18n/I18nContext';
 import { cn } from '@/lib/utils';
 import type { FlowScope } from '@/lib/bpm/flowScope';
-import { endUserMayDeleteFlow } from '@/lib/automationsFlows';
+import { endUserMayDeleteFlow, flowStateOf } from '@/lib/automationsFlows';
 
 const nodeTypes = {
   trigger: TriggerNode,
@@ -194,6 +194,7 @@ function BpmCanvasContent({
     confirmNameDialog,
     handleSave,
     handlePublish,
+    handleSetActive,
     handleRename,
     handleDelete,
     confirmDelete
@@ -271,11 +272,12 @@ function BpmCanvasContent({
               <option value="new">{t('bpm.canvas.create_new_flow')}</option>
               {workflows.map(w => (
                 <option key={w.id} value={w.id}>
-                  {w.is_active && w.flow_data
-                    ? (w.draft_flow_data
-                        ? `🟡 ${w.name} · ${t('bpm.canvas.flow_status_pending', 'Publicado · alterações não publicadas')}`
-                        : `🟢 ${w.name} · ${t('bpm.canvas.flow_status_published', 'Publicado')}`)
-                    : `⚪ ${w.name} · ${t('bpm.canvas.flow_status_draft', 'Rascunho (não publicado)')}`}
+                  {{
+                    pending: `🟡 ${w.name} · ${t('bpm.canvas.flow_status_pending', 'Publicado · alterações não publicadas')}`,
+                    published: `🟢 ${w.name} · ${t('bpm.canvas.flow_status_published', 'Publicado')}`,
+                    inactive: `⚫ ${w.name} · ${t('bpm.canvas.flow_status_inactive', 'Desativado')}`,
+                    draft: `⚪ ${w.name} · ${t('bpm.canvas.flow_status_draft', 'Rascunho (não publicado)')}`,
+                  }[flowStateOf(w)]}
                 </option>
               ))}
             </select>
@@ -307,6 +309,22 @@ function BpmCanvasContent({
               >
                 <Edit2 className="w-4 h-4" />
               </button>
+              {(() => {
+                const st = flowStateOf(workflows.find((w: any) => w.id === currentWorkflowId));
+                if (st === 'draft') return null;
+                const off = st === 'inactive';
+                return (
+                  <button
+                    data-testid="bpm-toggle-active"
+                    onClick={() => handleSetActive(off)}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all ${off ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-700' : 'bg-amber-100 hover:bg-amber-200 text-amber-700'}`}
+                    title={off ? t('bpm.canvas.activate_flow_title', 'Reativar: o fluxo volta a rodar com a versão publicada') : t('bpm.canvas.deactivate_flow_title', 'Desativar: o fluxo deixa de rodar, mas fica guardado')}
+                  >
+                    {off ? <Power className="w-4 h-4" /> : <PowerOff className="w-4 h-4" />}
+                    {off ? t('bpm.canvas.activate_flow', 'Reativar') : t('bpm.canvas.deactivate_flow', 'Desativar')}
+                  </button>
+                );
+              })()}
               {(canDelete || endUserMayDeleteFlow(workflows.find((w: any) => w.id === currentWorkflowId))) && <button 
                 onClick={handleDelete}
                 className="flex items-center gap-2 px-3 py-2 bg-red-100 hover:bg-red-200 text-red-600 rounded-xl text-xs font-bold transition-all"

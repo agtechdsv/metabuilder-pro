@@ -215,6 +215,15 @@ Antes, quando um fluxo "Antes de salvar" retinha o pedido ("só gravar após apr
 112. **X11** **Momento dos e-mails de resposta:** com 2 aprovações, quando só a primeira é aprovada **nenhum** e-mail "aprovado" sai e o pedido não é gravado; quando a última é aprovada, o pedido é gravado e os dois e-mails "aprovado" saem juntos. Rejeitando uma das tarefas: só o e-mail "rejeitado" **daquele** fluxo sai (a outra tarefa é cancelada e nenhum "aprovado" sai).
 > Limites: a numeração "1 de 2" segue a ordem dos fluxos, não a ordem em que as pessoas aprovam. No app **exportado** (Node e Java) a tela "Minhas tarefas" mostra a mesma frase e o motivo (cartão e detalhe); só tem teste de geração, nunca rodou de verdade. Vale também para "Antes de editar/excluir". Os conflitos de edição (registro mudou) são conferidos na decisão final.
 
+## Y. Desativar e reativar um fluxo (04/12/2026)
+Novo botão **Desativar** (ao lado de Renomear/Excluir) em fluxos já publicados: o fluxo **deixa de rodar** (e de ir no app exportado), mas a versão publicada e o rascunho ficam guardados. Desativado, o botão vira **Reativar** (volta a rodar com a versão publicada, sem republicar). Quem pode: o mesmo que pode publicar.
+113. **Y1** Fluxo publicado (ex.: "Aprovação 01"): clicar **Desativar**. O combo mostra ⚫ "Desativado" e o painel de automações mostra o selo "Desativado". Criar um pedido: o fluxo **não** dispara (nenhuma aprovação dele).
+114. **Y2** Clicar **Reativar**: volta 🟢 "Publicado" e passa a disparar de novo, sem publicar.
+115. **Y3** Fluxo só rascunho (nunca publicado): **não** mostra Desativar/Reativar.
+116. **Y4** Desativar um fluxo com tarefa de aprovação pendente: a tarefa fica na lista; ao decidir, o aviso diz que o fluxo está desativado e não continuou. Reativando, decisões novas continuam normalmente. (Nota: decidir antes de reativar **grava** a decisão sem retomar o fluxo.)
+117. **Y5** Se o CLI estiver fora, aparece o aviso para reiniciar o túnel (como ao publicar). Webhook de um fluxo desativado é recusado.
+> Limite: não há "desativar por período". O histórico do fluxo registra "deactivated" e "activated".
+
 ## V. Exportar o painel de BI no app Node exportado (03/12/2026)
 O painel de BI do **app Node** exportado (com PostgreSQL, Oracle, MySQL ou SQL Server) ganhou o botão **Exportar** (Excel, CSV, JSON e PDF com gráficos), no cabeçalho, ao lado de atualizar. Aqui o arquivo é **baixado direto** no navegador (o app exportado não tem Agente nem Central de Downloads). O **Excel é montado no servidor do app** (biblioteca `exceljs`, a mesma dos demais Excel do app exportado; o SheetJS **não** vai no app exportado); CSV, JSON e PDF são montados no navegador (o PDF usa `jspdf`). O `package.json` do app passa a incluir `jspdf` e `exceljs` quando o painel de BI ao vivo existe.
 - **Fora desta entrega:** app com **Supabase** (sem SQL direto; o painel dele agrega em JavaScript) e app com backend **Java** (o frontend Java **não recebe o motor de BI**: não há painel completo para exportar).

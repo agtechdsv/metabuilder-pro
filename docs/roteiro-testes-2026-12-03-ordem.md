@@ -22,6 +22,7 @@ Pré-requisitos: IDE 1.0.32 instalada e Agente rodando; servidor com o último d
 - [x] **R1** Canal privado: Testar conexão pelo servidor diz "comando assinado"; uma tela do app publicado e uma consulta no Studio respondem.
 - [x] **L1** Permissões: linha "Processos em andamento" desligada para todos os perfis; usuário final sem a aba.
 - [x] **S1, S2, S3, S4** Prazo-limite: tarefa com prazo, no prazo, atrasada, sem prazo.
+- [ ] **Y1, Y2, Y3, Y4, Y5** Desativar/Reativar fluxo (desativar "Aprovação 01" e ver que não dispara; reativar sem republicar).
 - [ ] **X1 a X11** Dois fluxos retendo o mesmo pedido (Aprovação 01 sem condição + Aprovação Pedido >= 10000): duas tarefas, grava só na última aprovação, rejeitar/cancelar derruba as duas, bloqueio descarta, aviso e formulário após reter, "1 de 2" e Motivo nos e-mails/cartões, variáveis {{aprovacao.parte/motivo/titulo}} e e-mails de resposta só na última aprovação. (Precisa do CLI novo: `cd cli; node index.js`.)
 - [x] **T1, T2, T3, T4, T5** Maioria automática (3 gerentes = "0 de 2"), solicitante não conta, congelada, voltar para fixa, etapa 2 com usuários específicos.
 - [x] **O1, O2, O3, O4** Quórum 2, uma rejeição rejeita, voto repetido, etapa 2.

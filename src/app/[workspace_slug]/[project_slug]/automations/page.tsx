@@ -11,6 +11,7 @@ import { authorizeProjectMember } from '@/lib/tunnel/authorize'
 import { endUserMayOpenAutomations } from '@/lib/automationsAccess'
 import { AutomationsHub } from '@/components/runtime/AutomationsHub'
 import { automationsHref, filterFlowsByScope, parseScopeParams, primaryScopeOf, scopeCounts, triggerModelIds } from '@/lib/bpm/flowScope'
+import { flowStateOf } from '@/lib/automationsFlows'
 
 export const metadata: Metadata = {
   title: 'Automação de processos | MetaBuilder PRO',
@@ -178,8 +179,7 @@ export default async function AutomationsPage({ params, searchParams }: PageProp
       .eq('project_id', project.id)
     const nameOf = new Map<string, string>((tables || []).map((m: any) => [m.id, m.display_name || m.db_table_name || m.id]))
     const counts = scopeCounts(allWorkflows)
-    const statusOf = (w: any): 'published' | 'pending' | 'draft' =>
-      w.is_active && w.flow_data ? (w.draft_flow_data ? 'pending' : 'published') : 'draft'
+    const statusOf = (w: any) => flowStateOf(w)
     return (
       <AutomationsHub
         general={counts.general}
