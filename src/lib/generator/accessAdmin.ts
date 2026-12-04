@@ -87,15 +87,26 @@ export function buildAccessAdmin(args: {
 
   const synthetic: ModelNode[] = []
 
+  /**
+   * Tabela auxiliar do acesso (mb_roles, mb_user_roles, mb_role_permissions). Se o banco do cliente já a tem entre os modelos do projeto
+   * (o Oracle e o PG que já rodaram o script de acesso a devolvem ao sincronizar), reaproveita esse modelo: um segundo, só com outra grafia
+   * do nome (MBROLEPERMISSIONS × MbRolePermissions), geraria classes Java duplicadas que colidem em sistemas de arquivos sem distinção de caixa.
+   */
+  const aux = (name: string, table: string, cols: Array<{ col: string; type: string; pk?: boolean }>) => {
+    const fresh = syntheticModel(dbStack, name, table, cols)
+    const existing = models.find(m => bare(m.dbTable) === table)
+    if (!existing) { synthetic.push(fresh); return { model: fresh, col: (i: number) => fresh.fields[i].dbColumn } }
+    return { model: existing, col: (i: number) => existing.fields.find(f => norm(f.dbColumn) === norm(cols[i].col))?.dbColumn || fresh.fields[i].dbColumn }
+  }
+
   // Grupos: os do banco legado (quando o projeto os sincroniza) ou uma tabela própria do app
   let groups: AccessAdminConfig['groups']
   const legacyGroups = ui.sync_legacy_groups === true && ui.db_groups_table ? findModel(ui.db_groups_table) : undefined
   if (legacyGroups) {
     groups = { model: legacyGroups.name, table: legacyGroups.dbTable, pk: pkOf(legacyGroups), nameCol: colOf(legacyGroups, ui.db_groups_name_column || 'name'), synthetic: false }
   } else {
-    const m = syntheticModel(dbStack, 'MbRoles', 'mb_roles', [{ col: 'id', type: 'varchar', pk: true }, { col: 'name', type: 'varchar' }])
-    synthetic.push(m)
-    groups = { model: m.name, table: m.dbTable, pk: m.fields[0].dbColumn, nameCol: m.fields[1].dbColumn, synthetic: true }
+    const a = aux('MbRoles', 'mb_roles', [{ col: 'id', type: 'varchar', pk: true }, { col: 'name', type: 'varchar' }])
+    groups = { model: a.model.name, table: a.model.dbTable, pk: a.col(0), nameCol: a.col(1), synthetic: true }
   }
 
   // Vínculo usuário-grupo
@@ -106,19 +117,18 @@ export function buildAccessAdmin(args: {
     const lm = findModel(ui.db_user_roles_table)!
     link = { kind: 'table', model: lm.name, table: lm.dbTable, pk: pkOf(lm), userCol: colOf(lm, ui.db_user_roles_user_id_column), roleCol: colOf(lm, ui.db_user_roles_role_id_column), synthetic: false }
   } else {
-    const lm = syntheticModel(dbStack, 'MbUserRoles', 'mb_user_roles', [{ col: 'id', type: 'integer', pk: true }, { col: 'user_id', type: 'varchar' }, { col: 'role_id', type: 'varchar' }])
-    synthetic.push(lm)
-    link = { kind: 'table', model: lm.name, table: lm.dbTable, pk: lm.fields[0].dbColumn, userCol: lm.fields[1].dbColumn, roleCol: lm.fields[2].dbColumn, synthetic: true }
+    const a = aux('MbUserRoles', 'mb_user_roles', [{ col: 'id', type: 'integer', pk: true }, { col: 'user_id', type: 'varchar' }, { col: 'role_id', type: 'varchar' }])
+    link = { kind: 'table', model: a.model.name, table: a.model.dbTable, pk: a.col(0), userCol: a.col(1), roleCol: a.col(2), synthetic: true }
   }
 
   // Permissões por tela (sempre numa tabela do app: no MetaBuilder elas ficam no Supabase, que o app exportado não acessa)
-  const pm = syntheticModel(dbStack, 'MbRolePermissions', 'mb_role_permissions', [
+  const pa = aux('MbRolePermissions', 'mb_role_permissions', [
     { col: 'id', type: 'integer', pk: true },
     { col: 'role_id', type: 'varchar' },
     { col: 'view_slug', type: 'varchar' },
     { col: 'access_level', type: 'varchar' },
   ])
-  synthetic.push(pm)
+  const pm = pa.model
 
   // Telas controladas por permissão
   const views: AccessAdminConfig['views'] = [
@@ -162,7 +172,7 @@ export function buildAccessAdmin(args: {
     hash: String(authConfig?.hashFormat || 'bcrypt').toLowerCase(),
     groups,
     link,
-    perms: { model: pm.name, table: pm.dbTable, pk: pm.fields[0].dbColumn, roleCol: pm.fields[1].dbColumn, viewCol: pm.fields[2].dbColumn, levelCol: pm.fields[3].dbColumn },
+    perms: { model: pm.name, table: pm.dbTable, pk: pa.col(0), roleCol: pa.col(1), viewCol: pa.col(2), levelCol: pa.col(3) },
     views,
     seed: { roles: groups.synthetic ? rawRoles : [], permissions, userRoles },
   }

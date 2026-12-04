@@ -1,0 +1,93 @@
+# Auditoria do código exportado — 04/12/2026
+
+Projetos sincronizados pela IDE local em 04/12/2026 (19:08–19:15): `vendas-pg-node`, `vendas-ora-node`, `vendas-pg-java`, `vendas-ora-java` (pasta `C:\Users\Alexandre\AGTech\MetaBuilderPRO`).
+Pergunta: "um dev sênior do cliente aceitaria este código como entregue?"
+
+Como foi feito: três revisores independentes (Node, Java e transversal/primeira impressão), sem receber as conclusões da auditoria de 02/12; compilação e testes rodados de verdade em cópias dos quatro projetos; os achados críticos conferidos por leitura. **Nenhum ataque foi executado com o app rodando.**
+
+## Notas
+
+| Projeto | 02/12 (1ª) | 02/12 (reavaliação) | **04/12** |
+|---|---|---|---|
+| Node PG | 5,5 | 4,5 | **3** |
+| Node Oracle | 5,5 | 5,5 | **3** |
+| Java PG | 4,5 | 6,5 | **3** |
+| Java Oracle | 4,5 | 5,5 | **2** |
+
+Critério: um achado crítico confirmado ou "não compila" impede passar de 4. A queda vem de regressões introduzidas pelos recursos de 03/12 (o build quebrou e o salvamento por documento abriu um caminho novo de escrita) e de revisores mais fundos.
+
+## Compilação (executado)
+
+| Projeto | Resultado |
+|---|---|
+| Node PG / Oracle | ❌ `next build` falha: `ApprovalLockBanner.tsx` recebeu a função `delegate()` de outro componente; `lib/bpm/runtime.ts` chama `runSkipBefore`, `attachHeldOps`, `isApplyingApproved`, `parentLockMessage`, ausentes em `core.d.ts` (17 erros) |
+| Java PG backend | ✅ compila; **2 testes** (só o resolver de regras); dezenas de avisos de API do Spring marcada para remoção |
+| Java Oracle backend | ❌ classes duplicadas que só diferem em maiúsculas (`MBROLEPERMISSIONS*` × `MbRolePermissions*`), colidem no Windows |
+| Frontends Java | ❌ `lib/auth-user.ts` importa `@/app/actions/db`, que não existe no alvo Java; `any` implícito no BI |
+| `npm audit` (Node) | 8 vulnerabilidades: 1 crítica (Next 16.2.4 fixado no gerador; a plataforma já usa 16.4.6), 4 altas |
+
+Por que passou despercebido: "Executar o app" usa `next dev` (não confere tipos) e os testes do gerador conferem texto e sintaxe, nunca compilam um projeto gerado.
+
+## Críticos (confirmados por leitura)
+
+1. **Node PG — tarefas de aprovação graváveis por qualquer usuário logado.** `saveDocument` (`app/actions/document.ts`) aceita a tabela vinda do navegador, inclusive `mb_approval_tasks`/`mb_approval_history`; `assertWriteAllowed` só barra tabelas que aparecem em telas. Quem pediu pode se pôr como aprovador (`assignees`, `allow_self`) e aprovar o próprio pedido, ou alterar a proposta (`ctx`). `searchOptions` também lê essas tabelas inteiras. Gerador: `layers/components/document-batch.ts`, `layers/autocomplete.ts`, `layers/actions.ts`, `emitter/access-admin.ts`, `parser.ts` (as `mb_*` viram modelo comum).
+2. **Java — qualquer usuário logado troca a senha de qualquer conta ou entra no grupo administrador.** O `saveDocument` do frontend não tem guarda; `DocumentController` despacha `usuarios` e `perfis_usuarios`; `hash_senha` é `WRITE_ONLY` (aceito na entrada); `mb-access.json` deixa as duas tabelas sem `systemOnly`. Gerador: `document-batch.ts`, `emitter/java-spring-document.ts`, `emitter/java-spring-access.ts`, `emitter/java-spring-backend.ts`.
+
+## Altos
+
+Segurança
+- Server actions não exigem sessão (`/login` é público no `proxy.ts`; `assertWriteAllowed` libera sem usuário; tabela sem regra fica aberta). A exploração anônima depende do roteamento de actions do Next — **provar com o app rodando**.
+- Guarda de "tela só de leitura" depende do cabeçalho `Referer` (controlado pelo cliente); tela sem linha de permissão vale como escrita.
+- Java: `canDelete` nunca é verificado; exclusão em cascata por SQL nativo ignora acesso e automações das filhas; token sem usuário passa como "sem restrição"; "Só gravar após aprovar" é contornado no salvamento por documento (a entidade gerenciada é alterada antes do "Antes de..." e o commit grava).
+- Permissões e desativação só valem após novo login (até 7 dias); logout por GET sem invalidar.
+- Login sem limite de tentativas; e-mail inexistente responde mais rápido (enumeração).
+- Java: credenciais do banco e valor padrão do JWT versionados no `application.properties` (Oracle: IP interno e senha).
+
+Correção
+- Listas carregam a tabela inteira e paginam/filtram em memória (108 chamadas sem limite); `ORDER BY id` em UUID.
+- Editar pedido apaga a hora de `data_pedido` (`timestamptz` em `type=date`, em UTC).
+- Exclusão que falha aparece como sucesso (o retorno é descartado em 5 telas).
+- Automações "Depois de..." disparam antes do commit da transação do documento.
+- Oracle Node: `process.on('uncaughtException')` engole tudo; `ArrayBuffer.prototype` alterado; autocomplete lê 5.000 linhas por tecla; chaves triplicadas em cada linha.
+- `parsePayload` transforma texto em número ("1.000", "3,5" em coluna `text`).
+- Java: banco vazio não instala (Flyway + `spring.sql.init` misturados; `id INT` sem identity em tabelas com `IDENTITY`); regex quebradas no `document-batch` gerado.
+
+Operação e documentação
+- Java: healthcheck de produção testa `/api-docs` (desligado por padrão) → backend "unhealthy", frontend e Caddy não sobem.
+- Java: `.env.example` ignorado pelo `.gitignore` (`.env*`), mas o DEPLOY manda copiá-lo; `mvnw` sem bit de execução.
+- Nenhum lockfile, e o DEPLOY manda `npm ci`; `.npmrc` com `audit=false` e `legacy-peer-deps`.
+- READMEs do Java com afirmações falsas (Next 14, `src/`, testes JUnit+Mockito, `npm run lint`, "o backend não aplica permissões"); Node sem README.
+- Histórico git: commit "Apply manual diff resolution in sandbox" com identidade pessoal da máquina e sem edição humana; sincronização nunca apaga arquivos que deixaram de ser gerados (`src/utils/localSyncManager.ts`, `src/utils/gitignoreDefaults.ts`).
+
+## Médios e estrutura (o que dá "cara de gerado sem cuidado")
+- Actions duplicadas: 54 arquivos para ~20 tabelas no Node PG, 26 cópias idênticas, 17–18 com nome de UUID nunca importados, 12 aliases por arquivo (`getCLIENTESList`, `getclientesList`...). Entre tabelas, ~80–93% das linhas iguais. Java: ~90% de cada controller/service/spec é o mesmo molde.
+- Arquivos gigantes: `DetailRelationSection.tsx` 3.248 linhas (componente de ~2.240 com 15 `useState`), `core.js` 2.685, `bi-registry.ts` 2.459–3.297, `BpmEngine.java` 3.679, `schema.ts` de até 1.296 linhas de JSON.
+- Funções copiadas em dezenas de arquivos (`formatWithMask` em 49, `evaluateFormula` em 33).
+- ~4.200 `any` no Node PG com `strict: true`; 136–163 `catch` vazios no Java (filtros que falham abertos).
+- Java Oracle: classes, campos, JSON e URLs em MAIÚSCULAS (`CLIENTES`, `NOME_EMPRESA`, `/api/PEDIDOS`) — contrato de API diferente do PG.
+- Java: entidade JPA como contrato da API (sem DTO de entrada, sem `@Version`, `@Data` com a senha no `toString`); V1 do Flyway sem NOT NULL/FK/UNIQUE/índices e com tipos infiéis.
+- Tabelas internas `mb_*` com CRUD público e listadas como "modelos de dados".
+- Marca e jargão da plataforma no código e na tela ("Direct Access", "MetaBuilder PRO Enterprise Solutions", "fiel à Web Produção", "o que a IA inventou", referências a arquivos internos); resquício de Supabase (dependências sem uso, shim falso).
+- Sem cabeçalhos CSP/HSTS/frame-ancestors; CSV sem proteção contra fórmula; `console.log` de todo SQL; erros do banco chegam ao navegador.
+- Rotas com `---` no nome, tela `testecalendar` no app.
+
+## O que está bom (justo dizer)
+SQL sempre parametrizado com colunas permitidas; sessão HMAC em cookie httpOnly/secure; `safeRedirect`; bcrypt sem fallback; regra por linha aplicada em toda leitura (Java por `Specification`); auditoria carimbada no servidor; transação do documento; webhook com segredo em hash e comparação em tempo constante; Docker multi-stage sem root; DEPLOY.md muito bom; Spring Boot 3.5/Java 21 com camadas claras e `readOnly` por padrão; comentários explicam o porquê.
+
+## Plano de correção (no gerador, vale para todos os projetos)
+
+**Fase 0 — bloqueadores baratos (Sonnet):** build do Node e dos frontends Java; classes duplicadas do Oracle (deduplicar modelos sintéticos em `accessAdmin.ts`); Next e dependências vulneráveis; healthcheck Java; `!.env.example` no `.gitignore`; `mvnw` executável; regex do `document-batch`. **Rede de proteção:** teste que gera um projeto e roda `tsc` (e `mvn compile` no Java) — para isso nunca mais passar.
+
+**Fase 1 — segurança (Opus):** lista de tabelas permitidas em `saveDocument`/`searchOptions` e nada de `mb_*`; sessão obrigatória em toda action; guarda que nega por padrão sem depender do `Referer`; Java: `usuarios`/`perfis_usuarios`/`mb_*` como `systemOnly`, senha só por endpoint próprio, `canDelete`, token sem usuário recusado, proposta montada fora da entidade gerenciada; credenciais fora do `application.properties`; revalidar `ativo`/permissões no servidor; limite de tentativas no login; CSV sem fórmula; cabeçalhos de segurança. Provar com o app rodando os itens que dependem de execução.
+
+**Fase 2 — correção:** datas `timestamptz`; resultado da exclusão; "Depois de..." após o commit; `parsePayload` pelo tipo da coluna; paginação/ordenação/filtro no banco; Oracle Node (`uncaughtException`, `ArrayBuffer`, chaves triplicadas, autocomplete); Flyway fiel e instalável em banco vazio.
+
+**Fase 3 — estrutura (Opus, uma mudança por vez):** um arquivo por tabela, sem aliases nem UUID; CRUD genérico no Java (`CrudService<T,ID>`, DTOs, `@Version`, `ProblemDetail`); nomes Java idiomáticos no Oracle e o mesmo JSON do PG; extrair máscaras/fórmulas/datas e quebrar `DetailRelationSection`; tirar marca e jargão da plataforma; README do Node e documentação verificada por teste.
+
+**Fase 4 — ferramentas:** lockfile, ESLint, Prettier, `.editorconfig`, `.gitattributes`, scripts `typecheck`/`test`, testes gerados (login, guarda de acesso, CRUD), CI de exemplo, parar de compilar com `-DskipTests`.
+
+**Fase 5 — sincronização da IDE:** mensagens de commit no padrão, sem identidade pessoal nem "manual diff" sem edição humana, remover arquivos que deixaram de ser gerados, preservar bit de execução.
+
+**Fase 6 — reauditoria** (Opus Alto, eventualmente Ultracode) para medir as notas novas.
+
+Pendências da auditoria de 02/12 que já estavam resolvidas no gerador (não reapareceram): redirecionamento aberto, usuário inativo no login, tabelas de acesso na rota `ai-db`, filtro com ponto pela coluna da senha, POST Java com `id` sobrescrevendo, Swagger aberto.

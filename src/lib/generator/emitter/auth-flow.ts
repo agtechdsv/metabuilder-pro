@@ -41,6 +41,16 @@ function authUserLibSource(ast: AppAST, authModel: { dbTable: string; name: stri
   const col = authModel.fields.find(f => String(f.dbColumn).toLowerCase() === emailCol.toLowerCase())?.dbColumn || emailCol
   const table = authModel.dbTable || authModel.name
   const head = '// ARQUIVO GERADO pelo MetaBuilder — só roda no servidor (rota de login). NÃO mover para app/actions: lá o navegador poderia chamar.\n'
+  // frontend do app Java: não existe app/actions/db; o usuário vem da API REST (o login chama como "sistema")
+  if (ast.restBackend) {
+    return head + `import { apiGet } from '@/lib/api-client'
+
+export async function findAuthUsers(email: string): Promise<any[]> {
+  const res: any = await apiGet('/api/${table}', { '${col}': email, size: 5 })
+  return Array.isArray(res) ? res : (res?.content ?? [])
+}
+`
+  }
   switch (ast.dbStack) {
     case 'supabase':
       return head + `import { createClient } from '@/app/actions/db'

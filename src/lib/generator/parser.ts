@@ -2953,7 +2953,7 @@ export function parseMetaBuilderJSON(
     navigation.push(built.navigation)
     // "bloquear por padrão": as tabelas auxiliares são do próprio app, não ficam fechadas
     if (authConfig?.tableAccess?.closed) {
-      authConfig.tableAccess = { ...authConfig.tableAccess, open: [...authConfig.tableAccess.open, ...built.models.map(m => m.dbTable.toLowerCase())] }
+      authConfig.tableAccess = { ...authConfig.tableAccess, open: [...authConfig.tableAccess.open, ...[...built.models.map(m => m.dbTable), ...(built.config.groups.synthetic ? [built.config.groups.table] : []), built.config.perms.table, ...(built.config.link.kind === 'table' && built.config.link.synthetic ? [built.config.link.table] : [])].map(t => String(t).toLowerCase())] }
     }
   }
 

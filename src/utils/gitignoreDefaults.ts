@@ -3,7 +3,7 @@
  * e o Maven geram ao compilar (node_modules, .next, backend/target com centenas de .class) aparece como "alteração" na revisão do merge.
  */
 export const GITIGNORE_PADRAO = [
-  'node_modules', '.next', '.vscode', '.DS_Store', '*.log', '.env*',
+  'node_modules', '.next', '.vscode', '.DS_Store', '*.log', '.env*', '!.env.example',
   // Java / Maven: a compilação do backend (backend/target) e arquivos de IDE
   'target/', '*.class', '.idea/', '*.iml',
 ]

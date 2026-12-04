@@ -53,7 +53,7 @@ export function generateJavaSpringProject(ast: AppAST): Map<string, string> {
       'A pasta já traz o Maven Wrapper: na primeira execução ele baixa o Maven sozinho. Só é preciso o **JDK ' + (ast.javaVersion ?? 21) + '**.',
       '',
       '```bash',
-      './mvnw spring-boot:run        # Linux/macOS',
+      'sh ./mvnw spring-boot:run        # Linux/macOS',
       '.\\mvnw.cmd spring-boot:run     # Windows',
       '```',
       '',

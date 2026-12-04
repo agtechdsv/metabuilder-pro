@@ -318,3 +318,33 @@ describe('rota /api/ai-db com a gestão de acesso', () => {
     expect(plain).not.toContain('assertWriteAllowed')
   })
 })
+
+describe('tabelas auxiliares do acesso já presentes no banco do cliente', () => {
+  const withAccessTables = () => {
+    const r: any = raw({ sync_legacy_groups: false })
+    r.models.push({ id: 'm-rp', db_table_name: 'MB_ROLE_PERMISSIONS', display_name: 'MbRolePermissions', db_schema_name: 'public' })
+    r.fields.push(f('g1', 'm-rp', 'ID', 'integer', true), f('g2', 'm-rp', 'ROLE_ID', 'varchar'), f('g3', 'm-rp', 'VIEW_SLUG', 'varchar'), f('g4', 'm-rp', 'ACCESS_LEVEL', 'varchar'))
+    return r
+  }
+
+  it('reaproveita o modelo existente: nenhuma classe Java repetida, nem só pela caixa do nome', () => {
+    for (const db of ['oracle', 'postgres'] as const) {
+      const ast = parseMetaBuilderJSON(withAccessTables(), db)
+      expect(ast.models.filter(m => m.dbTable.toLowerCase() === 'mb_role_permissions'), db).toHaveLength(1)
+      expect(ast.accessAdmin!.perms.model).toBe(ast.models.find(m => m.dbTable.toLowerCase() === 'mb_role_permissions')!.name)
+      const files = generateJavaSpringProject(ast)
+      const seen = new Map<string, string>()
+      for (const p of files.keys()) {
+        const k = p.toLowerCase()
+        expect(seen.has(k) ? `${p} repete ${seen.get(k)}` : '', db).toBe('')
+        seen.set(k, p)
+      }
+    }
+  })
+
+  it('sem a tabela no projeto o modelo sintético continua sendo criado (PG)', () => {
+    const ast = parseMetaBuilderJSON(raw({ sync_legacy_groups: false }), 'postgres')
+    expect(ast.models.filter(m => m.dbTable.toLowerCase() === 'mb_role_permissions')).toHaveLength(1)
+    expect(ast.accessAdmin!.perms.model).toBe('MbRolePermissions')
+  })
+})

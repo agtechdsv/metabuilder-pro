@@ -450,18 +450,6 @@ export function ApprovalLockBanner({ table, pk, onLock }: { table: string; pk: s
     return () => { alive = false }
   }, [table, pk])
 
-  async function delegate() {
-    if (!open || !delegateTo) return
-    setBusy(true)
-    setModalError('')
-    const r = await delegateApproval(open.id, delegateTo, comment)
-    setBusy(false)
-    if (!r.ok) { setModalError(r.error); return }
-    setNotice('Tarefa delegada.')
-    setOpen(null)
-    load()
-  }
-
   async function cancel() {
     if (!lock) return
     setBusy(true)
@@ -614,7 +602,7 @@ export default function TasksClient() {
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [modalError, setModalError] = useState('')
-  const [people, setPeople] = useState<{ id: string; name: string }[]>([])
+  const [people, setPeople] = useState<{ id: string; name: string; email?: string }[]>([])
   const [delegateTo, setDelegateTo] = useState('')
 
   const load = useCallback(async () => {
@@ -664,6 +652,18 @@ export default function TasksClient() {
     }
     const warning = r.data && r.data.warning ? ' ' + r.data.warning : ''
     setNotice((decision === 'approved' ? 'Aprovação registrada.' : 'Rejeição registrada.') + warning)
+    setOpen(null)
+    load()
+  }
+
+  async function delegate() {
+    if (!open || !delegateTo) return
+    setBusy(true)
+    setModalError('')
+    const r = await delegateApproval(open.id, delegateTo, comment)
+    setBusy(false)
+    if (!r.ok) { setModalError(r.error); return }
+    setNotice('Tarefa delegada.')
     setOpen(null)
     load()
   }

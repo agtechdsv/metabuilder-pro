@@ -564,6 +564,8 @@ export interface AppAST {
   projectSlug: string          // ex: 'crm' — usado como sub-rota no workspace
   projectDescription?: string   // ex: 'CRM COMPLETO'
   projectIcon?: string         // ícone SVG ou nome lucide-react do projeto
+  /** Frontend que fala com a API REST (Java): não há app/actions/db, o login busca o usuário pela API. */
+  restBackend?: boolean
   dbStack: DbType
   dbConnectionString?: string
   supabaseUrl?: string

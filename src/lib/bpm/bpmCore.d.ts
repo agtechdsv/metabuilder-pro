@@ -36,7 +36,7 @@ export interface BpmPorts {
   models: { tableOf(modelId: string): Promise<string | null>; isKnownTable?(name: string): Promise<boolean> }
   http?: { request(cfg: { method: string; url: string; headers?: Record<string, string>; data?: any; timeout?: number }): Promise<{ status?: number; statusText?: string }> }
   mail?: { send(msg: { to: string; subject: string; body: string; template: string; attachments?: { format: string; filename: string; dataset: any }[] }): Promise<void>; fallbackTo?(): string }
-  recipients?: { resolveSystem(nodeData: Record<string, any>): Promise<string>; resolveIds?(nodeData: Record<string, any>): Promise<string[]> }
+  recipients?: { listUsers?(): Promise<Array<{ id: string; email?: string; name?: string }>>; resolveSystem(nodeData: Record<string, any>): Promise<string>; resolveIds?(nodeData: Record<string, any>): Promise<string[]> }
   /** Ação "Download": o Agente CLI e os apps exportados com login entregam arquivos na Central de Downloads; sem a porta, a ação para com aviso. `requireUuid: false` = os donos são ids/e-mails do app (não UUIDs da plataforma). */
   downloads?: { requireUuid?: boolean; deliver(args: { dataset: any; format: string; fileName: string; recipientIds: string[]; title: string }): Promise<{ delivered: number }> }
   scheduler?: { schedule(cron: string, fn: () => Promise<void> | void): { stop(): void } }
@@ -82,6 +82,14 @@ export class BpmCore {
   needsOldRow(table: string): Promise<boolean>
   /** Roda `fn` com os blocos "só gravar após aprovar" desligados (a gravação já foi aprovada). */
   runUnheld<T>(fn: () => Promise<T>): Promise<T>
+  /** Roda `fn` sem nenhum "Antes de..." (o documento que o aprovador já decidiu). */
+  runSkipBefore<T>(fn: () => Promise<T>): Promise<T>
+  /** Estamos gravando um documento já aprovado (dentro de runSkipBefore)? */
+  isApplyingApproved(): boolean
+  /** Anexa à tarefa retida o documento inteiro (mestre + itens). */
+  attachHeldOps(taskId: string, ops: any[]): Promise<any>
+  /** O registro `pk` de `table` aguarda aprovação com a trava ligada? Mensagem de bloqueio ou null. */
+  parentLockMessage(table: string, pk: any): Promise<string | null>
   processWebhook(workflowId: string, data: Record<string, any>): Promise<void>
   processCustomAction(workflowIds: string[], table: string, row: Record<string, any>, actor?: BpmActor | null): Promise<BpmUserMessage[]>
   /** Ações approval_* do Agente CLI (aprovações): o `actor` vem da sessão assinada pelo servidor. */

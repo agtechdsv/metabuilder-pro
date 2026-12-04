@@ -224,7 +224,7 @@ function javaDocumentAction(ast: AppAST): string {
   for (const m of ast.models) {
     if (!m.dbTable) continue
     const cols: Record<string, string> = {}
-    for (const f of m.fields) if (!f.dbColumn.includes('.')) cols[f.dbColumn] = (f.dataType || '').toLowerCase().replace(/(.*)/, '').trim()
+    for (const f of m.fields) if (!f.dbColumn.includes('.')) cols[f.dbColumn] = (f.dataType || '').toLowerCase().replace(/\(.*\)/, '').trim()
     types[m.dbTable.split('.').pop()!.toLowerCase()] = cols
     types[m.name.toLowerCase()] = cols
   }
@@ -235,7 +235,7 @@ import { apiPost } from '@/lib/api-client'
 const TYPES: Record<string, Record<string, string>> = ${JSON.stringify(types)}
 const INTEGER_TYPES = new Set(['integer', 'int', 'int4', 'int8', 'bigint', 'smallint'])
 const NUMERIC_TYPES = new Set([...INTEGER_TYPES, 'number', 'numeric', 'decimal', 'float', 'real', 'double', 'double precision'])
-const REF = /^__mbref__\d+$/
+const REF = /^__mbref__\\d+$/
 
 // o mesmo tratamento das ações de cada tabela: texto do formulário ("199,90", "") vira número ou null; a referência do pai passa como está
 function normalize(table: string, body: Record<string, any>): Record<string, any> {
@@ -248,7 +248,7 @@ function normalize(table: string, body: Record<string, any>): Record<string, any
       const type = columnTypes[k] ?? columnTypes[k.toLowerCase()] ?? ''
       if (NUMERIC_TYPES.has(type)) {
         const t = v.trim()
-        const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)
+        const n = Number(t.includes(',') ? t.replace(/\\./g, '').replace(',', '.') : t)
         out[k] = Number.isNaN(n) ? v : (INTEGER_TYPES.has(type) ? Math.trunc(n) : n)
         continue
       }

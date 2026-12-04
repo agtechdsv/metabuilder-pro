@@ -72,7 +72,7 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
 
   // 7. Gerar rotas, componentes e páginas (reutilizar camadas existentes com prefixo)
   // Cria um AST "espelho" apontando os paths para frontend/
-  const frontendAst: AppAST = { ...ast }
+  const frontendAst: AppAST = { ...ast, restBackend: true }
 
   // Gerar arquivos de rota e componentes com prefixo frontend/
   const tempFiles = new Map<string, string>()
@@ -144,7 +144,7 @@ function generateFrontendPackageJson(ast: AppAST, files: Map<string, string>): v
       start: 'next start',
     },
     dependencies: {
-      next: '16.2.4',
+      next: '16.4.6',
       react: '19.2.4',
       'react-dom': '19.2.4',
       'lucide-react': '^1.14.0',

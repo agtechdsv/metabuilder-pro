@@ -1598,10 +1598,10 @@ docker run -d \\
 Execute a suíte de testes com o Maven Wrapper:
 \`\`\`bash
 # Executar todos os testes
-./mvnw test
+sh ./mvnw test
 
 # Executar apenas testes de uma classe específica
-./mvnw test -Dtest=${ast.models[0] ? ast.models[0].name : 'App'}ServiceTest
+sh ./mvnw test -Dtest=${ast.models[0] ? ast.models[0].name : 'App'}ServiceTest
 \`\`\`
 ` : ''
 
@@ -1653,7 +1653,7 @@ spring.datasource.password=sua_senha
 ### Opção 1: Via Maven Wrapper (Recomendado)
 \`\`\`bash
 # No Linux / macOS:
-./mvnw spring-boot:run
+sh ./mvnw spring-boot:run
 
 # No Windows PowerShell:
 .\\mvnw.cmd spring-boot:run
@@ -1661,7 +1661,7 @@ spring.datasource.password=sua_senha
 
 ### Opção 2: Compilar e Rodar o JAR
 \`\`\`bash
-./mvnw clean package -DskipTests
+sh ./mvnw clean package -DskipTests
 java -jar target/*.jar
 \`\`\`
 
@@ -2211,6 +2211,13 @@ public class AuthController {
         return ResponseEntity.status(501).body(Map.of("error", "Login não é feito por esta API. Use o login do frontend."));
     }
 
+    /** Saúde do backend (aberta, sem dados): é o que o healthcheck do Docker consulta. */
+    @GetMapping("/health")
+    @Operation(summary = "Saúde do backend", description = "Responde 200 enquanto o backend está de pé")
+    public ResponseEntity<?> health() {
+        return ResponseEntity.ok(Map.of("status", "UP"));
+    }
+
     @GetMapping("/me")
     @Operation(summary = "Verificar autenticação", description = "Retorna os dados do usuário autenticado")
     public ResponseEntity<?> me(Authentication authentication) {
@@ -2406,11 +2413,11 @@ COPY .mvn .mvn
 RUN chmod +x ./mvnw
 
 # Resolve dependências em cache
-RUN ./mvnw dependency:go-offline -B
+RUN sh ./mvnw dependency:go-offline -B
 
 # Copia código-fonte e compila pacote sem testes unitários
 COPY src ./src
-RUN ./mvnw clean package -DskipTests -B
+RUN sh ./mvnw clean package -DskipTests -B
 
 # ── Stage 2: Runtime Image (Lightweight JRE) ──
 FROM eclipse-temurin:${javaVersion}-jre-alpine
@@ -2744,7 +2751,7 @@ npm run dev
 \`\`\`bash
 cd backend
 # No Linux/macOS:
-./mvnw spring-boot:run
+sh ./mvnw spring-boot:run
 # No Windows PowerShell:
 .\\mvnw.cmd spring-boot:run
 \`\`\`

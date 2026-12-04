@@ -24,7 +24,7 @@ function portalFiles(ast: WorkspaceAST, ports: Record<string, number>): Map<stri
     version: '1.0.0',
     private: true,
     scripts: { dev: `next dev -p ${PORTAL_PORT}`, build: 'next build', start: `next start -p ${PORTAL_PORT}` },
-    dependencies: { next: '16.2.4', react: '19.2.4', 'react-dom': '19.2.4' },
+    dependencies: { next: '16.4.6', react: '19.2.4', 'react-dom': '19.2.4' },
     devDependencies: {
       typescript: '^5.6.0', '@types/node': '^22', '@types/react': '^19', '@types/react-dom': '^19',
       tailwindcss: '^3.4.0', postcss: '^8.4.0', autoprefixer: '^10.4.20',

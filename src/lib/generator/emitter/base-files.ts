@@ -19,7 +19,7 @@ export function generateBaseFiles(ast: AppAST, files: Map<string, string>) {
       "start": "next start"
     },
     dependencies: {
-      "next": "16.2.4",
+      "next": "16.4.6",
       "react": "19.2.4",
       "react-dom": "19.2.4",
       "lucide-react": "^1.14.0",

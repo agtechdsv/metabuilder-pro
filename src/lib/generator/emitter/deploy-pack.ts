@@ -321,7 +321,7 @@ services:
 ${downloadsEnabledFor(ast) ? '      # ação Download das automações: a mesma pasta de exportações do frontend (a Central de Downloads lê dela)\n      EXPORT_DIR: /data/exports\n    volumes:\n      - exports:/data/exports\n' : ''}    expose:
       - "${port}"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${port}/api-docs > /dev/null || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${port}/api/auth/health > /dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 8
@@ -429,7 +429,7 @@ export function deployGuide(ast: AppAST, stack: 'node' | 'java'): string {
     ? `**Backend** (JDK 21 na máquina de build):
 \`\`\`bash
 cd backend
-./mvnw -DskipTests package        # Windows: .\\mvnw.cmd -DskipTests package
+sh ./mvnw -DskipTests package        # Windows: .\\mvnw.cmd -DskipTests package
 \`\`\`
 Envie **apenas o arquivo \`backend/target/<nome>.jar\`**: é um arquivo só e roda em qualquer sistema. No servidor: \`java -jar <nome>.jar\`, com \`SPRING_DATASOURCE_URL\`, \`SPRING_DATASOURCE_USERNAME\`, \`SPRING_DATASOURCE_PASSWORD\` e \`JWT_SECRET\` definidos no ambiente (porta ${port}).
 
@@ -457,7 +457,7 @@ No servidor, dentro da pasta do pacote: \`node server.js\`, com \`PORT=3000\`, \
   const buildOnServer = java
     ? `Envie a Entrega inteira. No servidor (com **JDK 21**, **Node.js 22 LTS** e acesso ao npm e ao Maven Central):
 \`\`\`bash
-cd backend && ./mvnw -DskipTests package && cd ..
+cd backend && sh ./mvnw -DskipTests package && cd ..
 cd frontend && npm ci && npm run build
 \`\`\`
 Depois suba o backend (\`java -jar backend/target/<nome>.jar\`) e o frontend (\`npm start\` dentro de \`frontend/\`), com as variáveis do ambiente definidas.`
@@ -621,7 +621,7 @@ Coloque na frente um proxy com HTTPS (Caddy, nginx, ou IIS com ARR no Windows) a
 - **Imagens:** construa e publique ${java ? 'as duas (`backend/` e `frontend/`)' : 'a imagem da raiz do projeto'} no registro da empresa.
 - **Portas:** ${java ? `backend ${port}, frontend 3000` : 'app 3000'}. Só o ${java ? 'frontend' : 'app'} precisa ficar exposto (Ingress com TLS).
 - **Variáveis:** as da tabela acima, em *Secret* e *ConfigMap*. ${java ? 'No frontend, `API_URL` aponta para o serviço do backend.' : ''}
-- **Saúde:** ${java ? 'frontend `GET /api/health`; backend `GET /api-docs`.' : '`GET /api/health` (liveness e readiness).'}
+- **Saúde:** ${java ? 'frontend `GET /api/health`; backend `GET /api/auth/health`.' : '`GET /api/health` (liveness e readiness).'}
 - **Exportações:** com mais de uma réplica, \`EXPORT_DIR\` precisa de um volume compartilhado, e \`MB_SESSION_SECRET\`${java ? ' e `JWT_SECRET`' : ''} têm de ser iguais em todas.
 
 ${java ? '' : bpmDeploySection(ast)}## Lista de conferência
