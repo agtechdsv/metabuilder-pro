@@ -5433,6 +5433,165 @@
           }
         }
       ]
+    },
+    {
+      "name": "prazo-limite: unidades (minutos a meses), data e hora especificas, teto de 1 ano e formato antigo",
+      "dialect": "postgres",
+      "flow": "com_limite",
+      "steps": [
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 90,
+            "approvalDeadlineUnit": "minutes"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-12-04T11:30:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 36,
+            "approvalDeadlineUnit": "hours"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-12-05T22:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 3,
+            "approvalDeadlineUnit": "days"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-12-07T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 2,
+            "approvalDeadlineUnit": "weeks"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-12-18T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 2,
+            "approvalDeadlineUnit": "months"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2027-02-04T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-01-31T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 1,
+            "approvalDeadlineUnit": "months"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-02-28T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 1000,
+            "approvalDeadlineUnit": "days"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2027-12-04T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineMode": "at",
+            "approvalDeadlineAt": "2027-03-15T13:30:00.000Z"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2027-03-15T13:30:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineMode": "at",
+            "approvalDeadlineAt": "ontem"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": null
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineHours": 24
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": "2026-12-05T10:00:00.000Z"
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {},
+          "expect": {
+            "result": {
+              "deadlineAt": null
+            }
+          }
+        },
+        {
+          "op": "deadlineCalc",
+          "now": "2026-12-04T10:00:00.000Z",
+          "data": {
+            "approvalDeadlineValue": 5,
+            "approvalDeadlineUnit": "anos"
+          },
+          "expect": {
+            "result": {
+              "deadlineAt": null
+            }
+          }
+        }
+      ]
     }
   ],
   "jsOnlyScenarios": [

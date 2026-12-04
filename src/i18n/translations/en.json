@@ -3797,6 +3797,18 @@
       "deadline_title": "Deadline (optional)",
       "deadline_desc": "Deadline for the whole approval, counted from the request. It only measures: the indicators show how many were on time and how many are late; nothing is decided automatically. Leave blank if this approval has no deadline.",
       "deadline_label": "Deadline (hours)",
+      "deadline_mode": "How to set the deadline",
+      "deadline_mode_after": "From now (counted from the request)",
+      "deadline_mode_at": "Specific date and time",
+      "deadline_amount": "Amount",
+      "deadline_unit": "Unit",
+      "deadline_unit_minutes": "Minutes",
+      "deadline_unit_hours": "Hours",
+      "deadline_unit_days": "Days",
+      "deadline_unit_weeks": "Weeks",
+      "deadline_unit_months": "Months",
+      "deadline_at_label": "Deadline date and time",
+      "deadline_max_hint": "Up to 1 year from the request.",
       "repeat_label": "Repeat every (hours)"
     },
     "scope": {

@@ -397,6 +397,10 @@ public class BpmApprovalRunner {
                     Map<String, Object> merged = t.get("ctx") == null ? new LinkedHashMap<>() : new LinkedHashMap<>(M.readValue(String.valueOf(t.get("ctx")), Map.class));
                     merged.putAll(M.convertValue(step.get("ctx"), Map.class));
                     t.put("ctx", M.writeValueAsString(merged));
+                } else if (op.equals("deadlineCalc")) {
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("deadlineAt", engine.approvalDeadlineAt(step.get("data"), java.time.Instant.parse(step.get("now").asText())));
+                    result = M.valueToTree(r);
                 } else if (op.equals("sweep")) {
                     int sent = engine.sweepApprovalReminders(new Date(System.currentTimeMillis() + (long) (step.get("nowPlusHours").asDouble() * 3600 * 1000)));
                     Map<String, Object> r = new LinkedHashMap<>();

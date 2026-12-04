@@ -177,6 +177,7 @@ async function runScenario(sc: any) {
       else if (step.op === 'locks') result = await core.approvalOp('approval_locks', { table: step.table, pk: step.pk }, actor)
       else if (step.op === 'setRow') { for (const r of db.tables[step.table] || []) if (String(r.id) === String(step.id)) Object.assign(r, step.set) }
       else if (step.op === 'setTask') { const t = db.tasks[step.task]; if (t) t.ctx = JSON.stringify({ ...JSON.parse(t.ctx || '{}'), ...step.ctx }) }
+      else if (step.op === 'deadlineCalc') result = { deadlineAt: core.approvalDeadlineAt(step.data || {}, new Date(step.now)) }
       else if (step.op === 'sweep') result = { sent: await core.sweepApprovalReminders(new Date(Date.now() + step.nowPlusHours * 3600 * 1000)) }
     } catch (e: any) {
       error = e.message

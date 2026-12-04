@@ -3797,6 +3797,18 @@
       "deadline_title": "Prazo-limite (opcional)",
       "deadline_desc": "Prazo para a aprovação inteira, contado do pedido. Só mede: os indicadores mostram quantas ficaram no prazo e quantas estão atrasadas; nada é decidido sozinho. Deixe em branco se esta aprovação não tem prazo.",
       "deadline_label": "Prazo-limite (horas)",
+      "deadline_mode": "Como definir o prazo",
+      "deadline_mode_after": "Daqui a (contado do pedido)",
+      "deadline_mode_at": "Data e hora específica",
+      "deadline_amount": "Quantidade",
+      "deadline_unit": "Unidade",
+      "deadline_unit_minutes": "Minutos",
+      "deadline_unit_hours": "Horas",
+      "deadline_unit_days": "Dias",
+      "deadline_unit_weeks": "Semanas",
+      "deadline_unit_months": "Meses",
+      "deadline_at_label": "Data e hora-limite",
+      "deadline_max_hint": "Máximo de 1 ano a partir do pedido.",
       "repeat_label": "Repetir a cada (horas)"
     },
     "scope": {

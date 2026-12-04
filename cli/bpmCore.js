@@ -1720,8 +1720,8 @@ class BpmCore {
     const repeatHours = Number(d.approvalRepeatHours)
     const repeat = Number.isFinite(repeatHours) && repeatHours > 0 ? { repeatHours: Math.min(repeatHours, 8760) } : {}
     // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
-    const limitHours = Number(d.approvalDeadlineHours)
-    const deadline = Number.isFinite(limitHours) && limitHours > 0 ? { deadlineAt: new Date(Date.now() + Math.min(limitHours, 8760) * 3600 * 1000).toISOString() } : {}
+    const limitAt = this.approvalDeadlineAt(d, new Date())
+    const deadline = limitAt ? { deadlineAt: limitAt } : {}
     const rule = { ...approvalRule(d), ...deadline }
     // "Maioria dos aprovadores": conta as pessoas escolhidas AGORA e grava o número na tarefa (não muda se o perfil mudar depois)
     if (d.approvalQuorumMode === 'majority') {
@@ -1749,6 +1749,34 @@ class BpmCore {
    * Metade mais uma das pessoas escolhidas na primeira etapa (perfis inteiros e usuários), sem quem pediu quando o bloco não permite aprovar o próprio
    * pedido. 0 quando não dá para contar ou há menos de 2 pessoas (aí vale a aprovação simples ou o número fixo do bloco). Máximo 20.
    */
+  /**
+   * Prazo-limite da aprovação (opcional): "daqui a N minutos/horas/dias/semanas/meses" (contado do pedido) ou uma data/hora específica.
+   * Vale também o formato antigo (approvalDeadlineHours). Devolve o instante em ISO-8601 (UTC) ou null quando não há prazo. O teto é 1 ano.
+   * O Java (BpmEngine.approvalDeadlineAt) faz a mesma conta: os cenários "deadlineCalc" da conformidade conferem os dois.
+   */
+  approvalDeadlineAt(d, now) {
+    if (d.approvalDeadlineMode === 'at') {
+      const at = Date.parse(String(d.approvalDeadlineAt || ''))
+      return Number.isFinite(at) ? new Date(at).toISOString() : null
+    }
+    const UNITS = { minutes: [60000, 525600], hours: [3600000, 8760], days: [86400000, 365], weeks: [604800000, 52], months: [0, 12] }
+    const unit = String(d.approvalDeadlineUnit || '')
+    const value = Number(d.approvalDeadlineValue)
+    if (UNITS[unit] && Number.isFinite(value) && value > 0) {
+      const [ms, max] = UNITS[unit]
+      const n = Math.min(value, max)
+      if (unit !== 'months') return new Date(now.getTime() + n * ms).toISOString()
+      const k = Math.floor(n)
+      if (k < 1) return null
+      const y = now.getUTCFullYear()
+      const m = now.getUTCMonth() + k
+      const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+      return new Date(Date.UTC(y, m, Math.min(now.getUTCDate(), last), now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds(), now.getUTCMilliseconds())).toISOString()
+    }
+    const limitHours = Number(d.approvalDeadlineHours)
+    return Number.isFinite(limitHours) && limitHours > 0 ? new Date(now.getTime() + Math.min(limitHours, 8760) * 3600 * 1000).toISOString() : null
+  }
+
   async approvalMajority(d, actor) {
     const rec = this.ports.recipients
     if (!rec || typeof rec.resolveIds !== 'function') return 0

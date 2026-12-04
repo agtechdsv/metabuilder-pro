@@ -200,17 +200,84 @@ export function ApprovalPropertiesPanel(props: any) {
         <p className="text-[9px] text-neutral-400 mb-2 leading-relaxed">
           {t('bpm.approval.deadline_desc', 'Prazo para a aprovação inteira, contado do pedido. Só mede: os indicadores mostram quantas ficaram no prazo e quantas estão atrasadas; nada é decidido sozinho. Deixe em branco se esta aprovação não tem prazo.')}
         </p>
-        <label className="block">
-          <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_label', 'Prazo-limite (horas)')}</span>
-          <input
-            type="number"
-            min={1}
-            max={8760}
-            value={selectedNode.data?.approvalDeadlineHours ?? ''}
-            onChange={(e) => updateNodeData(selectedNode.id, { approvalDeadlineHours: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)) })}
-            className="w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500"
-          />
-        </label>
+        {(() => {
+          const data = selectedNode.data || {}
+          const mode: 'after' | 'at' = data.approvalDeadlineMode === 'at' ? 'at' : 'after'
+          // formato antigo: só "horas"; a tela o mostra como "N horas" e, ao editar, grava no formato novo
+          const legacyHours = data.approvalDeadlineValue == null && data.approvalDeadlineHours ? Number(data.approvalDeadlineHours) : null
+          const unit: string = data.approvalDeadlineUnit || 'hours'
+          const amount = data.approvalDeadlineValue ?? legacyHours ?? ''
+          const maxByUnit: Record<string, number> = { minutes: 525600, hours: 8760, days: 365, weeks: 52, months: 12 }
+          const pad = (n: number) => String(n).padStart(2, '0')
+          const toLocalInput = (iso?: string) => {
+            const d = iso ? new Date(iso) : null
+            return d && !isNaN(d.getTime()) ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` : ''
+          }
+          const field = 'w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-violet-500'
+          return (
+            <div className="space-y-2">
+              <label className="block">
+                <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_mode', 'Como definir o prazo')}</span>
+                <select
+                  value={mode}
+                  onChange={(e) => updateNodeData(selectedNode.id, { approvalDeadlineMode: e.target.value === 'at' ? 'at' : undefined })}
+                  className={field}
+                >
+                  <option value="after">{t('bpm.approval.deadline_mode_after', 'Daqui a (contado do pedido)')}</option>
+                  <option value="at">{t('bpm.approval.deadline_mode_at', 'Data e hora específica')}</option>
+                </select>
+              </label>
+              {mode === 'after' ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_amount', 'Quantidade')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={maxByUnit[unit] || 8760}
+                      value={amount}
+                      onChange={(e) => updateNodeData(selectedNode.id, {
+                        approvalDeadlineValue: e.target.value === '' ? undefined : Math.min(maxByUnit[unit] || 8760, Math.max(1, Number(e.target.value))),
+                        approvalDeadlineUnit: unit,
+                        approvalDeadlineHours: undefined,
+                      })}
+                      className={field}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_unit', 'Unidade')}</span>
+                    <select
+                      value={unit}
+                      onChange={(e) => updateNodeData(selectedNode.id, {
+                        approvalDeadlineUnit: e.target.value,
+                        ...(amount !== '' ? { approvalDeadlineValue: Math.min(maxByUnit[e.target.value] || 8760, Number(amount)), approvalDeadlineHours: undefined } : {}),
+                      })}
+                      className={field}
+                    >
+                      {(['minutes', 'hours', 'days', 'weeks', 'months'] as const).map(u => (
+                        <option key={u} value={u}>{t(`bpm.approval.deadline_unit_${u}`, u)}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <label className="block">
+                  <span className="text-[9px] text-neutral-500 block mb-1">{t('bpm.approval.deadline_at_label', 'Data e hora-limite')}</span>
+                  <input
+                    type="datetime-local"
+                    value={toLocalInput(data.approvalDeadlineAt)}
+                    onChange={(e) => {
+                      const d = e.target.value ? new Date(e.target.value) : null
+                      updateNodeData(selectedNode.id, { approvalDeadlineAt: d && !isNaN(d.getTime()) ? d.toISOString() : undefined })
+                    }}
+                    className={field}
+                  />
+                </label>
+              )}
+              {mode === 'after' && <p className="text-[9px] text-neutral-400">{t('bpm.approval.deadline_max_hint', 'Máximo de 1 ano a partir do pedido.')}</p>}
+            </div>
+          )
+        })()}
       </div>
 
       <label className="flex items-start gap-2 cursor-pointer">

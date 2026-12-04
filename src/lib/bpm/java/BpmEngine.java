@@ -2537,8 +2537,8 @@ public class BpmEngine {
             if (majority > 1) ctx.put("quorum", majority);
         }
         // Prazo-limite (opcional, diferente do lembrete): conta desde o pedido e vale para a aprovação inteira; só mede, não decide nada
-        double limitHours = jsNumber(fromJson(d.get("approvalDeadlineHours")));
-        if (!Double.isNaN(limitHours) && limitHours > 0) ctx.put("deadlineAt", iso(java.time.Instant.now().plusMillis((long) (Math.min(limitHours, 8760) * 3600 * 1000))));
+        String limitAt = approvalDeadlineAt(d, java.time.Instant.now());
+        if (limitAt != null) ctx.put("deadlineAt", limitAt);
         if (extraCtx != null) ctx.putAll(extraCtx);
         String taskId = newId();
         String pk = pkOfRow(data);
@@ -2573,6 +2573,50 @@ public class BpmEngine {
         info("[BPM] Aprovação pedida: \"" + title + "\" (aguardando " + assignees.get("groups").size() + " perfil(is) e " + assignees.get("users").size() + " usuário(s)).");
         notifyApprovers(d, title, actor, false);
         return taskId;
+    }
+
+    /**
+     * Prazo-limite da aprovação (opcional): "daqui a N minutos/horas/dias/semanas/meses" (contado do pedido) ou uma data/hora específica.
+     * Vale também o formato antigo (approvalDeadlineHours). Devolve o instante em ISO-8601 (UTC) ou null quando não há prazo. O teto é 1 ano.
+     * Igual ao approvalDeadlineAt do bpmCore.js: os cenários "deadlineCalc" da conformidade conferem os dois.
+     */
+    String approvalDeadlineAt(JsonNode d, java.time.Instant now) {
+        if ("at".equals(str(d, "approvalDeadlineMode"))) {
+            String text = str(d, "approvalDeadlineAt");
+            if (text == null || text.isBlank()) return null;
+            try {
+                return iso(java.time.Instant.parse(text.trim()));
+            } catch (Exception e1) {
+                try {
+                    return iso(java.time.OffsetDateTime.parse(text.trim()).toInstant());
+                } catch (Exception e2) {
+                    return null;
+                }
+            }
+        }
+        String unit = str(d, "approvalDeadlineUnit");
+        double value = jsNumber(fromJson(d.get("approvalDeadlineValue")));
+        if (unit != null && !Double.isNaN(value) && value > 0) {
+            long ms; double max;
+            switch (unit) {
+                case "minutes": ms = 60000L; max = 525600; break;
+                case "hours": ms = 3600000L; max = 8760; break;
+                case "days": ms = 86400000L; max = 365; break;
+                case "weeks": ms = 604800000L; max = 52; break;
+                case "months": ms = 0L; max = 12; break;
+                default: ms = -1L; max = 0; break;
+            }
+            if (ms >= 0) {
+                double n = Math.min(value, max);
+                if (ms > 0) return iso(now.plusMillis((long) (n * ms)));
+                long k = (long) Math.floor(n);
+                if (k < 1) return null;
+                return iso(now.atZone(java.time.ZoneOffset.UTC).plusMonths(k).toInstant());
+            }
+        }
+        double limitHours = jsNumber(fromJson(d.get("approvalDeadlineHours")));
+        if (!Double.isNaN(limitHours) && limitHours > 0) return iso(now.plusMillis((long) (Math.min(limitHours, 8760) * 3600 * 1000)));
+        return null;
     }
 
     /**

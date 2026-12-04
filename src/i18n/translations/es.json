@@ -3885,6 +3885,18 @@
       "deadline_title": "Plazo límite (opcional)",
       "deadline_desc": "Plazo para toda la aprobación, contado desde la solicitud. Solo mide: los indicadores muestran cuántas quedaron a tiempo y cuántas están atrasadas; nada se decide solo. Déjelo en blanco si esta aprobación no tiene plazo.",
       "deadline_label": "Plazo límite (horas)",
+      "deadline_mode": "Cómo definir el plazo",
+      "deadline_mode_after": "Dentro de (contado desde la solicitud)",
+      "deadline_mode_at": "Fecha y hora específica",
+      "deadline_amount": "Cantidad",
+      "deadline_unit": "Unidad",
+      "deadline_unit_minutes": "Minutos",
+      "deadline_unit_hours": "Horas",
+      "deadline_unit_days": "Días",
+      "deadline_unit_weeks": "Semanas",
+      "deadline_unit_months": "Meses",
+      "deadline_at_label": "Fecha y hora límite",
+      "deadline_max_hint": "Máximo de 1 año desde la solicitud.",
       "repeat_label": "Repetir cada (horas)"
     },
     "scope": {
