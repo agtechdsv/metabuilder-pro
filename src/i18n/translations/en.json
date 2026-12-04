@@ -3504,6 +3504,8 @@
       "activate_flow": "Reactivate",
       "deactivate_flow_title": "Deactivate: the flow stops running but stays saved",
       "activate_flow_title": "Reactivate: the flow runs again with the published version",
+      "duplicate_flow": "Duplicate",
+      "duplicate_flow_title": "Duplicate: creates a draft with the same structure and settings",
       "export_full": "Included in the exported app",
       "export_partial": "Partly included in the exported app",
       "export_none": "Not included in the exported app",
@@ -3682,6 +3684,7 @@
       "delete_flow_warning": "This action is irreversible and will delete all content from this flow.",
       "yes_delete_flow": "Yes, Delete Flow",
       "prompts": {
+        "copy_prefix": "Copy of",
         "new_flow_name": "What is the name of this new flow?",
         "new_flow_default": "New Flow",
         "flow_name": "Flow name:"
@@ -3729,6 +3732,8 @@
         "flow_activated": "Flow reactivated: it runs again.",
         "flow_deactivated": "Flow deactivated: it stops running. Its pending approvals only continue after reactivating.",
         "toggle_flow_error": "Error changing the flow state.",
+        "flow_duplicated": "Flow duplicated as a draft. Review it, edit what you need and publish.",
+        "duplicate_flow_error": "Error duplicating the flow.",
         "delete_flow_error": "Error deleting flow.",
         "button_linked": "Button linked to the flow!",
         "button_unlinked": "Button unlinked from the flow!",

@@ -4,7 +4,7 @@ import { authorizeProjectActor, authorizeProjectMember, type RelayActor } from '
 import { RateLimiter } from '@/lib/tunnel/relayPolicy'
 import { getProjectSecretToken, serviceClient, tunnelCall } from '@/lib/tunnel/server'
 import { endUserMayEditAutomations } from '@/lib/automationsAccess'
-import { FLOW_HISTORY_ACTION, endUserMayDeleteFlow, parseFlowRequest } from '@/lib/automationsFlows'
+import { FLOW_HISTORY_ACTION, duplicateSource, endUserMayDeleteFlow, flowNameTaken, parseFlowRequest } from '@/lib/automationsFlows'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -66,6 +66,21 @@ export async function POST(req: NextRequest) {
       }).select().single()
       if (ins.error || !ins.data) return fail(422, 'Não foi possível criar o fluxo.')
       data = ins.data
+      workflowId = ins.data.id
+    } else if (r.op === 'duplicate') {
+      // cópia em rascunho: o original tem de ser deste projeto; o nome não pode repetir outro fluxo do projeto
+      const src = await sb.from('bpm_workflows').select('id, name, use_case_id, flow_data, draft_flow_data').eq('id', workflowId!).eq('project_id', r.projectId).maybeSingle()
+      if (src.error || !src.data) return fail(404, 'Fluxo não encontrado.')
+      const flow = duplicateSource(src.data as any)
+      if (!flow) return fail(422, 'Este fluxo está vazio: não há o que duplicar.')
+      const names = await sb.from('bpm_workflows').select('name').eq('project_id', r.projectId)
+      if (flowNameTaken(r.name!, (names.data as any[]) || [])) return fail(409, 'Já existe um fluxo com este nome. Escolha outro.')
+      const ins = await sb.from('bpm_workflows').insert({
+        project_id: r.projectId, name: r.name, use_case_id: (src.data as any).use_case_id || null, draft_flow_data: flow, is_active: false,
+      }).select().single()
+      if (ins.error || !ins.data) return fail(422, 'Não foi possível duplicar o fluxo.')
+      data = ins.data
+      workflowName = r.name || ''
       workflowId = ins.data.id
     } else {
       // o fluxo tem de ser deste projeto (o id vem do navegador)

@@ -1380,6 +1380,56 @@
           "sourceHandle": "rejected"
         }
       ]
+    },
+    "reter_criar_id_log": {
+      "nodes": [
+        {
+          "id": "t",
+          "type": "trigger",
+          "data": {
+            "triggerType": [
+              "BEFORE_INSERT"
+            ],
+            "triggerModelId": "m_orders"
+          }
+        },
+        {
+          "id": "ap",
+          "type": "approval",
+          "data": {
+            "emailGroupsUsers": {
+              "Gerente": "all"
+            },
+            "approvalTitle": "Pedido acima de 10.000",
+            "approvalMode": "hold"
+          }
+        },
+        {
+          "id": "ok",
+          "type": "action",
+          "data": {
+            "actionType": "insert",
+            "actionModelId": "m_log",
+            "actionFields": [
+              {
+                "field": "msg",
+                "value": "Pedido {{pedidos.id}} aprovado por {{aprovacao.por}}"
+              }
+            ]
+          }
+        }
+      ],
+      "edges": [
+        {
+          "source": "t",
+          "target": "ap"
+        },
+        {
+          "source": "ap",
+          "target": "ok",
+          "sourceHandle": "approved"
+        }
+      ]
     }
   },
   "scenarios": [
@@ -6421,6 +6471,54 @@
                 "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
                 "params": [
                   "A negado (1 de 2)"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pedido novo retido: depois de gravar, o e-mail/ação de resposta já enxerga o id criado ({{pedidos.id}})",
+      "dialect": "postgres",
+      "flow": "reter_criar_id_log",
+      "tables": {
+        "pedidos": [],
+        "audit_log": []
+      },
+      "writer": {},
+      "steps": [
+        {
+          "op": "sync",
+          "table": "pedidos",
+          "type": "BEFORE_INSERT",
+          "row": {
+            "status": "Novo",
+            "total": 20000
+          },
+          "actor": "ana",
+          "expect": {
+            "sync": {
+              "success": true,
+              "held": {}
+            }
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": true
+            },
+            "queries": [
+              {
+                "sql": "INSERT INTO \"audit_log\" (\"msg\") VALUES ($1)",
+                "params": [
+                  "Pedido 100 aprovado por Gil"
                 ]
               }
             ]

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { endUserMayDeleteFlow, FLOW_HISTORY_ACTION, FLOW_MAX_BYTES, flowStateOf, parseFlowRequest } from '../automationsFlows'
+import { duplicateSource, endUserMayDeleteFlow, FLOW_HISTORY_ACTION, FLOW_MAX_BYTES, flowNameTaken, flowStateOf, parseFlowRequest } from '../automationsFlows'
 import { endUserMayEditAutomations } from '../automationsAccess'
 
 const PID = '123e4567-e89b-42d3-a456-426614174000'
@@ -60,6 +60,46 @@ describe('desativar e reativar um fluxo', () => {
     expect(route).toContain("is_active: false")
     expect(route).toContain('Este fluxo nunca foi publicado')
     expect(route).toContain("r.op === 'deactivate' || r.op === 'activate'")
+  })
+})
+
+describe('duplicar um fluxo', () => {
+  const P = '11111111-1111-4111-8111-111111111111'
+  const W = '22222222-2222-4222-8222-222222222222'
+  it('exige o fluxo de origem e o nome; deixa trilha no histórico', () => {
+    expect(parseFlowRequest({ projectId: P, op: 'duplicate', workflowId: W, name: ' Cópia ' })).toMatchObject({ ok: true, req: { op: 'duplicate', workflowId: W, name: 'Cópia' } })
+    expect(parseFlowRequest({ projectId: P, op: 'duplicate', workflowId: W })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: P, op: 'duplicate', workflowId: W, name: '   ' })).toMatchObject({ ok: false })
+    expect(parseFlowRequest({ projectId: P, op: 'duplicate', name: 'X' })).toMatchObject({ ok: false })
+    expect(FLOW_HISTORY_ACTION.duplicate).toBe('duplicated')
+  })
+  it('a cópia vem do rascunho (senão do publicado), é independente do original e vazio não duplica', () => {
+    const pub = { nodes: [{ id: 'a', data: { x: 1 } }], edges: [] }
+    const draft = { nodes: [{ id: 'b' }], edges: [] }
+    expect(duplicateSource({ flow_data: pub, draft_flow_data: draft })).toEqual(draft)
+    const copy = duplicateSource({ flow_data: pub })!
+    expect(copy).toEqual(pub)
+    ;(copy.nodes[0] as any).data.x = 2
+    expect(pub.nodes[0].data.x).toBe(1)
+    expect(duplicateSource({ flow_data: null })).toBeNull()
+    expect(duplicateSource(null)).toBeNull()
+    expect(duplicateSource({ flow_data: { nodes: 'x', edges: [] } })).toBeNull()
+  })
+  it('nome repetido (sem diferenciar maiúsculas) é recusado', () => {
+    expect(flowNameTaken(' aprovação pedido ', [{ name: 'Aprovação Pedido' }, { name: 'Outro' }])).toBe(true)
+    expect(flowNameTaken('Novo', [{ name: 'Aprovação Pedido' }, {}])).toBe(false)
+  })
+  it('a rota cria rascunho inativo, recusa nome repetido e não mexe no botão do original', () => {
+    const route = readFileSync(join(process.cwd(), 'src/app/api/automations/flows/route.ts'), 'utf8')
+    const at = route.indexOf("r.op === 'duplicate'")
+    const block = route.slice(at, route.indexOf('} else {', at))
+    expect(block).toContain('is_active: false')
+    expect(block).toContain('draft_flow_data: flow')
+    expect(block).not.toMatch(/(^|[^_])flow_data: flow/)
+    expect(block).toContain('fail(409')
+    expect(block).not.toContain('ui_views')
+    // duplicar não muda o que roda: não pede ao Agente que recarregue
+    expect(route).not.toContain("r.op === 'duplicate' ||")
   })
 })
 

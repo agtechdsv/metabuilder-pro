@@ -213,6 +213,7 @@ Antes, quando um fluxo "Antes de salvar" retinha o pedido ("só gravar após apr
 110. **X9** No bloco "Aguardar aprovação", o campo novo **Motivo (opcional)** (aceita variáveis, ex.: "Pedido acima de {{pedidos.total}}") aparece no e-mail ao aprovador, no cartão e no detalhe da tarefa.
 111. **X10** Nos nós "Enviar E-mail" depois de Aprovado/Rejeitado, as variáveis novas **{{aprovacao.parte}}** (ex.: "1 de 2"), **{{aprovacao.motivo}}** e **{{aprovacao.titulo}}** aparecem no seletor e funcionam. Escreva um texto diferente em cada fluxo para o Funcionário distinguir os dois e-mails.
 112. **X11** **Momento dos e-mails de resposta:** com 2 aprovações, quando só a primeira é aprovada **nenhum** e-mail "aprovado" sai e o pedido não é gravado; quando a última é aprovada, o pedido é gravado e os dois e-mails "aprovado" saem juntos. Rejeitando uma das tarefas: só o e-mail "rejeitado" **daquele** fluxo sai (a outra tarefa é cancelada e nenhum "aprovado" sai).
+113a. **X12** Pedido **novo** retido: depois da última aprovação, o e-mail/ação de resposta que usa **{{pedidos.id}}** sai com o **número do pedido criado** (antes saía em branco). Em pedido editado já funcionava.
 > Limites: a numeração "1 de 2" segue a ordem dos fluxos, não a ordem em que as pessoas aprovam. No app **exportado** (Node e Java) a tela "Minhas tarefas" mostra a mesma frase e o motivo (cartão e detalhe); só tem teste de geração, nunca rodou de verdade. Vale também para "Antes de editar/excluir". Os conflitos de edição (registro mudou) são conferidos na decisão final.
 
 ## Y. Desativar e reativar um fluxo (04/12/2026)
@@ -223,6 +224,16 @@ Novo botão **Desativar** (ao lado de Renomear/Excluir) em fluxos já publicados
 116. **Y4** Desativar um fluxo com tarefa de aprovação pendente: a tarefa fica na lista; ao decidir, o aviso diz que o fluxo está desativado e não continuou. Reativando, decisões novas continuam normalmente. (Nota: decidir antes de reativar **grava** a decisão sem retomar o fluxo.)
 117. **Y5** Se o CLI estiver fora, aparece o aviso para reiniciar o túnel (como ao publicar). Webhook de um fluxo desativado é recusado.
 > Limite: não há "desativar por período". O histórico do fluxo registra "deactivated" e "activated".
+
+## Z. Duplicar um fluxo (04/12/2026)
+Botão **Duplicar** no canvas (ao lado de Desativar). Pede um nome (sugere "Cópia de ...") e cria um **rascunho** com a estrutura e as configurações do fluxo aberto (o rascunho, se houver; senão a versão publicada). Quem edita e publica é você.
+118. **Z1** Abra um fluxo publicado, clique em Duplicar, aceite o nome sugerido: abre o novo fluxo com os mesmos blocos e configurações, marcado como **Rascunho (não publicado)**. O original continua igual.
+119. **Z2** O rascunho **não roda**: um pedido que casaria com ele não gera tarefa nem e-mail por ele (só pelo original). Só passa a rodar depois de publicar.
+120. **Z3** Nome já usado por outro fluxo (inclusive só mudando maiúsculas): recusado com a mensagem de nome repetido.
+121. **Z4** Se o original estava ligado a um **botão** (gatilho Botão), a cópia **não** vem ligada: o botão continua disparando só o original. Ligue o da cópia à mão se quiser.
+122. **Z5** Aprovações pendentes do original **não** vão para a cópia (ela nasce sem tarefas).
+123. **Z6** Alterações do original **ainda não salvas** na tela não entram na cópia (só o que está salvo como rascunho/publicado). Salve o rascunho antes se quiser levá-las.
+124. **Z7** Funciona com o usuário final que tem a permissão "Automações" e fica no histórico como "duplicated" (a ação nova só exige o SQL do histórico se a tabela tiver restrição; o comentário do script foi atualizado).
 
 ## V. Exportar o painel de BI no app Node exportado (03/12/2026)
 O painel de BI do **app Node** exportado (com PostgreSQL, Oracle, MySQL ou SQL Server) ganhou o botão **Exportar** (Excel, CSV, JSON e PDF com gráficos), no cabeçalho, ao lado de atualizar. Aqui o arquivo é **baixado direto** no navegador (o app exportado não tem Agente nem Central de Downloads). O **Excel é montado no servidor do app** (biblioteca `exceljs`, a mesma dos demais Excel do app exportado; o SheetJS **não** vai no app exportado); CSV, JSON e PDF são montados no navegador (o PDF usa `jspdf`). O `package.json` do app passa a incluir `jspdf` e `exceljs` quando o painel de BI ao vivo existe.

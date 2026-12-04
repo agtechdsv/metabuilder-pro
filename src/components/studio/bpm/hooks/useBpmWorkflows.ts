@@ -39,7 +39,7 @@ export function useBpmWorkflows({
   const [isPublishing, setIsPublishing] = useState(false)
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
   // Modal de nome do fluxo (substitui o prompt() do navegador): criar rascunho novo ou renomear
-  const [nameDialog, setNameDialog] = useState<{ mode: 'create' | 'rename'; value: string } | null>(null)
+  const [nameDialog, setNameDialog] = useState<{ mode: 'create' | 'rename' | 'duplicate'; value: string } | null>(null)
 
   useEffect(() => {
     if (currentWorkflowId === 'new') {
@@ -155,6 +155,26 @@ export function useBpmWorkflows({
     }
   }
 
+  // Duplicar: pede o nome; o servidor copia o fluxo salvo (rascunho, senão o publicado) para um RASCUNHO novo. Alterações ainda não salvas na tela não vão.
+  const handleDuplicate = () => {
+    const wf = workflows.find(w => w.id === currentWorkflowId)
+    if (!wf) return
+    setNameDialog({ mode: 'duplicate', value: `${t('bpm.canvas.prompts.copy_prefix', 'Cópia de')} ${wf.name}` })
+  }
+
+  const duplicateTo = async (name: string) => {
+    if (!projectId || currentWorkflowId === 'new') return
+    try {
+      const { data } = await flowsCall(projectId, { op: 'duplicate', workflowId: currentWorkflowId, name })
+      toast(t('bpm.canvas.toasts.flow_duplicated', 'Fluxo duplicado como rascunho. Revise, edite o que precisar e publique.'), 'success')
+      setWorkflows(prev => [data, ...prev])
+      setCurrentWorkflowId(data.id)
+    } catch (err: any) {
+      console.error(err)
+      toast(err?.message || t('bpm.canvas.toasts.duplicate_flow_error', 'Erro ao duplicar o fluxo.'), 'error')
+    }
+  }
+
   const handleRename = async () => {
     const wf = workflows.find(w => w.id === currentWorkflowId)
     if (!wf) return
@@ -185,6 +205,7 @@ export function useBpmWorkflows({
     const mode = nameDialog.mode
     setNameDialog(null)
     if (mode === 'create') await saveNewDraft(name)
+    else if (mode === 'duplicate') await duplicateTo(name)
     else await renameTo(name)
   }
 
@@ -225,6 +246,7 @@ export function useBpmWorkflows({
     handlePublish,
     handleSetActive,
     handleRename,
+    handleDuplicate,
     handleDelete,
     confirmDelete
   }

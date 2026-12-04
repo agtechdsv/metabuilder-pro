@@ -31,7 +31,7 @@ import { useBpmEmailActions } from './hooks/useBpmEmailActions';
 import { FlowSidebar } from './FlowSidebar';
 import { TriggerNode, ActionNode, ConditionNode, ResponseNode, ApprovalNode } from './nodes/CustomNodes';
 import RichTextEditor from './RichTextEditor';
-import { Power, PowerOff, Save, Play, Wand2, X, ArrowLeft, Loader2, Plus, Trash2, Check, Edit2, Box, Minimize2, Maximize2, ZoomIn, LayoutGrid } from 'lucide-react';
+import { Copy, Power, PowerOff, Save, Play, Wand2, X, ArrowLeft, Loader2, Plus, Trash2, Check, Edit2, Box, Minimize2, Maximize2, ZoomIn, LayoutGrid } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { BpmNodePropertiesSidebar } from './BpmNodePropertiesSidebar';
 import { BpmModals } from './modals/BpmModals';
@@ -196,6 +196,7 @@ function BpmCanvasContent({
     handlePublish,
     handleSetActive,
     handleRename,
+    handleDuplicate,
     handleDelete,
     confirmDelete
   } = useBpmWorkflows({
@@ -308,6 +309,15 @@ function BpmCanvasContent({
                 title={t('bpm.canvas.rename_flow')}
               >
                 <Edit2 className="w-4 h-4" />
+              </button>
+              <button
+                data-testid="bpm-duplicate"
+                onClick={handleDuplicate}
+                className="flex items-center gap-2 px-3 py-2 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-400 rounded-xl text-xs font-bold transition-all"
+                title={t('bpm.canvas.duplicate_flow_title', 'Duplicar: cria um rascunho com a mesma estrutura e configurações')}
+              >
+                <Copy className="w-4 h-4" />
+                {t('bpm.canvas.duplicate_flow', 'Duplicar')}
               </button>
               {(() => {
                 const st = flowStateOf(workflows.find((w: any) => w.id === currentWorkflowId));

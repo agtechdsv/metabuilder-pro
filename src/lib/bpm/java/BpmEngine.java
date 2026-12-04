@@ -3557,6 +3557,9 @@ public class BpmEngine {
             if (stateWarning != null) result.put("warning", stateWarning);
             return result;
         }
+        // pedido NOVO: a linha criada pela gravação (com o id) entra no registro dos e-mails de resposta
+        Map<String, Object> created = null;
+        for (BpmPorts.Written w : heldResults) if (created == null && "insert".equals(w.action) && w.row != null && String.valueOf(w.table).equals(str(holderTask, "table_name"))) created = w.row;
         List<Object[]> queue = new ArrayList<>(); // { tarefa, quem decidiu (Actor), comentário }
         if (group != null && "approved".equals(decision)) {
             for (BpmApprovalRetain.Member m : group.all) {
@@ -3568,7 +3571,7 @@ public class BpmEngine {
         boolean resumed = false;
         String warning = null;
         for (Object[] q : queue) {
-            ResumeOut out = resumeApprovalTask((Map<String, Object>) q[0], decision, (Actor) q[1], (String) q[2]);
+            ResumeOut out = resumeApprovalTask((Map<String, Object>) q[0], decision, (Actor) q[1], (String) q[2], created);
             for (UserMessage um : out.messages) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("text", um.text);
@@ -3597,7 +3600,7 @@ public class BpmEngine {
     }
 
     /** Retoma o fluxo de uma tarefa decidida pela saída "approved" ou "rejected" do bloco (com {{aprovacao.*}} disponível). */
-    private ResumeOut resumeApprovalTask(Map<String, Object> task, String decision, Actor decider, String note) throws Exception {
+    private ResumeOut resumeApprovalTask(Map<String, Object> task, String decision, Actor decider, String note, Map<String, Object> created) throws Exception {
         ResumeOut out = new ResumeOut();
         Map<String, Object> taskCtx = parseJsonMap(task.get("ctx"));
         Flow flow = null;
@@ -3622,6 +3625,7 @@ public class BpmEngine {
                 if (!cur.isEmpty()) record.putAll(cur.get(0));
             }
         } catch (Exception e) { /* segue com o registro guardado */ }
+        if (created != null) record.putAll(created);
         Object by = task.get("requested_by");
         Actor requester = by == null ? null : new Actor(String.valueOf(by), null, task.get("requested_by_name") == null ? null : String.valueOf(task.get("requested_by_name")), null);
         final Flow fl = flow;

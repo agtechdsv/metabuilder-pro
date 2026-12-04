@@ -2274,6 +2274,9 @@ class BpmCore {
     // pedido retido por mais de um fluxo: as saídas "Aprovado" só correm quando a gravação acontece (na última aprovação), todas de uma vez;
     // antes disso esta decisão fica registrada e o fluxo espera. Rejeitar retoma só a saída "Rejeitado" desta tarefa (as outras foram canceladas)
     if (group && decision === 'approved' && !isFinal) return withWarning({ ok: true, resumed: false, waiting: true, messages: [] })
+    // pedido NOVO: a linha criada pela gravação (com o id) entra no registro dos e-mails de resposta
+    const createdHeld = heldResults.find(r => r && r.action === 'insert' && r.table === holder.t.table_name && r.row)
+    const created = createdHeld ? createdHeld.row : null
     const queue = group && decision === 'approved'
       ? group.all.map(x => (x.t.id === task.id ? { t: task, by: a, note } : { t: x.t, by: { id: x.t.decided_by, name: x.t.decided_by_name }, note: x.t.decision_comment || null }))
       : [{ t: task, by: a, note }]
@@ -2281,7 +2284,7 @@ class BpmCore {
     let warning = null
     let resumed = false
     for (const q of queue) {
-      const out = await this.resumeApprovalTask(q.t, decision, q.by, q.note)
+      const out = await this.resumeApprovalTask(q.t, decision, q.by, q.note, created)
       all.push(...out.messages)
       if (out.resumed) resumed = true
       else if (out.warning && q.t.id === task.id) warning = out.warning
@@ -2294,7 +2297,7 @@ class BpmCore {
    * Retoma o fluxo de uma tarefa decidida pela saída "approved" ou "rejected" do bloco (com {{aprovacao.*}} disponível). Devolve
    * { resumed, messages } ou { resumed: false, warning } quando o fluxo (ou o bloco) não existe mais.
    */
-  async resumeApprovalTask(task, decision, by, note) {
+  async resumeApprovalTask(task, decision, by, note, created = null) {
     const flow = (this.workflows || []).find(w => w.id === task.workflow_id)
     const node = flow && flow.flow_data && Array.isArray(flow.flow_data.nodes) ? flow.flow_data.nodes.find(n => n.id === task.node_id && n.type === 'approval') : null
     if (!node) {
@@ -2309,6 +2312,7 @@ class BpmCore {
         if (cur.length) record = { ...record, ...(await this.normRowKeepCase(cur[0])) }
       }
     } catch (e) { /* segue com o registro guardado */ }
+    if (created && typeof created === 'object') record = { ...record, ...created }
     const ctx = parseJson(task.ctx, {})
     const requester = task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null
     const messages = await this.actorCtx.run(requester, () => this.runReported(flow, task.table_name, 'aprovação', async () => {

@@ -3592,6 +3592,8 @@
       "activate_flow": "Reactivar",
       "deactivate_flow_title": "Desactivar: el flujo deja de ejecutarse pero queda guardado",
       "activate_flow_title": "Reactivar: el flujo vuelve a ejecutarse con la versión publicada",
+      "duplicate_flow": "Duplicar",
+      "duplicate_flow_title": "Duplicar: crea un borrador con la misma estructura y configuración",
       "export_full": "Va en la app exportada",
       "export_partial": "Va parcialmente en la app exportada",
       "export_none": "No va en la app exportada",
@@ -3770,6 +3772,7 @@
       "delete_flow_warning": "Esta acción es irreversible y eliminará todo el contenido de este flujo.",
       "yes_delete_flow": "Sí, Eliminar Flujo",
       "prompts": {
+        "copy_prefix": "Copia de",
         "new_flow_name": "¿Cuál es el nombre de este nuevo flujo?",
         "new_flow_default": "Nuevo Flujo",
         "flow_name": "Nombre del flujo:"
@@ -3818,6 +3821,8 @@
         "flow_activated": "Flujo reactivado: vuelve a ejecutarse.",
         "flow_deactivated": "Flujo desactivado: deja de ejecutarse. Sus aprobaciones pendientes solo continúan tras reactivar.",
         "toggle_flow_error": "Error al cambiar el estado del flujo.",
+        "flow_duplicated": "Flujo duplicado como borrador. Revíselo, edite lo necesario y publíquelo.",
+        "duplicate_flow_error": "Error al duplicar el flujo.",
         "delete_flow_error": "Error al eliminar el flujo.",
         "button_linked": "¡Botón vinculado al flujo!",
         "button_unlinked": "¡Botón desvinculado del flujo!",

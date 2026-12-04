@@ -5,7 +5,7 @@
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete' | 'link_action' | 'deactivate' | 'activate'
+export type FlowOp = 'create' | 'save_draft' | 'publish' | 'rename' | 'delete' | 'link_action' | 'deactivate' | 'activate' | 'duplicate'
 
 /** Fluxo publicado = ativo e com versão publicada (mesmo critério do painel de escolha). */
 export const isFlowPublished = (w: { is_active?: unknown; flow_data?: unknown } | null | undefined): boolean => !!w && !!w.is_active && !!w.flow_data
@@ -19,6 +19,23 @@ export const flowStateOf = (w: { is_active?: unknown; flow_data?: unknown; draft
   if (!w || !w.flow_data) return 'draft'
   if (!w.is_active) return 'inactive'
   return w.draft_flow_data ? 'pending' : 'published'
+}
+
+/** Nome já usado por outro fluxo do projeto (sem diferenciar maiúsculas nem espaços nas pontas). */
+export const flowNameTaken = (name: string, others: Array<{ name?: unknown }>): boolean => {
+  const n = name.trim().toLowerCase()
+  return others.some((w) => typeof w?.name === 'string' && w.name.trim().toLowerCase() === n)
+}
+
+/**
+ * Duplicar: a cópia nasce SEMPRE como rascunho (não publicada, inativa), com a estrutura e as configurações do original (o rascunho, se houver,
+ * senão a versão publicada). Não herda o botão ligado ao original (a ligação fica em ui_views, por id do fluxo) nem tarefas de aprovação.
+ * Devolve null quando o original não tem nada para copiar.
+ */
+export const duplicateSource = (w: { flow_data?: unknown; draft_flow_data?: unknown } | null | undefined): { nodes: unknown[]; edges: unknown[] } | null => {
+  const f: any = w && (w.draft_flow_data || w.flow_data)
+  if (!f || typeof f !== 'object' || !Array.isArray(f.nodes) || !Array.isArray(f.edges)) return null
+  return JSON.parse(JSON.stringify(f))
 }
 
 /** Excluir: o membro (dono/dev) exclui qualquer fluxo; o usuário final só exclui RASCUNHO (nunca o que já foi publicado). */
@@ -43,7 +60,7 @@ export function parseFlowRequest(body: unknown): { ok: true; req: FlowRequest } 
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Pedido inválido.' }
   const b = body as Record<string, unknown>
   if (typeof b.projectId !== 'string' || !UUID.test(b.projectId)) return { ok: false, error: 'Projeto inválido.' }
-  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete', 'link_action', 'deactivate', 'activate']
+  const ops: FlowOp[] = ['create', 'save_draft', 'publish', 'rename', 'delete', 'link_action', 'deactivate', 'activate', 'duplicate']
   if (typeof b.op !== 'string' || !ops.includes(b.op as FlowOp)) return { ok: false, error: 'Operação inválida.' }
   const op = b.op as FlowOp
   const req: FlowRequest = { projectId: b.projectId, op }
@@ -52,7 +69,7 @@ export function parseFlowRequest(body: unknown): { ok: true; req: FlowRequest } 
     if (typeof b.workflowId !== 'string' || !UUID.test(b.workflowId)) return { ok: false, error: 'Fluxo inválido.' }
     req.workflowId = b.workflowId
   }
-  if (op === 'create' || op === 'rename') {
+  if (op === 'create' || op === 'rename' || op === 'duplicate') {
     const name = typeof b.name === 'string' ? b.name.trim().slice(0, FLOW_MAX_NAME) : ''
     if (!name) return { ok: false, error: 'Informe o nome do fluxo.' }
     req.name = name
@@ -87,4 +104,5 @@ export const FLOW_HISTORY_ACTION: Record<FlowOp, string> = {
   link_action: 'action_linked',
   deactivate: 'deactivated',
   activate: 'activated',
+  duplicate: 'duplicated',
 }
