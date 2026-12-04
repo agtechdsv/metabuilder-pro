@@ -5592,6 +5592,162 @@
           }
         }
       ]
+    },
+    {
+      "name": "delegação com quórum: o delegado toma só o lugar de quem delegou (o outro gerente continua), quem já votou não delega e ninguém delega a quem já é aprovador",
+      "dialect": "postgres",
+      "flow": "so_quorum",
+      "steps": [
+        {
+          "op": "event",
+          "table": "pedidos",
+          "type": "INSERT",
+          "row": {
+            "id": 60,
+            "valor": 50
+          },
+          "actor": "ana",
+          "expect": {
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [],
+                  "groups": [
+                    "Gerente"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "30",
+          "comment": "viagem",
+          "actor": "gil",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "pending",
+                "assignees": {
+                  "users": [
+                    "30"
+                  ],
+                  "groups": [
+                    "Gerente"
+                  ],
+                  "exclude": [
+                    "20"
+                  ]
+                }
+              }
+            ],
+            "events": [
+              "requested",
+              "delegated"
+            ]
+          }
+        },
+        {
+          "op": "list",
+          "actor": "gil",
+          "view": "pending",
+          "expect": {
+            "titles": []
+          }
+        },
+        {
+          "op": "list",
+          "actor": "zeca",
+          "view": "pending",
+          "expect": {
+            "titles": [
+              "Pedido 60 de 50"
+            ]
+          }
+        },
+        {
+          "op": "list",
+          "actor": "bia",
+          "view": "pending",
+          "expect": {
+            "titles": [
+              "Pedido 60 de 50"
+            ]
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "gil",
+          "expect": {
+            "error": "Você não é aprovador desta tarefa."
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "30",
+          "actor": "bia",
+          "expect": {
+            "error": "Essa pessoa já é aprovadora desta tarefa."
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "zeca",
+          "expect": {
+            "result": {
+              "ok": true,
+              "resumed": false,
+              "progress": {
+                "votes": 1,
+                "needed": 2,
+                "stage": 1,
+                "stages": 1
+              }
+            },
+            "tasks": [
+              {
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "op": "delegate",
+          "task": 0,
+          "to": "40",
+          "actor": "zeca",
+          "expect": {
+            "error": "Quem já votou não pode delegar a tarefa."
+          }
+        },
+        {
+          "op": "decide",
+          "task": 0,
+          "decision": "approved",
+          "actor": "bia",
+          "expect": {
+            "result": {
+              "ok": true
+            },
+            "tasks": [
+              {
+                "status": "approved"
+              }
+            ]
+          }
+        }
+      ]
     }
   ],
   "jsOnlyScenarios": [

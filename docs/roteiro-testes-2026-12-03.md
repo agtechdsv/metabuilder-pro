@@ -113,7 +113,7 @@ Quando o fluxo retém o **pedido** ("só gravar após aprovar"), agora o **docum
 > Limites desta entrega: o tamanho guardado na tarefa é limitado (documento muito grande é recusado na hora, com mensagem, sem reter pela metade). Não implementei o **aviso na tela** para tarefas antigas (decisão 3 do desenho): elas só se comportam como antes. O "Antes de editar" ainda lê os itens **do banco** (não os enviados). No **Agente** (IDE) nada mudou (já guardava o documento via captura da gravação). Vale só para o **mestre na primeira operação** do documento.
 
 ## N. Delegação de tarefas de aprovação (03/12/2026)
-Quem pode decidir uma tarefa (ou o dono do projeto) pode **passá-la a outra pessoa**. A tarefa deixa de valer para os perfis e usuários de antes e passa a valer **só** para a pessoa escolhida; o histórico registra "de quem para quem" (e o comentário) e a pessoa recebe o e-mail de aviso. Vale na **plataforma (Minhas tarefas), no app Node e no app Java**.
+Quem pode decidir uma tarefa (ou o dono do projeto) pode **passá-la a outra pessoa**. Em tarefa de **aprovação única** (sem quórum), a tarefa deixa de valer para os perfis e usuários de antes e passa a valer **só** para a pessoa escolhida. Em tarefa com **quórum** (2 ou mais aprovações na primeira etapa), a pessoa escolhida toma **só o lugar de quem delegou**: os outros aprovadores continuam valendo (ex.: 2 gerentes, um delega ao coordenador: ficam o outro gerente e o coordenador); o histórico registra "de quem para quem" (e o comentário) e a pessoa recebe o e-mail de aviso. Vale na **plataforma (Minhas tarefas), no app Node e no app Java**.
 - Quem pediu a aprovação **não** pode delegá-la (nem assumi-la), a menos que o bloco permita aprovar o próprio pedido.
 - A lista de pessoas só vem para quem é aprovador de alguma tarefa pendente (ou é o dono): os demais recebem lista vazia.
 - O nome das pessoas na lista vem da coluna de nome do cadastro de usuários, quando o projeto a informa; senão aparece o **e-mail**.
@@ -124,7 +124,8 @@ Quem pode decidir uma tarefa (ou o dono do projeto) pode **passá-la a outra pes
 58. **N5** Como **dono do projeto**, aba **Todas**, delegar uma tarefa de outro perfil: funciona.
 59. **N6** Repetir N1 a N3 no app **Node** exportado e no app **Java** (a tela é a mesma, "Delegar a..." ao lado de Aprovar/Rejeitar).
 60. **N7** Usuário que **não** é aprovador de nada abre o endpoint de pessoas (`/api/bpm/approvals/users` no Java): lista **vazia**.
-> Limites desta entrega: delegar sempre **substitui** os aprovadores por uma única pessoa (não há "devolver" nem "delegar só por alguns dias"). Não há delegação **automática** (ausência/férias).
+101. **N8** Tarefa com **quórum 2** (perfil Gerente com 2 ou mais pessoas): o Gerente A delega ao coordenador. Esperado: A **não** vê mais a tarefa nem consegue decidi-la; o outro gerente e o coordenador continuam vendo; a tarefa segue em "0 de 2". Os dois aprovam e o fluxo segue. Recusas: o coordenador **já aprovador** ("Essa pessoa já é aprovadora desta tarefa."); quem **já votou** tenta delegar ("Quem já votou não pode delegar a tarefa."). O **dono do projeto** delegando uma tarefa com quórum **acrescenta** a pessoa (ninguém sai).
+> Limites desta entrega: não há "devolver" nem "delegar só por alguns dias" (a delegação é definitiva; o dono do projeto pode delegar de novo). Não há delegação **automática** (ausência/férias). Nas etapas seguintes à primeira (cada uma pede uma aprovação) a delegação passa a tarefa inteira à pessoa, como na aprovação única.
 
 ## O. Quórum e aprovação em sequência (03/12/2026)
 No bloco **Aguardar aprovação** (Studio) há dois campos novos:

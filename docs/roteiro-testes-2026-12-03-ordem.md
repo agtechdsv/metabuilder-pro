@@ -19,11 +19,12 @@ Regras do jogo: faça a **Rodada 0 primeiro** (ela configura o projeto e valida 
 Pré-requisitos: IDE 1.0.32 instalada e Agente rodando; servidor com o último deploy.
 
 **Configurar no Studio e testar na plataforma**
-- [ ] **R1** Canal privado: Testar conexão pelo servidor diz "comando assinado"; uma tela do app publicado e uma consulta no Studio respondem.
-- [ ] **L1** Permissões: linha "Processos em andamento" desligada para todos os perfis; usuário final sem a aba.
-- [ ] **S1, S2, S3, S4** Prazo-limite: tarefa com prazo, no prazo, atrasada, sem prazo.
-- [ ] **T1, T2, T3, T4, T5** Maioria automática (3 gerentes = "0 de 2"), solicitante não conta, congelada, voltar para fixa, etapa 2 com usuários específicos.
-- [ ] **O1, O2, O3, O4, O6** Quórum 2, uma rejeição rejeita, voto repetido, etapa 2, fluxo antigo.
+- [x] **R1** Canal privado: Testar conexão pelo servidor diz "comando assinado"; uma tela do app publicado e uma consulta no Studio respondem.
+- [x] **L1** Permissões: linha "Processos em andamento" desligada para todos os perfis; usuário final sem a aba.
+- [x] **S1, S2, S3, S4** Prazo-limite: tarefa com prazo, no prazo, atrasada, sem prazo.
+- [x] **T1, T2, T3, T4, T5** Maioria automática (3 gerentes = "0 de 2"), solicitante não conta, congelada, voltar para fixa, etapa 2 com usuários específicos.
+- [x] **O1, O2, O3, O4**
+- [ ] **O6** Quórum 2, uma rejeição rejeita, voto repetido, etapa 2, fluxo antigo.
 - [ ] **N1, N2, N3, N4, N5** Delegação (inclusive dono do projeto na aba Todas).
 - [ ] **L2, L3, L4** Painel Processos em andamento (perfil liberado, dono, só leitura, 3 idiomas).
 - [ ] **P1, P2, P3** Indicadores (depois de ter decidido algumas tarefas nas etapas acima).

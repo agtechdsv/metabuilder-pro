@@ -302,6 +302,8 @@ function approvalRule(data) {
 /** O ator (da sessão assinada) é um dos aprovadores? Pessoa pelo id; perfil pelos nomes de grupo que o servidor assinou. */
 function approvalAllows(assignees, actor) {
   if (!actor || !actor.id || !assignees) return false
+  // quem delegou a sua vaga (tarefa com quórum) deixa de valer, mesmo que o perfil dele continue na lista
+  if ((assignees.exclude || []).includes(String(actor.id))) return false
   if ((assignees.users || []).includes(String(actor.id))) return true
   const roles = Array.isArray(actor.roles) ? actor.roles : []
   return (assignees.groups || []).some(g => roles.includes(g))
@@ -2098,6 +2100,25 @@ class BpmCore {
     if (!isOwner && !Number(task.allow_self) && task.requested_by && task.requested_by === actor.id) throw new Error('Quem pediu a aprovação não pode delegá-la.')
     if (!Number(task.allow_self) && task.requested_by && task.requested_by === target) throw new Error('Quem pediu a aprovação não pode assumi-la.')
     if ((assignees.groups || []).length === 0 && (assignees.users || []).length === 1 && String(assignees.users[0]) === target) throw new Error('A tarefa já está com essa pessoa.')
+    // tarefa com quórum na primeira etapa: o delegado toma SÓ o lugar de quem delegou (os outros aprovadores continuam); sem quórum, a tarefa passa inteira à pessoa
+    const ctx = parseJson(task.ctx, {})
+    const shared = (Number(ctx.stage) || 1) === 1 && Math.max(1, Number(ctx.quorum) || 1) > 1
+    if (shared) {
+      const votes = Array.isArray(ctx.votes) ? ctx.votes : []
+      if (!isOwner && votes.some(v => v && String(v.id) === String(actor.id))) throw new Error('Quem já votou não pode delegar a tarefa.')
+      const already = new Set([...(assignees.users || []).map(String), ...votes.map(v => String(v && v.id))])
+      const groups = assignees.groups || []
+      const rec0 = this.ports.recipients
+      if (groups.length && rec0 && typeof rec0.resolveIds === 'function') {
+        try {
+          const sel = {}
+          for (const g of groups) sel[g] = 'all'
+          for (const id of (await rec0.resolveIds({ emailGroupsUsers: sel })) || []) already.add(String(id))
+        } catch (e) { /* sem contar o perfil: vale a conferência pelos ids conhecidos */ }
+      }
+      for (const x of assignees.exclude || []) already.delete(String(x))
+      if (already.has(target)) throw new Error('Essa pessoa já é aprovadora desta tarefa.')
+    }
     // a pessoa precisa existir (ter e-mail cadastrado): o mesmo seletor de usuários do bloco
     const rec = this.ports.recipients
     const email = rec && typeof rec.resolveSystem === 'function' ? ((await rec.resolveSystem({ emailGroupsUsers: { __usuarios: [target] } })) || '') : ''
@@ -2109,9 +2130,17 @@ class BpmCore {
     } catch (e) { /* só o rótulo do histórico: segue com o id */ }
     const note = comment ? String(comment).slice(0, 500) : ''
     const by = actor.name || actor.email || actor.id
+    let nextAssignees = { users: [target], groups: [] }
+    if (shared) {
+      const exclude = (assignees.exclude || []).map(String).filter(x => x !== target)
+      if (!isOwner) exclude.push(String(actor.id))
+      const users = (assignees.users || []).map(String).filter(x => isOwner || x !== String(actor.id))
+      users.push(target)
+      nextAssignees = { users: [...new Set(users)], groups: assignees.groups || [], exclude: [...new Set(exclude)] }
+    }
     await this.executeQuery(
       `UPDATE mb_approval_tasks SET assignees = ${this.ph(1)} WHERE id = ${this.ph(2)} AND status = 'pending'`,
-      [JSON.stringify({ users: [target], groups: [] }), task.id],
+      [JSON.stringify(nextAssignees), task.id],
     )
     await this.addApprovalHistory(task, 'delegated', actor, `${by} → ${label}${note ? ': ' + note : ''}`.slice(0, 1000))
     await this.notifyApprovers({ emailGroupsUsers: { __usuarios: [target] } }, task.title, task.requested_by ? { id: task.requested_by, name: task.requested_by_name || undefined } : null)

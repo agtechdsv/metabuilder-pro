@@ -93,7 +93,7 @@ export class BpmCore {
 
 export function approvalDdl(dialect: 'postgres' | 'oracle'): string[]
 export function approvalAssignees(data: Record<string, any>): { users: string[]; groups: string[] }
-export function approvalAllows(assignees: { users: string[]; groups: string[] }, actor: BpmActor | null | undefined): boolean
+export function approvalAllows(assignees: { users: string[]; groups: string[]; exclude?: string[] }, actor: BpmActor | null | undefined): boolean
 export function approvalSnapshot(row: Record<string, any>): string
 
 export const MAX_STEPS: number

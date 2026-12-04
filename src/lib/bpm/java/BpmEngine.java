@@ -2346,6 +2346,8 @@ public class BpmEngine {
     /** O ator (da sessão) é um dos aprovadores? Pessoa pelo id; perfil pelos nomes de grupo da sessão. */
     static boolean approvalAllows(Map<String, List<String>> assignees, Actor actor) {
         if (actor == null || actor.id == null || actor.id.isEmpty() || assignees == null) return false;
+        // quem delegou a sua vaga (tarefa com quórum) deixa de valer, mesmo que o perfil dele continue na lista
+        if (assignees.getOrDefault("exclude", List.of()).contains(actor.id)) return false;
         if (assignees.getOrDefault("users", List.of()).contains(actor.id)) return true;
         for (String g : assignees.getOrDefault("groups", List.of())) if (actor.roles.contains(g)) return true;
         return false;
@@ -2404,7 +2406,7 @@ public class BpmEngine {
     private Map<String, List<String>> assigneesOf(Object text) {
         Map<String, Object> raw = parseJsonMap(text);
         Map<String, List<String>> out = new LinkedHashMap<>();
-        for (String k : List.of("users", "groups")) {
+        for (String k : List.of("users", "groups", "exclude")) {
             List<String> l = new ArrayList<>();
             Object v = raw.get(k);
             if (v instanceof List) for (Object x : (List<?>) v) if (x != null) l.add(String.valueOf(x));
@@ -3268,6 +3270,32 @@ public class BpmEngine {
         if (!isOwner && !allowSelf && task.get("requested_by") != null && actor.id.equals(task.get("requested_by"))) throw new IllegalStateException("Quem pediu a aprovação não pode delegá-la.");
         if (!allowSelf && task.get("requested_by") != null && target.equals(String.valueOf(task.get("requested_by")))) throw new IllegalStateException("Quem pediu a aprovação não pode assumi-la.");
         if (assignees.get("groups").isEmpty() && assignees.get("users").size() == 1 && target.equals(assignees.get("users").get(0))) throw new IllegalStateException("A tarefa já está com essa pessoa.");
+        // tarefa com quórum na primeira etapa: o delegado toma SÓ o lugar de quem delegou (os outros aprovadores continuam); sem quórum, a tarefa passa inteira à pessoa
+        Map<String, Object> dctx = parseJsonMap(task.get("ctx"));
+        int dstage = dctx.get("stage") == null ? 1 : (int) jsNumberOr0(dctx.get("stage"));
+        if (dstage < 1) dstage = 1;
+        double dquorum = jsNumberOr0(dctx.get("quorum"));
+        boolean shared = dstage == 1 && dquorum > 1;
+        if (shared) {
+            List<String> voters = new ArrayList<>();
+            Object vv = dctx.get("votes");
+            if (vv instanceof List) for (Object o : (List<?>) vv) if (o instanceof Map && ((Map<?, ?>) o).get("id") != null) voters.add(String.valueOf(((Map<?, ?>) o).get("id")));
+            if (!isOwner && voters.contains(actor.id)) throw new IllegalStateException("Quem já votou não pode delegar a tarefa.");
+            java.util.Set<String> already = new java.util.LinkedHashSet<>(assignees.get("users"));
+            already.addAll(voters);
+            if (!assignees.get("groups").isEmpty() && ports.recipients != null) {
+                try {
+                    com.fasterxml.jackson.databind.node.ObjectNode gsel = mapper.createObjectNode();
+                    for (String g : assignees.get("groups")) gsel.put(g, "all");
+                    com.fasterxml.jackson.databind.node.ObjectNode gwrap = mapper.createObjectNode();
+                    gwrap.set("emailGroupsUsers", gsel);
+                    List<String> gids = ports.recipients.resolveIds(gwrap);
+                    if (gids != null) for (String id : gids) if (id != null) already.add(id);
+                } catch (Exception e) { /* sem contar o perfil: vale a conferência pelos ids conhecidos */ }
+            }
+            already.removeAll(assignees.get("exclude"));
+            if (already.contains(target)) throw new IllegalStateException("Essa pessoa já é aprovadora desta tarefa.");
+        }
         // a pessoa precisa existir (ter e-mail cadastrado): o mesmo seletor de usuários do bloco
         com.fasterxml.jackson.databind.node.ObjectNode sel = mapper.createObjectNode();
         sel.putArray("__usuarios").add(target);
@@ -3288,8 +3316,20 @@ public class BpmEngine {
         String note = comment == null || comment.isEmpty() ? "" : clip(comment, 500);
         String by = actor.name != null ? actor.name : (actor.email != null ? actor.email : actor.id);
         Map<String, List<String>> next = new LinkedHashMap<>();
-        next.put("users", new ArrayList<>(List.of(target)));
-        next.put("groups", new ArrayList<>());
+        if (shared) {
+            java.util.Set<String> exclude = new java.util.LinkedHashSet<>(assignees.get("exclude"));
+            exclude.remove(target);
+            if (!isOwner) exclude.add(actor.id);
+            java.util.Set<String> users = new java.util.LinkedHashSet<>();
+            for (String u : assignees.get("users")) if (isOwner || !u.equals(actor.id)) users.add(u);
+            users.add(target);
+            next.put("users", new ArrayList<>(users));
+            next.put("groups", new ArrayList<>(assignees.get("groups")));
+            next.put("exclude", new ArrayList<>(exclude));
+        } else {
+            next.put("users", new ArrayList<>(List.of(target)));
+            next.put("groups", new ArrayList<>());
+        }
         List<Object> up = new ArrayList<>();
         up.add(mapper.writeValueAsString(next));
         up.add(String.valueOf(task.get("id")));
