@@ -88,8 +88,8 @@ export type ApprovalsBody =
   | { op: 'locks'; table: string; pk?: string }
   | { op: 'admin_list'; status?: string }
   | { op: 'overview'; countOnly?: boolean; metrics?: boolean }
-  | { op: 'delegate'; taskId: string; to: string; comment?: string }
-  | { op: 'users' }
+  | { op: 'delegate'; taskId: string; to: string; comment?: string; asAdmin?: boolean }
+  | { op: 'users'; asAdmin?: boolean }
   | { op: 'cancel'; taskId: string; asRequester?: boolean }
 
 /** Devolve `data` da resposta; lança Error com a mensagem do servidor quando falha. No modo demonstração a chamada é simulada e vem vazia. */

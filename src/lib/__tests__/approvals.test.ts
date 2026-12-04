@@ -45,6 +45,21 @@ describe('parseApprovalRequest', () => {
   })
 })
 
+describe('delegate e users: asAdmin', () => {
+  it('só como true, nas duas operações, e nunca vai ao comando do Agente', () => {
+    const d = parseApprovalRequest({ projectId: PID, op: 'delegate', taskId: TASK, to: '30', asAdmin: true })
+    expect(d).toMatchObject({ ok: true, req: { op: 'delegate', asAdmin: true } })
+    if (d.ok) expect(approvalCommandData(d.req)).toEqual({ taskId: TASK, to: '30' })
+    const u = parseApprovalRequest({ projectId: PID, op: 'users', asAdmin: true })
+    expect(u).toMatchObject({ ok: true, req: { op: 'users', asAdmin: true } })
+    if (u.ok) expect(approvalCommandData(u.req)).toEqual({})
+    const no = parseApprovalRequest({ projectId: PID, op: 'users', asAdmin: 'sim' })
+    if (no.ok) expect(no.req.asAdmin).toBeUndefined()
+    const other = parseApprovalRequest({ projectId: PID, op: 'list', asAdmin: true })
+    if (other.ok) expect(other.req.asAdmin).toBeUndefined()
+  })
+})
+
 describe('cancel: asRequester', () => {
   it('só vale no cancelamento e só como true; nunca vai ao comando do Agente', () => {
     const ok = parseApprovalRequest({ projectId: PID, op: 'cancel', taskId: TASK, asRequester: true })

@@ -39,6 +39,13 @@ export async function POST(req: NextRequest) {
       else if (MEMBER_ONLY_OPS.includes(r.op)) return fail(403, 'Apenas membros do projeto.')
     }
 
+    // Delegar e listar pessoas pela aba "Todas": o dono que também entrou como usuário final age como dono (reatribui qualquer tarefa).
+    // Pelas outras abas ele segue como o aprovador que é (assim a vaga dele, e não a de outro, é a que passa ao delegado).
+    if (actor.kind !== 'member' && r.asAdmin === true && (r.op === 'delegate' || r.op === 'users')) {
+      const member = await authorizeProjectMember(r.projectId)
+      if (member) actor = member
+    }
+
     // Painel de processos em andamento (somente leitura): o dono do projeto vê sempre; o usuário final só se o perfil dele estiver ligado
     // na matriz de permissões (tela "processes", padrão NEGADO), conferido com a sessão assinada. Falhou ao conferir: nega.
     if (r.op === 'overview' && actor.kind !== 'member') {

@@ -121,7 +121,7 @@ Quem pode decidir uma tarefa (ou o dono do projeto) pode **passá-la a outra pes
 55. **N2** Na tarefa delegada, o **histórico** mostra "Delegada · seu nome" com "você → pessoa". Os outros gerentes **não** a veem mais e, se tentarem decidir pela API, recebem "Você não é aprovador desta tarefa".
 56. **N3** A pessoa escolhida **aprova**; o fluxo segue pela saída verde. Delegar uma tarefa **já decidida** é recusado ("Só tarefas pendentes podem ser delegadas").
 57. **N4** Quem **pediu** a aprovação tenta delegá-la (ou ser escolhido): recusado.
-58. **N5** Como **dono do projeto**, aba **Todas**, delegar uma tarefa de outro perfil: funciona.
+58. **N5** Como **dono do projeto**, aba **Todas**, delegar uma tarefa de outro perfil: funciona (a lista de pessoas vem preenchida e a tarefa passa à pessoa escolhida). Vale também para o dono que entrou no app como usuário final (corrigido em 04/12/2026: antes a lista vinha vazia e a delegação era recusada).
 59. **N6** Repetir N1 a N3 no app **Node** exportado e no app **Java** (a tela é a mesma, "Delegar a..." ao lado de Aprovar/Rejeitar).
 60. **N7** Usuário que **não** é aprovador de nada abre o endpoint de pessoas (`/api/bpm/approvals/users` no Java): lista **vazia**.
 101. **N8** Tarefa com **quórum 2** (perfil Gerente com 2 ou mais pessoas): o Gerente A delega ao coordenador. Esperado: A **não** vê mais a tarefa nem consegue decidi-la; o outro gerente e o coordenador continuam vendo; a tarefa segue em "0 de 2". Os dois aprovam e o fluxo segue. Recusas: o coordenador **já aprovador** ("Essa pessoa já é aprovadora desta tarefa."); quem **já votou** tenta delegar ("Quem já votou não pode delegar a tarefa."). O **dono do projeto** delegando uma tarefa com quórum **acrescenta** a pessoa (ninguém sai).

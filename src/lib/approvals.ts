@@ -27,6 +27,8 @@ export interface ApprovalRequest {
   confirmConflict?: boolean
   /** cancel: cancelar como o próprio solicitante (aba "Meus pedidos"); só REDUZ privilégio, nunca eleva */
   asRequester?: boolean
+  /** delegate e users: agir como dono do projeto (aba "Todas") quando quem pede é o dono que também entrou no app como usuário final; só vale com a sessão de membro */
+  asAdmin?: boolean
   /** history e locks (locks: pk opcional; sem ele, todas as travas da tabela) */
   table?: string
   pk?: string
@@ -96,11 +98,14 @@ export function parseApprovalRequest(body: unknown): { ok: true; req: ApprovalRe
     const to = typeof b.to === 'number' ? String(b.to) : b.to
     if (typeof to !== 'string' || !to.trim() || to.length > 200) return { ok: false, error: 'Escolha a pessoa que vai assumir a tarefa.' }
     req.to = to.trim()
+    if (b.asAdmin === true) req.asAdmin = true
     if (b.comment !== undefined && b.comment !== null) {
       if (typeof b.comment !== 'string') return { ok: false, error: 'Comentário inválido.' }
       const c = b.comment.trim().slice(0, APPROVAL_MAX_COMMENT)
       if (c) req.comment = c
     }
+  } else if (op === 'users') {
+    if (b.asAdmin === true) req.asAdmin = true
   } else if (op === 'cancel') {
     if (!needTask()) return { ok: false, error: 'Tarefa inválida.' }
     if (b.asRequester === true) req.asRequester = true

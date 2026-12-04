@@ -180,7 +180,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     setDelegating(true)
     setDelegateTo('')
     try {
-      const r = await approvalsCall<{ users: { id: string; name: string; email?: string }[] }>(projectId, { op: 'users' })
+      const r = await approvalsCall<{ users: { id: string; name: string; email?: string }[] }>(projectId, { op: 'users', ...(tab === 'all' ? { asAdmin: true } : {}) })
       setPeople(Array.isArray(r?.users) ? r.users : [])
     } catch (e: any) {
       setPeople([])
@@ -192,7 +192,7 @@ export function ApprovalsClientView({ projectId, backHref, isAdmin }: { projectI
     if (!detail || !delegateTo) return
     setBusy(true)
     try {
-      await approvalsCall(projectId, { op: 'delegate', taskId: detail.id, to: delegateTo, comment: comment.trim() || undefined })
+      await approvalsCall(projectId, { op: 'delegate', taskId: detail.id, to: delegateTo, comment: comment.trim() || undefined, ...(tab === 'all' ? { asAdmin: true } : {}) })
       toast(t('approvals.delegated_ok', 'Tarefa delegada.'), 'success')
       setDelegating(false)
       close()
