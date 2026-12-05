@@ -1,16 +1,4 @@
 {
-  "v1.0.35": {
-    "date": "2026-12-05",
-    "pt": [
-      "## 🚀 MetaBuilder PRO v1.0.35\n\n### 🛠️ Correções\n- **Instalação das dependências dos apps:** quando o cache do npm da máquina não conhece uma versão nova de algum pacote, a IDE tenta de novo consultando o registro do npm, em vez de parar com erro."
-    ],
-    "en": [
-      "## 🚀 MetaBuilder PRO v1.0.35\n\n### 🛠️ Fixes\n- **Installing app dependencies:** when the machine's npm cache does not know a new version of a package, the IDE tries again by checking the npm registry instead of stopping with an error."
-    ],
-    "es": [
-      "## 🚀 MetaBuilder PRO v1.0.35\n\n### 🛠️ Correcciones\n- **Instalación de las dependencias de las apps:** cuando la caché de npm de la máquina no conoce una versión nueva de algún paquete, el IDE vuelve a intentarlo consultando el registro de npm, en lugar de detenerse con un error."
-    ]
-  },
   "v1.0.0": {
     "date": "2026-07-21",
     "pt": [
