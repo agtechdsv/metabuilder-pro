@@ -94,7 +94,12 @@ Critério de 04/12: um crítico confirmado ou "não compila" impede passar de 4.
 4. **`deleteXWhere`:** só existe na tabela de vínculo usuário-grupo da gestão de acesso, e lá também passa pela guarda do grupo.
 5. **Leitura pelo nível da tela:** `READ_SCREENS` (tabela → telas que a mostram, inclusive consultas e abas) e `assertTableRead` recusa quando todas essas telas estão em "sem acesso" para o grupo.
 6. **`/api/ai-db`:** sessão relida (`requireActionUser`), leitura/gravação pelo nível da tela, colunas só do modelo (sem `information_schema`), SQL do Oracle no app Oracle, erro sem detalhe do banco; no frontend Java a rota fala com a API REST (igualdade, editar/excluir pela chave).
-7. **Exclusão em cascata:** só desce pelos **itens** (filha com campos no formulário da mãe, subdetalhes, vínculo e permissões da gestão de acesso). Qualquer outra tabela que aponte para o registro **recusa** a exclusão ("registro em uso em <tabela>"; 409 no Java), conferido antes de apagar qualquer coisa. Coluna de auditoria continua só sendo anulada.
+7. **Exclusão em cascata:** segue a opção **"Em cascata"** do botão Excluir da tela, como na plataforma (revisto após o teste do dono em 05/12: a primeira versão decidia pelos itens do formulário e ignorava a opção). Marcada: apaga antes o que aponta para o registro. Desmarcada: qualquer tabela com linhas apontando **recusa** a exclusão com a mesma mensagem da plataforma (409 no Java), conferido antes de apagar qualquer coisa. O vínculo usuário-grupo e as permissões do grupo sempre saem junto; coluna de auditoria só é anulada. Se várias telas usam a tabela, basta uma com a opção marcada.
+
+### Achados no teste do dono (05/12, corrigidos)
+- Login em ciclo: a releitura da sessão montava as permissões pelas ações, que pediam a sessão de novo; agora vale a sessão assinada durante a releitura (teste `sessionRefreshLoop`).
+- `READ_SCREENS` com id do modelo no lugar do nome da tabela.
+- Card de grupo do menu dava 404: o app ganhou o dashboard do grupo (`/grupo/<id>`), respeitando "Disponibilizar DashBoard"; o menu abre o grupo ao passar o mouse ("Expandir ao passar o mouse") e o clique leva ao dashboard do grupo.
 
 ## Depois dos bloqueadores (sobe a primeira impressão)
 - Tirar "POWERED BY METABUILDER" e "SISTEMA METABUILDER" das telas; comentários com caminhos internos; `utils/supabase` → `lib/local-db`.

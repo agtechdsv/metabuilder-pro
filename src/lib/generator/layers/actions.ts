@@ -51,7 +51,7 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
     // tabela de login: a coluna da senha nunca sai nas leituras (o login usa lib/auth-user.ts, que só roda no servidor)
     const secretCols = credentialColumns(ast, model)
     const appSecretCols = ast.models.flatMap(m => credentialColumns(ast, m))
-    const comp = compositionLinks(ast)
+    const comp = cascadeLinksFor(ast, model)
     let actionContent = ast.dbStack === 'supabase'
       ? generateSupabaseActions(model, ast.models, secretCols)
       : ast.dbStack === 'oracle'
@@ -664,23 +664,20 @@ export function getReferencingFields(model: ModelNode, allModels: ModelNode[] = 
  * direta ou indiretamente (por `chain`: pedido -> itens -> subitens). `chain` lista as tabelas intermediárias, da mais próxima do registro
  * excluído até a mais próxima de `table`, cada uma com a própria chave e a coluna que aponta para a anterior.
  */
-export interface CascadeStmt { table: string; column: string; audit: boolean; chain: Array<{ table: string; pk: string; column: string }>; /** a tabela aponta para o registro sem ser item dele (ex.: pedidos de um cliente): a exclusão é recusada enquanto houver linhas */ block?: boolean }
+export interface CascadeStmt { table: string; column: string; audit: boolean; chain: Array<{ table: string; pk: string; column: string }>; /** sem "Em cascata": a tabela aponta para o registro e a exclusão é recusada enquanto houver linhas */ block?: boolean }
 
 /**
- * Os vínculos mãe -> itens configurados nas telas (abas de detalhe e subdetalhes) e os da gestão de acesso (vínculo usuário-grupo,
- * permissões do grupo): só por eles a exclusão desce apagando. Chave: "mae|filha|coluna", nomes sem esquema e em minúsculas.
+ * Por onde a exclusão de `model` desce apagando, como na plataforma: o botão Excluir de uma tela da tabela com "Em cascata" marcado
+ * apaga tudo o que aponta para o registro (devolve undefined = tudo). Sem a opção, só os vínculos da gestão de acesso (usuário-grupo,
+ * permissões do grupo) saem junto; qualquer outra tabela com linhas apontando recusa a exclusão. Chave: "mae|filha|coluna", sem esquema, minúsculas.
  */
-export function compositionLinks(ast: AppAST): Set<string> {
+export function cascadeLinksFor(ast: AppAST, model: ModelNode): Set<string> | undefined {
   const bare = (t: unknown) => String(t || '').split('.').pop()!.toLowerCase()
+  const table = bare(model.dbTable || model.name)
+  const cascade = (ast.routes || []).some(r => bare(r.modelTable) === table && (r.buttons || []).some(b => b.actionType === 'delete' && b.cascadeDelete))
+  if (cascade) return undefined
   const out = new Set<string>()
   const add = (parent: unknown, child: unknown, col: unknown) => { if (parent && child && col) out.add(bare(parent) + '|' + bare(child) + '|' + String(col).toLowerCase()) }
-  for (const r of ast.routes || []) {
-    for (const tab of r.relationTabs || []) {
-      if (tab.composition) add(r.modelTable, tab.relatedTable, tab.foreignKey)
-      // subdetalhes só existem quando os campos deles estão no formulário da tela
-      for (const sub of tab.subDetails || []) add(tab.relatedTable, sub.relatedTable, sub.foreignKey)
-    }
-  }
   const a = ast.accessAdmin
   if (a) {
     if (a.link.kind === 'table') { add(a.usersTable, a.link.table, a.link.userCol); add(a.groups.table, a.link.table, a.link.roleCol) }
@@ -691,8 +688,8 @@ export function compositionLinks(ast: AppAST): Set<string> {
 
 /**
  * Instruções na ordem certa para excluir (as mais fundas primeiro). Só desce por tabelas de chave simples, até 3 níveis, sem voltar a uma tabela já vista.
- * Com `composition` (ver compositionLinks), só os itens do registro são apagados; uma tabela que apenas aponta para ele (pedidos de um cliente)
- * vira uma conferência que recusa a exclusão enquanto houver linhas. Sem `composition`, tudo o que aponta é apagado.
+ * Com `composition` (ver cascadeLinksFor), só esses vínculos são apagados; qualquer outra tabela que aponte para o registro vira uma
+ * conferência que recusa a exclusão enquanto houver linhas. Sem `composition`, tudo o que aponta é apagado.
  */
 export function cascadeDeleteStatements(model: ModelNode, allModels: ModelNode[] = [], maxDepth = 3, composition?: Set<string>): CascadeStmt[] {
   const out: CascadeStmt[] = []
@@ -733,7 +730,7 @@ export function cascadeSql(s: CascadeStmt, open: string, close: string, idParam:
 
 /** Texto do erro quando a exclusão é recusada porque outra tabela usa o registro. */
 export function inUseMessage(table: string): string {
-  return 'Não é possível excluir: o registro está em uso em ' + table.split('.').pop() + '.'
+  return 'Não é possível excluir este registro pois ele possui relacionamentos ativos com a tabela ' + table.split('.').pop() + '.'
 }
 
 /** Separa as conferências (vão primeiro, antes de apagar qualquer coisa) das limpezas. */

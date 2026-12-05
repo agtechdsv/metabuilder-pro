@@ -43,7 +43,14 @@ const APPROVAL_FLOW = { id: 'w1', name: 'Aprova pedido', is_active: true, flow_d
   edges: [{ source: 't', target: 'a' }] } }
 
 const world = (db: string) => fakeSupabase({
-  projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: db },
+  projects: { id: 'p1', slug: 'vendas', name: 'Vendas', db_type: db, navigation: [
+    // grupo do menu: abre ao passar o mouse e tem dashboard próprio (o card de Pedidos foi tirado do dashboard)
+    { id: 'g1', type: 'folder', label: 'Cadastros', icon: 'Layers', expand_on_hover: true, children: [
+      { id: 'n1', type: 'view', label: 'Clientes', target: 'clientes' },
+      { id: 'n2', type: 'view', label: 'Pedidos', target: 'pedidos', show_dashboard: false },
+    ] },
+    { id: 'n3', type: 'view', label: 'Dashboard', target: 'dashboard' },
+  ] },
   models: [
     { id: 'mu', db_table_name: 'usuarios', display_name: 'Usuarios', db_schema_name: 'public', fields: [f('u1', 'mu', 'id', 'integer', true), f('u2', 'mu', 'email', 'varchar'), f('u3', 'mu', 'nome', 'varchar'), f('u4', 'mu', 'hash_senha', 'varchar')] },
     { id: 'mc', db_table_name: 'clientes', display_name: 'Clientes', db_schema_name: 'public', fields: [f('c1', 'mc', 'id', 'integer', true), f('c2', 'mc', 'nome', 'varchar'), f('c3', 'mc', 'ativo', 'boolean')] },
@@ -53,7 +60,9 @@ const world = (db: string) => fakeSupabase({
   ui_views: [
     { id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc', layout_config: {}, buttons_config: btn, ui_components: [comp('x1', 'c2', 0), comp('x2', 'c3', 1)] },
     { id: 'v2', slug: 'pedidos', name: 'Pedidos', logic_type: 'pesquisa_cadastro', model_id: 'mp',
-      layout_config: { form_fields: ['p3', 'p4', 'i3', 'i4'], details_tab_titles: { mi: 'Itens' } }, buttons_config: btn,
+      layout_config: { form_fields: ['p3', 'p4', 'i3', 'i4'], details_tab_titles: { mi: 'Itens' } },
+      // "Em cascata" marcado no Excluir dos pedidos (os itens saem junto); na tela de clientes não
+      buttons_config: btn.map(b => (b.id === 'delete' ? { ...b, cascade_delete: true } : b)),
       ui_components: [comp('y1', 'p3', 0), comp('y2', 'p4', 1), comp('d1', 'i3', 20), comp('d2', 'i4', 21)] },
     // tela de BI: o AnalyticsClient também vai para o frontend do app Java (já quebrou lá sem o teste ver)
     { id: 'v3', slug: 'dashboard', name: 'Dashboard', logic_type: 'analytics', model_id: 'mp', buttons_config: [], ui_components: [],
@@ -189,14 +198,22 @@ describe('projeto gerado compila', () => {
     expect(authUser).toContain('/api/system/login')
     expect(authUser).not.toContain('hash_senha')
     expect([...java.keys()].some(k => k.startsWith('frontend/') && k.endsWith('AnalyticsClient.tsx'))).toBe(true)
+    // grupo do menu: card do dashboard abre /grupo/<id>, que mostra os itens do grupo; o menu abre o grupo ao passar o mouse
+    expect(node.get('app/(protected)/page.tsx')).toContain('href="/grupo/g1"')
+    const grupo = node.get('app/(protected)/grupo/g1/page.tsx')!
+    expect(grupo).toContain('href="/clientes"')
+    expect(grupo).not.toContain('href="/pedidos"')
+    expect(java.get('frontend/app/(protected)/grupo/g1/page.tsx')).toBeTruthy()
+    expect(node.get('app/components/AppSidebar.tsx')).toContain('item.expand_on_hover ? () => setHoveredFolder(item.id)')
+    expect(node.get('app/(protected)/layout.tsx')).toContain('"expand_on_hover": true')
     // a tela de IA leva a rota nos dois (o tsc acima compila as duas)
     expect(node.get('app/api/ai-db/route.ts')).toContain('requireActionUser')
     expect(java.get('frontend/app/api/ai-db/route.ts')).toContain('apiGet')
-    // exclusão: o pedido leva os itens (aba da tela); o cliente com pedidos é recusado, nunca apaga os pedidos
+    // exclusão: o pedido (com "Em cascata") leva os itens; o cliente (sem) com pedidos é recusado, nunca apaga os pedidos
     const cli = node.get('app/actions/clientes.ts') ?? [...node].find(([k]) => /^app\/actions\/clientes/i.test(k))![1]
     const ped = node.get('app/actions/pedidos.ts')!
     expect(ped).toContain('DELETE FROM "itens_pedido" WHERE "pedido_id" = $1')
-    expect(cli).toContain('em uso em pedidos')
+    expect(cli).toContain('relacionamentos ativos com a tabela pedidos')
     expect(cli).not.toMatch(/DELETE FROM "pedidos"/)
   }, 120_000)
 

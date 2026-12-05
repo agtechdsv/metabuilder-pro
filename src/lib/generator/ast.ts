@@ -162,6 +162,8 @@ export interface ViewButton {
   usecaseParams?: string
   /** fluxos BPM ligados ao botão (rodam no servidor do app exportado) */
   linkedBpmWorkflows?: string[]
+  /** botão Excluir com "Em cascata" marcado no Studio: apaga junto o que aponta para o registro (como na plataforma) */
+  cascadeDelete?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,8 +211,6 @@ export interface RelationTab {
   gridFields: ResolvedField[]  // campos da tabela filha visíveis na aba
   formFields?: ResolvedField[] // campos do formulário da tabela filha
   subDetails?: SubRelationDetail[] // sub-detalhes (ex: itens_pedido para pedidos)
-  /** os campos da filha estão no formulário da mãe (mestre-detalhe montado no Studio): a filha é item da mãe e sai junto na exclusão. A aba criada só pela chave estrangeira (pedidos na tela de clientes) não é. */
-  composition?: boolean
   /** ações customizadas configuradas para esta aba (location detail:<modelo>): no topo da aba e em cada linha */
   actionsTop?: CustomActionDef[]
   actionsRow?: CustomActionDef[]
@@ -539,6 +539,11 @@ export interface NavigationItem {
   target?: string              // slug da view (para type='view') ou URL (para type='link')
   view_id?: string             // ID da view (alternativa ao target)
   children?: NavigationItem[]  // apenas para type='folder'
+  description?: string
+  /** grupo: abre no menu ao passar o mouse ("Expandir ao passar o mouse" no Gerador de Menu) */
+  expand_on_hover?: boolean
+  /** false = o card não aparece no dashboard ("Disponibilizar DashBoard" desmarcado) */
+  show_dashboard?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

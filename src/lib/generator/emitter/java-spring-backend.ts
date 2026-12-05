@@ -1,7 +1,7 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { accessStatements } from '../accessAdmin'
 import { generateJavaSystemLogin } from './java-spring-login'
-import { credentialColumns, cascadeDeleteStatements, cascadeSql, compositionLinks, inUseMessage } from '../layers/actions'
+import { credentialColumns, cascadeDeleteStatements, cascadeSql, cascadeLinksFor, inUseMessage } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { generateJavaDocument } from './java-spring-document'
 import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
@@ -1271,8 +1271,8 @@ export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: s
   const vazio = { fieldCode: '', imports: [] as string[], bodyCode: '' }
   if (hasCompositePk(model)) return vazio
   // desce também pelos itens e subitens (pedido -> itens -> subitens), até 3 níveis, as mais fundas primeiro
-  // só os itens do registro (abas de detalhe) são apagados; o que apenas aponta para ele recusa a exclusão (409) enquanto houver linhas
-  const cascata = cascadeDeleteStatements(model, ast.models, 3, compositionLinks(ast))
+  // "Em cascata" marcado no botão Excluir: apaga junto o que aponta para o registro; sem a opção, recusa a exclusão (409) enquanto houver linhas
+  const cascata = cascadeDeleteStatements(model, ast.models, 3, cascadeLinksFor(ast, model))
   if (cascata.length === 0) return vazio
   const q = ast.dbStack === 'mysql' ? '`' : '\\"'
   // coluna de auditoria (criado_por/atualizado_por): o registro fica, só a referência ao usuário excluído é anulada
@@ -1281,7 +1281,7 @@ export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: s
   return {
     fieldCode: '    @PersistenceContext\n    private EntityManager em;\n',
     imports: ['import jakarta.persistence.EntityManager;', 'import jakarta.persistence.PersistenceContext;', 'import org.springframework.transaction.annotation.Transactional;', ...(checks.length ? ['import org.springframework.http.HttpStatus;', 'import org.springframework.web.server.ResponseStatusException;'] : [])],
-    bodyCode: '        // recusa se outra tabela usa o registro; depois exclui os itens dele (itens de um pedido, etc.), como o app Node\n' + stmts.join('\n') + '\n',
+    bodyCode: '        // recusa se outra tabela usa o registro; com "Em cascata", exclui antes o que aponta para ele (como o app Node)\n' + stmts.join('\n') + '\n',
   }
 }
 

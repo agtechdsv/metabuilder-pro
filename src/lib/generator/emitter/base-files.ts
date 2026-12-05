@@ -486,7 +486,7 @@ export default DynamicIcon
   files.set('app/components/AppSidebar.tsx', `'use client'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import {
   ChevronRight, LogOut, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react'
@@ -499,6 +499,8 @@ interface NavItem {
   type: 'view' | 'folder' | 'link'
   target?: string
   children?: NavItem[]
+  description?: string
+  expand_on_hover?: boolean
 }
 
 interface AppSidebarProps {
@@ -516,7 +518,10 @@ export function AppSidebar({ projectName, projectSlug, navItems, isCollapsed: co
   const isCollapsed = collapsedState && !isMobile
   const hidden = isMobile && collapsedState
   const pathname = usePathname()
+  const router = useRouter()
   const [expandedFolders, setExpandedFolders] = useState<string[]>([])
+  // grupo com "Expandir ao passar o mouse": abre enquanto o mouse está sobre ele
+  const [hoveredFolder, setHoveredFolder] = useState<string | null>(null)
   const [clientUser, setClientUser] = useState<any>(null)
 
   useEffect(() => {
@@ -578,13 +583,21 @@ export function AppSidebar({ projectName, projectSlug, navItems, isCollapsed: co
     const href = item.type === 'view' ? \`/\${target}\` : (item.target || '#')
 
     if (item.type === 'folder') {
-      const expanded = expandedFolders.includes(item.id)
+      const expanded = expandedFolders.includes(item.id) || (item.expand_on_hover === true && hoveredFolder === item.id)
+      const folderHref = \`/grupo/\${item.id}\`
+      const folderActive = pathname === folderHref
       return (
-        <div key={item.id} className="space-y-1">
+        <div
+          key={item.id}
+          className="space-y-1"
+          onMouseEnter={item.expand_on_hover ? () => setHoveredFolder(item.id) : undefined}
+          onMouseLeave={item.expand_on_hover ? () => setHoveredFolder(prev => (prev === item.id ? null : prev)) : undefined}
+        >
           <button
-            onClick={() => toggleFolder(item.id)}
+            title={item.description || undefined}
+            onClick={() => { toggleFolder(item.id); router.push(folderHref); if (isMobile) setIsCollapsed(true) }}
             className={\`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all group relative
-              hover:bg-indigo-500/10 text-neutral-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-indigo-400
+              \${folderActive ? 'bg-indigo-600/10 text-indigo-600 dark:text-indigo-400' : 'hover:bg-indigo-500/10 text-neutral-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-indigo-400'}
               \${isCollapsed ? 'justify-center px-0' : ''}\`}
           >
             <DynamicIcon icon={item.icon || 'Layout'} size={isCollapsed ? 24 : 20} />
@@ -810,17 +823,13 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
   const hasAccessAdmin = !!ast.accessAdmin
   const slugOf = (n: any): string => { const raw = String(n.target || n.id || ''); return raw.startsWith('/') ? raw.slice(1) : raw }
   const leafSlugs = (n: any): string[] => (n.type === 'folder' ? (n.children || []).flatMap(leafSlugs) : [slugOf(n)])
-  const navCards = (ast.navigation.length > 0 ? ast.navigation : ast.routes.map(r => ({
-    id: r.viewSlug,
-    label: r.title,
-    icon: r.icon || 'Layout',
-    type: 'view',
-    target: r.viewSlug,
-  }))).filter((n: any) => n.type === 'view' || n.type === 'folder').map((n: any) => {
+  // grupo do menu: o card abre o dashboard do grupo (/grupo/<id>), como na plataforma; "Disponibilizar DashBoard" desmarcado tira o card
+  const folderId = (n: any) => String(n.id || '').replace(/[^A-Za-z0-9_-]/g, '')
+  const cardsFor = (items: any[]) => items.filter((n: any) => (n.type === 'view' || n.type === 'folder') && n.show_dashboard !== false).map((n: any) => {
     const card = `
         <Link
           key="${n.id}"
-          href="/${String(n.target || n.id).startsWith('/') ? String(n.target || n.id).slice(1) : String(n.target || n.id)}"
+          href="${n.type === 'folder' ? '/grupo/' + folderId(n) : '/' + slugOf(n)}"
           className="group relative p-8 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2.5rem] hover:border-indigo-500 transition-all shadow-sm hover:shadow-2xl dark:shadow-none overflow-hidden flex flex-col justify-between min-h-[220px]"
         >
           {/* Glow Effect */}
@@ -854,6 +863,8 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         {show(${JSON.stringify(leafSlugs(n))}) && (${card}
         )}` : card
   }).join('\n')
+  const topNav: any[] = ast.navigation.length > 0 ? ast.navigation : ast.routes.map(r => ({ id: r.viewSlug, label: r.title, icon: r.icon || 'Layout', type: 'view', target: r.viewSlug }))
+  const navCards = cardsFor(topNav)
 
   files.set('app/(protected)/page.tsx', `import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -895,6 +906,53 @@ ${navCards}
   )
 }
 `)
+
+  const folders: any[] = []
+  const collectFolders = (items: any[]) => { for (const n of items || []) if (n.type === 'folder') { folders.push(n); collectFolders(n.children || []) } }
+  collectFolders(topNav)
+  for (const folder of folders) {
+    const id = folderId(folder)
+    if (!id) continue
+    files.set(`app/(protected)/grupo/${id}/page.tsx`, `import type { Metadata } from 'next'
+import Link from 'next/link'
+import { ArrowRight } from 'lucide-react'
+import { DynamicIcon } from '@/app/components/DynamicIcon'
+${hasAccessAdmin ? "import { getSessionUser } from '@/lib/session-server'\n" : ''}
+export const metadata: Metadata = { title: ${JSON.stringify(String(folder.label || '') + ' - ' + ast.projectName)} }
+${hasAccessAdmin ? "\nexport const dynamic = 'force-dynamic'\n" : ''}
+/** Dashboard do grupo "${String(folder.label || id).replace(/\*\//g, '')}" do menu: um card para cada item do grupo. */
+export default ${hasAccessAdmin ? 'async ' : ''}function GrupoPage() {
+${hasAccessAdmin ? "  const user = await getSessionUser()\n  const no: string[] = user?.acc?.no ?? []\n  const show = (slugs: string[]) => slugs.length === 0 || slugs.some(s => !no.includes(s))\n" : ''}  return (
+    <div className="space-y-6">
+      <div className="px-6 sm:px-10 py-8 flex items-center justify-between animate-in fade-in slide-in-from-top-4 duration-700">
+        <div className="flex items-center gap-5">
+          <div className="p-3 bg-indigo-600 rounded-2xl shadow-lg shadow-indigo-500/20 text-white">
+            <DynamicIcon icon=${JSON.stringify(folder.icon || 'Layers')} size={24} />
+          </div>
+          <div className="flex flex-col">
+            <h1 className="text-3xl font-black text-neutral-900 dark:text-white tracking-tight">
+              {${JSON.stringify(String(folder.label || ''))}}
+            </h1>
+            <div className="flex items-center gap-2 mt-1">
+              <div className="w-8 h-1 bg-indigo-600 rounded-full" />
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400">
+                {${JSON.stringify(String(folder.description || 'Explorando ' + (folder.label || '')))}}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="px-6 sm:px-10 py-2 space-y-6 animate-in fade-in duration-700">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+${cardsFor(folder.children || [])}
+        </div>
+      </div>
+    </div>
+  )
+}
+`)
+  }
 
   // Suporte a Casos de Uso gerados por IA (AI Builder)
   if (ast.dbStack === 'supabase' || ast.routes.some(r => r.isAiGenerated)) {

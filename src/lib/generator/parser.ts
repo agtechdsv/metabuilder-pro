@@ -854,6 +854,7 @@ function parseButtons(buttonsConfig: any[]): ViewButton[] {
         confirmationMessage: b.confirmation_message,
         customLogic: b.custom_logic || b.logic,
         linkTarget: b.link_target || b.url,
+        ...(actionType === 'delete' && b.cascade_delete === true ? { cascadeDelete: true } : {}),
       }
     })
     // topo da tela como na plataforma: Exportar, depois os demais, e Novo Registro por último (sort estável)
@@ -1528,7 +1529,6 @@ function resolveRelationTabs(
       gridFields: childGridFields,
       formFields: childFormFields,
       subDetails,
-      composition: configuredChildFieldIds.length > 0,
     })
   }
 
