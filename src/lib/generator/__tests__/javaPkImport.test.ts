@@ -29,7 +29,7 @@ describe('backend Java: import do tipo da chave primária', () => {
   const src = (pasta: string, n: string) => files.get(`backend/src/main/java/com/vendas/${pasta}/${n}.java`)!
 
   it('chave NUMBER (BigDecimal): Repository, Service e Controller importam java.math.BigDecimal', () => {
-    for (const [pasta, nome] of [['repositories', 'LOGSRepository'], ['services', 'LOGSService'], ['controllers', 'LOGSController']]) {
+    for (const [pasta, nome] of [['repositories', 'LogsRepository'], ['services', 'LogsService'], ['controllers', 'LogsController']]) {
       expect(src(pasta, nome), `${nome} cita BigDecimal`).toContain('BigDecimal')
       expect(src(pasta, nome), `${nome} importa BigDecimal`).toContain('import java.math.BigDecimal;')
     }
@@ -39,7 +39,7 @@ describe('backend Java: import do tipo da chave primária', () => {
     const j = raw() as any
     j.models[0].row_policy = { rules: [{ id: 'r1', column: 'MENSAGEM', op: 'eq', source: 'user.email' }] }
     const guarded = generateJavaSpringProject(parseMetaBuilderJSON({ ...j, auth_config: { auth_type: 'database', table_name: 'clientes', email_column: 'nome', password_column: 'nome' } }, 'oracle', { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
-    const svc = guarded.get('backend/src/main/java/com/vendas/services/LOGSService.java')!
+    const svc = guarded.get('backend/src/main/java/com/vendas/services/LogsService.java')!
     expect(svc).toContain('AccessEnforcer')
     expect(svc).toContain('import java.math.BigDecimal;')
   })
@@ -92,13 +92,15 @@ describe('backend Java Oracle: consulta por chave estrangeira com "_" no nome da
     project_enumerations: [], project_auth_config: null,
   })
 
-  it('o repositório usa @Query (não o método derivado findByCLIENTE_ID) e importa Query e Param', async () => {
+  it('a consulta pela chave estrangeira usa o atributo Java (clienteId), não findByCLIENTE_ID', async () => {
     const { files } = await buildProjectSource(mundo, { projectId: 'p1', dbStack: 'oracle', backendStack: 'java-spring', authStrategy: 'none', javaGroupId: 'com.vendas' } as any)
-    const repo = [...files.entries()].find(([p]) => p.endsWith('/repositories/PEDIDOSRepository.java'))?.[1] as string
-    expect(repo, 'PEDIDOSRepository gerado').toBeTruthy()
-    expect(repo).toContain('@Query("select e from PEDIDOS e where e.CLIENTE_ID = :id")')
-    expect(repo).toContain('Page<PEDIDOS> findByCLIENTE_ID(@Param("id") String id, Pageable pageable);')
-    expect(repo).toContain('import org.springframework.data.jpa.repository.Query;')
-    expect(repo).toContain('import org.springframework.data.repository.query.Param;')
+    // nomes Java idiomáticos (Fase 3): classe Pedidos e atributo clienteId; a coluna no banco segue CLIENTE_ID
+    const repo = [...files.entries()].find(([p]) => p.endsWith('/repositories/PedidosRepository.java'))?.[1] as string
+    expect(repo, 'PedidosRepository gerado').toBeTruthy()
+    expect(repo).not.toContain('findByCLIENTE_ID')
+    expect(repo).toContain('Page<Pedidos> findByClienteId(')
+    const entity = [...files.entries()].find(([p]) => p.endsWith('/entities/Pedidos.java'))?.[1] as string
+    expect(entity).toContain('@Column(name = "CLIENTE_ID")')
+    expect(entity).toContain('private String clienteId;')
   })
 })

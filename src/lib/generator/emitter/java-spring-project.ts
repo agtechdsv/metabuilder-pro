@@ -15,7 +15,9 @@ import { javaNeedsAccess } from './java-spring-access'
  *   backend/   → Spring Boot 3.x + Java 21 com Entity/Repository/Service/Controller
  *   README.md  → Documentação master raiz do projeto full-stack
  */
-export function generateJavaSpringProject(ast: AppAST): Map<string, string> {
+export function generateJavaSpringProject(input: AppAST): Map<string, string> {
+  // Oracle: classes e atributos com nomes Java (Clientes, nomeEmpresa), não CLIENTES/NOME_EMPRESA
+  const ast = javaFriendlyModelNames(input)
   // acesso por linha configurado no projeto não é aplicado pelo backend Java: recusa em vez de exportar sem a proteção
   assertPolicySupported(ast)
 
@@ -79,3 +81,39 @@ export function generateJavaSpringProject(ast: AppAST): Map<string, string> {
   return files
 }
 
+
+/**
+ * Nomes Java idiomáticos no Oracle: o banco devolve as tabelas em MAIÚSCULAS e o modelo vinha com o mesmo nome (classe CLIENTES,
+ * repositório CLIENTESRepository). Aqui o modelo todo em maiúsculas ganha nome PascalCase (Clientes, ItensPedido) em todo o projeto Java
+ * (backend e frontend, que nascem do mesmo AST). Tabela, colunas e JSON continuam os do banco: só os nomes do código mudam.
+ */
+export function javaFriendlyModelNames(ast: AppAST): AppAST {
+  const rename = new Map<string, string>()
+  const taken = new Set(ast.models.map(m => m.name))
+  for (const m of ast.models) {
+    if (!m.name || /[a-z]/.test(m.name)) continue
+    const base = m.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('')
+    if (!base || !/^[A-Za-z]/.test(base)) continue
+    let next = base
+    for (let i = 2; taken.has(next) && next !== m.name; i++) next = base + i
+    if (next === m.name) continue
+    taken.add(next)
+    rename.set(m.name, next)
+  }
+  if (rename.size === 0) return ast
+  // só as chaves que guardam NOME de modelo (modelName, relatedModelName, targetModel, usersModel, model...); nunca nome de tabela nem id
+  const isModelKey = (k: string) => /model/i.test(k) && !/table|id$/i.test(k)
+  const walk = (v: any, key = ''): any => {
+    if (typeof v === 'string') return isModelKey(key) && rename.has(v) ? rename.get(v) : v
+    if (Array.isArray(v)) return v.map(x => walk(x, key))
+    if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+      const out: any = {}
+      for (const [k, x] of Object.entries(v)) out[k] = walk(x, k)
+      return out
+    }
+    return v
+  }
+  const next = walk(ast) as AppAST
+  next.models = next.models.map(m => (rename.has(m.name) ? { ...m, name: rename.get(m.name)! } : m))
+  return next
+}

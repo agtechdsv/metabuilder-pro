@@ -212,7 +212,7 @@ function KanbanLoading() {
       <Loader2 className="w-10 h-10 animate-spin text-indigo-500" />
       <div className="text-center">
         <h3 className="text-lg font-bold text-neutral-900 dark:text-neutral-200">Conectando ao banco...</h3>
-        <p className="text-sm">Buscando dados no Direct Access...</p>
+        <p className="text-sm">Buscando dados...</p>
       </div>
     </div>
   )
@@ -255,7 +255,7 @@ export default async function ${mn}KanbanPage({
 
   return (
     <div className={isEmbedded ? "p-2 sm:p-4 w-full space-y-6 animate-in fade-in duration-300" : "p-6 sm:p-10 max-w-[1600px] mx-auto space-y-8 animate-in fade-in duration-500"}>
-      {/* Cabeçalho Externo fiel à Web Produção (RuntimeHeader) */}
+      {/* Cabeçalho Externo */}
       {!isTab && (
         <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
           <div className="flex items-center gap-5">
@@ -675,7 +675,7 @@ ${modalStateVars}
     })
   }, [dataList, initialParams])
 
-  // Paginação dinâmica por etapas (batching) idêntica à Web Produção
+  // Paginação dinâmica por etapas (batching)
   const displayedData = useMemo(() => {
     return filteredData.slice(0, visibleCount)
   }, [filteredData, visibleCount])
@@ -725,7 +725,7 @@ ${modalSaveHandler}
       />
 ${overlayJsx}
 
-      {/* Botão Flutuante de Carregar Mais Registros Fiel à Web Produção */}
+      {/* Botão Flutuante de Carregar Mais Registros */}
       {displayedData.length < filteredData.length && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 pointer-events-auto">
           <button

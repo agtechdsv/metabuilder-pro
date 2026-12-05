@@ -80,8 +80,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Map;
 
-/** Acesso negado pelas regras da tabela: 403 com a mensagem (o frontend a mostra ao usuário). */
+/** Acesso negado pelas regras da tabela: 403 com a mensagem (o frontend a mostra ao usuário). Vale antes do tratador geral de erros. */
 @RestControllerAdvice
+@org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
 public class AccessExceptionHandler {
 
     @ExceptionHandler(AccessEnforcer.AccessDenied.class)

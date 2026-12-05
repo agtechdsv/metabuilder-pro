@@ -417,7 +417,7 @@ export function TimelineBoard({
 
   return (
     <div className="flex flex-col gap-6 w-full h-full">
-      {/* Barra de Controles de Estilo e Comportamento fiel à Web Produção */}
+      {/* Barra de Controles de Estilo e Comportamento */}
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-sm">
         <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
           <Settings2 className="w-4 h-4" />
@@ -941,7 +941,7 @@ export function TimelineBoard({
         )}
       </div>
 
-      {/* Botão Flutuante de Carregar Mais Registros Fiel à Web Produção */}
+      {/* Botão Flutuante de Carregar Mais Registros */}
       {hasMore && onLoadMore && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 pointer-events-auto">
           <button

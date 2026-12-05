@@ -395,7 +395,7 @@ export function GalleryBoard({
             </button>
           </div>
 
-          {/* Abas: Todos, Imagens, Documentos (Fiel à Web Produção) */}
+          {/* Abas: Todos, Imagens, Documentos */}
           <div className="inline-flex p-1 bg-neutral-100 dark:bg-neutral-800 rounded-xl border border-neutral-200/60 dark:border-neutral-700/60 text-xs font-semibold">
             <button
               onClick={() => setActiveFilter('all')}
@@ -514,7 +514,7 @@ export function GalleryBoard({
                   </div>
                 )}
 
-                {/* Badge de Tipo no canto superior esquerdo (Fiel à Web Produção: IMAGE / PDF) */}
+                {/* Badge de Tipo no canto superior esquerdo (IMAGE / PDF) */}
                 <div
                   className={cn(
                     "absolute top-3 left-3 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider backdrop-blur-md shadow-sm pointer-events-none",
@@ -526,7 +526,7 @@ export function GalleryBoard({
                   {item.isPdf ? 'PDF' : (item.hasImage ? 'IMAGE' : 'DOC')}
                 </div>
 
-                {/* Botões de Ação CRUD Superior Direito (Fiel à Web Produção) */}
+                {/* Botões de Ação CRUD Superior Direito */}
                 <div
                   onClick={(e) => e.stopPropagation()}
                   className="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all duration-200 z-10"
@@ -582,7 +582,7 @@ export function GalleryBoard({
                   })}
                 </div>
 
-                {/* Overlay de Hover com botão pill VISUALIZAR (Fiel à Web Produção) */}
+                {/* Overlay de Hover com botão pill VISUALIZAR */}
                 {clickBehavior !== 'thumbnail' && (
                   <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-2">
                     <button
@@ -638,7 +638,7 @@ export function GalleryBoard({
         </div>
       )}
 
-      {/* Lightbox / Preview Modal (Fiel à Web Produção) */}
+      {/* Lightbox / Preview Modal */}
       <AnimatePresence>
         {selectedAsset && (
           <div

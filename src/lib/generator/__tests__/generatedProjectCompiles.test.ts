@@ -268,3 +268,52 @@ describe('projeto gerado com toda a segurança ligada compila', () => {
     }, 600_000)
   }
 })
+
+/** O mesmo projeto como o Oracle o devolve: tabelas, colunas e nomes de modelo em MAIÚSCULAS. */
+const upperRaw = () => {
+  const r: any = secureRaw()
+  const up = (s: any) => (typeof s === 'string' ? s.toUpperCase() : s)
+  r.auth_config = { ...r.auth_config, table_name: up(r.auth_config.table_name), email_column: up(r.auth_config.email_column), password_column: up(r.auth_config.password_column) }
+  r.models = r.models.map((m: any) => ({ ...m, db_table_name: up(m.db_table_name), display_name: up(m.db_table_name).replace(/_/g, '') }))
+  r.fields = r.fields.map((x: any) => ({ ...x, db_column_name: up(x.db_column_name), display_name: up(x.display_name) }))
+  r.models[0].row_policy = { rules: [{ ...POLICY.rules[0], column: 'VENDEDOR_ID' }] }
+  const ui = r.access_admin.ui
+  r.access_admin.ui = { ...ui, db_groups_table: up(ui.db_groups_table), db_groups_name_column: up(ui.db_groups_name_column), db_user_roles_table: up(ui.db_user_roles_table), db_user_roles_user_id_column: up(ui.db_user_roles_user_id_column), db_user_roles_role_id_column: up(ui.db_user_roles_role_id_column), db_display_name_column: up(ui.db_display_name_column) }
+  return r
+}
+
+describe('Oracle em MAIÚSCULAS: nomes Java idiomáticos e o projeto compila', () => {
+  const files = async () => {
+    const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    return generateJavaSpringProject(parseMetaBuilderJSON(upperRaw(), 'oracle', { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
+  }
+
+  it('classes PascalCase e atributos camelCase; JSON com os nomes do banco', async () => {
+    const f = await files()
+    const entity = [...f].find(([p]) => /entities\/Pedidos\.java$/.test(p))
+    expect(entity, 'entidade Pedidos (não PEDIDOS)').toBeTruthy()
+    expect(entity![1]).toContain('private Integer vendedorId;')
+    expect(entity![1]).toContain('@JsonProperty("VENDEDOR_ID")')
+    expect([...f.keys()].some(p => /\/[A-Z]{4,}(Controller|Service|Repository)\.java$/.test(p))).toBe(false)
+  })
+
+  it('frontend do app Java: tsc sem erros', async () => {
+    const dir = materialize(await files())
+    try {
+      const front = path.join(dir, 'frontend')
+      linkNodeModules(front)
+      expect(typecheck(front)).toEqual([])
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 300_000)
+
+  it.skipIf(process.env.MB_COMPILE_JAVA !== '1')('backend: mvn compile', async () => {
+    const dir = materialize(await files())
+    try {
+      const tools = javaTools()
+      const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'compile'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
+      expect(`${r.stdout}\n${r.stderr}`.split('\n').filter(l => /ERROR/.test(l)).slice(0, 20)).toEqual([])
+      expect(r.status).toBe(0)
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 600_000)
+})

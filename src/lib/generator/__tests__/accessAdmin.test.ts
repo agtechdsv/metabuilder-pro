@@ -129,7 +129,7 @@ describe('gestão de acesso no app exportado', () => {
     expect(files.get('proxy.ts')).toContain('"path":"/clientes"')
     expect(files.get('app/components/AppSidebar.tsx')).toContain('mb_acc=')
     expect(files.get('app/actions/clientes.ts')).toContain('await assertWriteAllowed("clientes")')
-    expect(files.get('app/actions/mbrolepermissions.ts')).toBeTruthy()
+    expect(files.get('app/actions/mb_role_permissions.ts')).toBeTruthy()
     // a pasta de gestão aparece no menu
     expect(files.get('app/(protected)/layout.tsx')).toContain('acesso-permissoes')
   })
@@ -144,8 +144,8 @@ describe('gestão de acesso no app exportado', () => {
     const stubs: Record<string, any> = {
       './access-setup': load(compile('lib/access-setup.ts'), {}),
       '@/app/actions/perfis': { getPerfisList: async () => [{ id: 1, nome: 'Administrador' }, { id: 2, nome: 'Funcionária' }] },
-      '@/app/actions/mbrolepermissions': { getMbRolePermissionsByField: async (_f: string, v: string) => perms[v] || [] },
-      '@/app/actions/perfisusuarios': { getPerfisUsuariosByField: async (_f: string, v: number) => (v === 7 ? [{ usuario_id: 7, perfil_id: 1 }, { usuario_id: 7, perfil_id: 2 }] : v === 8 ? [{ usuario_id: 8, perfil_id: 2 }] : []) },
+      '@/app/actions/mb_role_permissions': { getMbRolePermissionsByField: async (_f: string, v: string) => perms[v] || [] },
+      '@/app/actions/perfis_usuarios': { getPerfisUsuariosByField: async (_f: string, v: number) => (v === 7 ? [{ usuario_id: 7, perfil_id: 1 }, { usuario_id: 7, perfil_id: 2 }] : v === 8 ? [{ usuario_id: 8, perfil_id: 2 }] : []) },
     }
     const ctl = load(compile('lib/access-control.ts'), stubs)
     // usuário 8: só Funcionária → clientes bloqueado, telas de gestão bloqueadas

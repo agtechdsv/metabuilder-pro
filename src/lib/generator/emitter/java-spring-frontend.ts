@@ -14,6 +14,7 @@ import { toPascalCase } from '../layers/routes/helpers'
 import { javaNeedsAccess } from './java-spring-access'
 import { routesNeedExport } from '../layers/export'
 import { applyTableGuard, finalizeActionGuards } from '../layers/tableGuard'
+import { hoistSharedHelpers } from '../layers/sharedHelpers'
 
 
 /**
@@ -23,7 +24,7 @@ import { applyTableGuard, finalizeActionGuards } from '../layers/tableGuard'
  * Diferenças em relação ao Node.js full-stack:
  *  - package.json SEM drivers de banco (pg, oracledb, mysql2, mssql, @supabase/ssr)
  *  - .env.local com NEXT_PUBLIC_API_URL ao invés de DATABASE_URL
- *  - src/lib/api-client.ts com wrapper de fetch REST
+ *  - lib/api-client.ts com wrapper de fetch REST
  *  - app/actions/{model}.ts com chamadas REST ao invés de Server Actions de banco
  */
 export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jwtSecret?: string): void {
@@ -125,6 +126,7 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   ensureImportedActions(files, 'frontend/')
   // sessão obrigatória em toda ação de servidor do frontend e guarda de tabelas (por último: protege as ações de todas as camadas)
   finalizeActionGuards(ast, files, 'frontend/')
+  hoistSharedHelpers(files, 'frontend/')
 
   // 8. tsconfig.json, tailwind, next.config, postcss, etc.
   generateFrontendConfigFiles(ast, files)
@@ -573,7 +575,6 @@ Acesse: **\`http://localhost:3000\`**
 - \`npm run dev\`: Inicia servidor local em modo watch/HMR
 - \`npm run build\`: Cria o build de produção otimizado
 - \`npm run start\`: Executa o build de produção localmente
-- \`npm run lint\`: Executa verificação de código com ESLint
 
 ---
 
@@ -612,7 +613,7 @@ frontend/
 
 ## 🔌 Comunicação com o Backend
 
-Todo o tráfego de dados é intermediado de forma type-safe através do módulo \`src/lib/api-client.ts\`.
+Todo o tráfego de dados é intermediado de forma type-safe através do módulo \`lib/api-client.ts\`.
 Nenhum componente do frontend acessa o banco de dados diretamente.
 
 Exemplo de chamada com tratamento de erros integrado:

@@ -441,7 +441,7 @@ ${rowButtonsHtml}
         </table>
       </div>
 
-      {/* Rodapé com Navegador de Páginas fiel à Web Produção */}
+      {/* Rodapé com Navegador de Páginas */}
       <div className="px-8 py-4 bg-neutral-50/50 dark:bg-neutral-900/50 border-t border-neutral-200 dark:border-neutral-800 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-4 text-[11px] font-bold text-neutral-500 uppercase tracking-widest">
           <span className="opacity-60">${dict.list.show}</span>
@@ -499,7 +499,7 @@ export default async function ${mn}ListPage({
 
   return (
     <div className={isEmbedded ? "p-2 sm:p-4 w-full space-y-6 animate-in fade-in duration-300" : "p-6 sm:p-10 max-w-[1600px] mx-auto space-y-8 animate-in fade-in duration-500"}>
-      {/* Cabeçalho fiel à Web Produção (RuntimeHeader) */}
+      {/* Cabeçalho */}
       {!isTab && (
         <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
           <div className="flex items-center gap-5">

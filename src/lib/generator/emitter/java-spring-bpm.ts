@@ -47,6 +47,8 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
     // o controlador das aprovações precisa do JWT e só vai quando há aprovações (BpmRecipients é referenciado pelo BpmService e vai sempre)
     if (name === 'BpmApprovalController.java' && !approvals) continue
     let out = src.split('__GROUP__').join(groupId)
+    // o rodapé dos e-mails leva o nome do app, não o da plataforma
+    if (name === 'BpmEmailTemplates.java') out = out.split('MetaBuilder PRO Enterprise Solutions').join(ast.projectName.replace(/["\\]/g, ''))
     if (name === 'BpmService.java') {
       out = out
         .split('__DIALECT__').join(dialect)

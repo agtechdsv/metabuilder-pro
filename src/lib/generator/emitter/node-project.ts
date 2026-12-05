@@ -1,5 +1,7 @@
 import { AppAST } from '../ast'
 import { finalizeActionGuards } from '../layers/tableGuard'
+import { hoistSharedHelpers } from '../layers/sharedHelpers'
+import { generateNodeReadme } from './node-readme'
 import { generateRoutes } from '../layers/routes'
 import { generateActions } from '../layers/actions'
 import { generateAccessLayer } from '../layers/access'
@@ -65,6 +67,10 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
 
   // 6. Sessão obrigatória em toda ação de servidor e guarda de tabelas (por último: protege as ações de todas as camadas)
   finalizeActionGuards(ast, files)
+  // funções das telas repetidas em dezenas de arquivos (máscara, datas, fórmulas) num módulo só
+  hoistSharedHelpers(files)
+  // README montado dos arquivos que existem (o que ele cita existe)
+  if (!files.has('README.md')) files.set('README.md', generateNodeReadme(ast, files))
 
   return files
 }

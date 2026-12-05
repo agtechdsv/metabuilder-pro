@@ -935,7 +935,7 @@ export function DynamicScheduler({
         </AnimatePresence>
       </div>
 
-      {/* Botão de Batching / Paginação Dinâmica (Fiel à Web Produção) */}
+      {/* Botão de Batching / Paginação Dinâmica */}
       {hasMore && (
         <div className="flex justify-center pt-2">
           <button
@@ -949,7 +949,7 @@ export function DynamicScheduler({
         </div>
       )}
 
-      {/* Modal de Confirmação de Exclusão Fiel à Web Produção */}
+      {/* Modal de Confirmação de Exclusão */}
       {deleteRecord && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="relative w-full max-w-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2rem] p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200 text-left">

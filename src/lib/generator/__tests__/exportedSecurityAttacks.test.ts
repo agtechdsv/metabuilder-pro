@@ -55,11 +55,11 @@ describe('app Node exportado: as explorações do relatório são recusadas (có
     writeGeneratedAccess(dir, files)
     writeFileSync(join(dir, 'session.ts'), 'export async function getSessionUser() { return (globalThis as any).__user ?? null }\n')
     writeFileSync(join(dir, 'db.ts'), "export async function query(sql: string, params?: any[]) {\n  (globalThis as any).__sqls.push(sql)\n  return { rows: [{ id: 1, c: 1 }] }\n}\nexport async function runInTransaction(fn: any) { return fn() }\nexport async function tolerate(fn: any, _w: string) { try { await fn() } catch {} }\n")
-    for (const name of ['pedidos', 'usuarios', 'grupomembros', 'mbapprovaltasks', 'document']) {
+    for (const name of ['pedidos', 'usuarios', 'grupo_membros', 'mb_approval_tasks', 'document']) {
       writeFileSync(join(dir, name + '.ts'), localImports(files.get('app/actions/' + name + '.ts')!).split("'@/app/actions/").join("'./"))
     }
     g.__sqls = sqls
-    for (const name of ['pedidos', 'usuarios', 'grupomembros', 'mbapprovaltasks', 'document']) mods[name] = await import(/* @vite-ignore */ join(dir, name + '.ts'))
+    for (const name of ['pedidos', 'usuarios', 'grupo_membros', 'mb_approval_tasks', 'document']) mods[name] = await import(/* @vite-ignore */ join(dir, name + '.ts'))
   })
   afterAll(() => { rmSync(dir, { recursive: true, force: true }); delete g.__user })
 
@@ -78,9 +78,9 @@ describe('app Node exportado: as explorações do relatório são recusadas (có
   it('crítico 1: usuário logado não grava nem lê as tarefas de aprovação (pela ação da tabela ou pelo documento)', async () => {
     g.__user = ana
     sqls.length = 0
-    await expect(mods.mbapprovaltasks.createMbApprovalTasks({ id: 't1', assignees: '{"users":["3"]}', status: 'pending' })).rejects.toThrow(/não pode ser alterada/)
-    await expect(mods.mbapprovaltasks.updateMbApprovalTasks('t1', { assignees: '{"users":["3"]}' })).rejects.toThrow(/não pode ser alterada/)
-    await expect(mods.mbapprovaltasks.getMbApprovalTasksList()).rejects.toThrow(/interna/)
+    await expect(mods.mb_approval_tasks.createMbApprovalTasks({ id: 't1', assignees: '{"users":["3"]}', status: 'pending' })).rejects.toThrow(/não pode ser alterada/)
+    await expect(mods.mb_approval_tasks.updateMbApprovalTasks('t1', { assignees: '{"users":["3"]}' })).rejects.toThrow(/não pode ser alterada/)
+    await expect(mods.mb_approval_tasks.getMbApprovalTasksList()).rejects.toThrow(/interna/)
     const doc = await mods.document.saveDocument({ ops: [{ ref: 'a', kind: 'update', table: 'mb_approval_tasks', id: 't1', data: { assignees: '{"users":["3"]}' } }] })
     expect(doc.ok).toBe(false)
     expect(sqls.some(s => /mb_approval_tasks/.test(s))).toBe(false)
@@ -91,7 +91,7 @@ describe('app Node exportado: as explorações do relatório são recusadas (có
   it('usuário logado não entra num grupo pela tabela de vínculo (sem tela) nem troca a senha de outra conta', async () => {
     g.__user = ana
     sqls.length = 0
-    await expect(mods.grupomembros.createGrupoMembros({ membro: 7, grupo: 1 })).rejects.toThrow(/não pode ser alterada/)
+    await expect(mods.grupo_membros.createGrupoMembros({ membro: 7, grupo: 1 })).rejects.toThrow(/não pode ser alterada/)
     expect(sqls).toHaveLength(0)
     // a tela de usuários edita o cadastro, mas editar nunca troca a senha
     await mods.usuarios.updateUsuarios('1', { nome: 'Novo nome', hash_senha: '$2b$10$senhaDoAtacante' })

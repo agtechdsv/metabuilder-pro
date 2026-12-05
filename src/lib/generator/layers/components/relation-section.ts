@@ -2888,7 +2888,7 @@ export function DetailRelationSection({
         document.body
       )}
 
-      {/* Modal de Confirmação de Exclusão do Item Principal fiel à Web Produção (Imagem 3) */}
+      {/* Modal de Confirmação de Exclusão do Item Principal */}
       {mounted && deletingItem && createPortal(
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="relative w-full max-w-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-[2rem] p-8 shadow-2xl space-y-6 animate-in zoom-in-95 duration-200 text-left">

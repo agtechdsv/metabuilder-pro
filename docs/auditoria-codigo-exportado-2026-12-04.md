@@ -117,3 +117,14 @@ Ficou de fora (decisão do dono): "tela sem linha de permissão vale como escrit
 - Teste `exportedCorrectnessPhase2`.
 
 Ficou de fora: quadros (kanban, gantt, mapa...) e o frontend Java ainda carregam a tabela inteira; o V1 é um retrato do projeto a cada exportação (mudar o esquema muda o checksum de um banco que já rodou a V1 — tratar na Fase 4 com migrações incrementais).
+
+**Fase 3 — parte feita no gerador (04/12), sem teste com o app rodando.**
+- Um arquivo de ações por tabela (`layers/actionFiles.ts`): cópias idênticas viram o arquivo com o nome da tabela, os imports são reescritos, nada com nome de UUID; funções de compatibilidade (getCLIENTESList...) só ficam se algum arquivo as importa.
+- `lib/form-helpers.ts` (`layers/sharedHelpers.ts`): máscara, datas e fórmulas iguais em várias telas num módulo só (só sai da tela a função cuja versão é a compartilhada, junto com as que ela chama).
+- Sem marca/jargão: "fiel à Web Produção", "Direct Access", selo "MetaBuilder PRO" no menu, "o que a IA inventou"; rodapé dos e-mails com o nome do app; pacotes do Supabase só quando usados.
+- README do app Node montado dos arquivos gerados e conferido por teste; READMEs do Java corrigidos (Next 16, pastas sem `src/`, sem `npm run lint`, regras de acesso descritas como são).
+- Java: erros em `ProblemDetail` (RFC 9457) com `message`; erro do banco e erro inesperado com mensagem genérica (detalhe só no log); senha fora do `toString`/`equals`.
+- Java Oracle: classes PascalCase e atributos camelCase (Pedidos.clienteId) em backend e frontend; colunas e JSON continuam os do banco.
+- Testes: `exportedStructurePhase3` e o projeto Oracle em MAIÚSCULAS no `generatedProjectCompiles` (tsc + mvn).
+
+Ficou para uma próxima rodada (mudam contrato ou exigem teste de tela): CRUD genérico no Java (`CrudService<T,ID>`) e DTOs de entrada; `@Version` (exige coluna nova no banco do cliente); JSON do Oracle igual ao do PG (muda o contrato da API e o frontend); quebrar o `DetailRelationSection` (~3.200 linhas, só com teste de tela).

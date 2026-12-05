@@ -88,17 +88,18 @@ describe('exceção por grupo — app Node exportado', () => {
     // executa o loadAccess gerado: usuário 1 está em dois grupos; os nomes voltam em `gr`
     const setupSrc = files.get('lib/access-setup.ts')!
     const S = load(setupSrc, {}).ACCESS_SETUP
-    const key = (m: string) => '@/app/actions/' + m.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '')
+    // um arquivo de ações por tabela: o módulo tem o nome da tabela
+    const key = (t: string) => '@/app/actions/' + t.toLowerCase().split('.').pop()
     const pm = S.perms.model, gm = S.groups.model
     const grupos = [{ [S.groups.pk]: 10, [S.groups.nameCol]: 'Administrador' }, { [S.groups.pk]: 20, [S.groups.nameCol]: 'Funcionária' }, { [S.groups.pk]: 30, [S.groups.nameCol]: 'Outro' }]
     let vinculos: any[] = [{ [S.link.roleCol]: 10 }, { [S.link.roleCol]: 20 }] // grupos do usuário (muda no fim do teste)
     const mods: Record<string, any> = {
       './access-setup': { ACCESS_SETUP: S },
-      [key(pm)]: { ['get' + pm + 'ByField']: async () => [] },
-      [key(gm)]: { ['get' + gm + 'List']: async () => grupos },
+      [key(S.perms.table)]: { ['get' + pm + 'ByField']: async () => [] },
+      [key(S.groups.table)]: { ['get' + gm + 'List']: async () => grupos },
     }
     if (S.link.kind === 'table') {
-      mods[key(S.link.model)] = {
+      mods[key(S.link.table)] = {
         ['get' + S.link.model + 'List']: async () => [],
         ['get' + S.link.model + 'ByField']: async () => vinculos,
         ['create' + S.link.model]: async () => ({}), ['delete' + S.link.model]: async () => ({}),

@@ -115,7 +115,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ data: isSingle ? (rows[0] || null) : rows, error: null })
     }
 
-    // colunas que existem de verdade na tabela (descarta o que a IA inventou)
+    // colunas que existem de verdade na tabela (descarta colunas que a tela pediu e a tabela não tem)
     const realColumns = async (): Promise<string[]> => {
       try {
         const rows = rowsOf(await query('SELECT column_name FROM information_schema.columns WHERE table_name = $1', [cleanTable.toLowerCase()]))

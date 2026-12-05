@@ -755,7 +755,7 @@ export function MindMapBoard({
           </div>
         </motion.div>
 
-        {/* Barra de Status Inferior idêntica à Web Produção */}
+        {/* Barra de Status Inferior */}
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 px-6 py-2.5 bg-white/70 dark:bg-neutral-900/70 border border-neutral-200 dark:border-neutral-800 rounded-full backdrop-blur-xl flex items-center gap-4 shadow-xl z-30 transition-colors pointer-events-none select-none">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />

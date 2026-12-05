@@ -117,7 +117,9 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
 
 /** Converte snake_case para camelCase */
 export function toCamelCase(str: string): string {
-  return str.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
+  // coluna em MAIÚSCULAS (Oracle: NOME_EMPRESA) vira nomeEmpresa, como no PostgreSQL; o nome no banco e no JSON não muda
+  const s = /[a-z]/.test(str) ? str : str.toLowerCase()
+  return s.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
 }
 
 /** Converte snake_case para PascalCase */
@@ -195,23 +197,86 @@ function pkImport(pkType: string): string {
 function validationHandlerJava(groupId: string): string {
   return `package ${groupId}.config;
 
-import org.springframework.http.ResponseEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Map;
 
+/**
+ * Erros da API no formato padrão (RFC 9457, ProblemDetail). O campo "message" repete o "detail" para o frontend.
+ * Erro do banco nunca vai para quem chamou (o detalhe fica no log do servidor): a resposta só diz o que aconteceu.
+ */
+// por último: os tratadores específicos (ex.: o do acesso, 403) valem antes deste, que também pega "qualquer erro"
 @RestControllerAdvice
+@Order(Ordered.LOWEST_PRECEDENCE)
 public class ValidationExceptionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(ValidationExceptionHandler.class);
+
+    private static ProblemDetail problem(HttpStatus status, String title, String detail) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(status, detail);
+        p.setTitle(title);
+        p.setProperty("message", detail);
+        return p;
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> handle(MethodArgumentNotValidException ex) {
+    public ProblemDetail validation(MethodArgumentNotValidException ex) {
         List<String> messages = ex.getBindingResult().getFieldErrors().stream()
                 .map(e -> e.getDefaultMessage() != null ? e.getDefaultMessage() : e.getField() + " inválido")
                 .distinct().toList();
-        return ResponseEntity.badRequest().body(Map.of("error", "Dados inválidos: " + String.join("; ", messages), "fields", messages));
+        ProblemDetail p = problem(HttpStatus.BAD_REQUEST, "Dados inválidos", "Dados inválidos: " + String.join("; ", messages));
+        p.setProperty("fields", messages);
+        return p;
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ProblemDetail unreadable(HttpMessageNotReadableException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "Corpo inválido", "O corpo do pedido não é um JSON válido para este cadastro.");
+    }
+
+    /** Chave repetida, registro em uso por outro (chave estrangeira), campo obrigatório no banco. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail integrity(DataIntegrityViolationException ex) {
+        log.warn("Integridade do banco: {}", ex.getMostSpecificCause().getMessage());
+        return problem(HttpStatus.CONFLICT, "Conflito com os dados existentes",
+                "Não foi possível gravar: o registro está em uso, repete um valor que deve ser único ou falta um campo obrigatório.");
+    }
+
+    @ExceptionHandler(TypeMismatchException.class)
+    public ProblemDetail typeMismatch(TypeMismatchException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "Parâmetro inválido", "Valor inválido para " + (ex.getPropertyName() != null ? ex.getPropertyName() : "o parâmetro") + ".");
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail status(ResponseStatusException ex) {
+        HttpStatus s = HttpStatus.resolve(ex.getStatusCode().value());
+        return problem(s != null ? s : HttpStatus.BAD_REQUEST, s != null ? s.getReasonPhrase() : "Erro", ex.getReason() != null ? ex.getReason() : "Pedido recusado.");
+    }
+
+    /** Qualquer outro erro: 500 com mensagem genérica; o detalhe (SQL, pilha) só no log. */
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail unexpected(Exception ex) {
+        // erros do próprio Spring (rota inexistente, método não permitido...) já trazem o status certo
+        if (ex instanceof ErrorResponse er) {
+            ProblemDetail p = er.getBody();
+            p.setProperty("message", p.getDetail());
+            return p;
+        }
+        log.error("Erro não tratado na API", ex);
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno", "Não foi possível concluir a operação. Tente de novo ou fale com o administrador.");
     }
 }
 `
@@ -958,6 +1023,8 @@ function generateEntityClass(model: ModelNode, ast: AppAST, groupId: string): st
       : `    @JsonProperty("${field.dbColumn}")`
     // coluna obrigatória no banco (NOT NULL, sem padrão): o cadastro (@Valid) volta 400 com a mensagem, em vez de estourar erro do banco
     if (field.notNull && !isId) out.push(`    @jakarta.validation.constraints.NotNull(message = "${field.dbColumn.replace(/"/g, '')} é obrigatório")`)
+    // a senha também não aparece em log (o toString do @Data) nem entra na comparação de entidades
+    if (secrets.has(field.dbColumn.toLowerCase())) out.push(`    @lombok.ToString.Exclude`, `    @lombok.EqualsAndHashCode.Exclude`)
     out.push(`    @Column(name = "${field.dbColumn}")`, jsonProp, `    private ${jt} ${camelName};`)
     return out
   }
@@ -1558,7 +1625,7 @@ function generateBackendReadme(ast: AppAST): string {
 
 A API utiliza autenticação **Stateless** com tokens JWT (algoritmo HMAC-SHA256).
 
-> **Antes de publicar:** a chave \`JWT_SECRET\` foi gerada para este projeto na exportação. Em produção defina a sua própria pela variável de ambiente e não publique o \`application.properties\`/\`.env\`. Este backend **não aplica** as permissões por tabela nem as regras de acesso por linha do MetaBuilder: qualquer usuário autenticado acessa todas as tabelas expostas.
+> **Antes de publicar:** a chave \`JWT_SECRET\` foi gerada para este projeto na exportação. Em produção defina a sua própria pela variável de ambiente e não publique o \`local.properties\`/\`.env\`. ${javaNeedsAccess(ast) ? 'As regras de acesso das tabelas (permissões, regras por linha, auditoria e tabelas só do sistema) estão em \`src/main/resources/mb-access.json\` e valem em toda consulta e gravação (pacote \`access\`).' : 'Este backend não tem regras de acesso por tabela: quem protege as tabelas é o servidor do frontend (sessão obrigatória e tabelas das telas), o único que conhece o \`JWT_SECRET\`.'}
 
 ### 1. Obter Token de Acesso
 \`\`\`bash
@@ -1621,7 +1688,7 @@ docker run -d \\
 ` : ''
 
   const testsSection = (ast.generateServiceTests || ast.generateControllerTests) ? `
-## 🧪 Testes Automatizados (JUnit 5 + Mockito)
+## 🧪 Testes Automatizados (JUnit 5${javaNeedsAccess(ast) ? '' : ' + Mockito'})
 
 Execute a suíte de testes com o Maven Wrapper:
 \`\`\`bash
@@ -2781,7 +2848,7 @@ export function generateRootReadme(ast: AppAST): string {
 # 🌟 ${ast.projectName} — Projeto Completo Full-Stack
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Frontend-Next.js%2014-000000?style=for-the-badge&logo=next.js&logoColor=white" alt="Next.js 14" />
+  <img src="https://img.shields.io/badge/Frontend-Next.js%2016-000000?style=for-the-badge&logo=next.js&logoColor=white" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/Backend-Spring%20Boot%203-6DB33F?style=for-the-badge&logo=springboot&logoColor=white" alt="Spring Boot 3" />
   <img src="https://img.shields.io/badge/Java-21%20LTS-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21" />
   <img src="https://img.shields.io/badge/Language-TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
@@ -2798,7 +2865,7 @@ export function generateRootReadme(ast: AppAST): string {
 
 | Serviço | Diretório | Tecnologia | URL Padrão |
 |---|---|---|---|
-| **Frontend Web** | \`frontend/\` | Next.js 14 + React + TypeScript | [http://localhost:3000](http://localhost:3000) |
+| **Frontend Web** | \`frontend/\` | Next.js 16 + React 19 + TypeScript | [http://localhost:3000](http://localhost:3000) |
 | **Backend REST** | \`backend/\` | Spring Boot 3 + Java 21 | [http://localhost:${port}](http://localhost:${port}) |
 | **Documentação API** | \`backend/\` | Swagger / OpenAPI 3.0 | [http://localhost:${port}/swagger-ui.html](http://localhost:${port}/swagger-ui.html) |
 | **Banco de Dados** | — | ${dbStackUpper} | Configurado no \`backend/\` |
@@ -2809,10 +2876,10 @@ export function generateRootReadme(ast: AppAST): string {
 
 \`\`\`
 ${slug}/
-├── frontend/                     # Aplicação Next.js 14 (App Router)
-│   ├── src/app/                  # Páginas, telas de listagem, formulários e kanban
-│   ├── src/components/           # Componentes UI reutilizáveis (shadcn/ui style)
-│   ├── src/lib/api-client.ts     # Cliente HTTP type-safe para a API Spring Boot
+├── frontend/                     # Aplicação Next.js 16 (App Router)
+│   ├── app/                      # Páginas, telas de listagem, formulários e kanban
+│   ├── components/               # Componentes de interface
+│   ├── lib/api-client.ts         # Cliente da API Spring Boot (só no servidor do frontend)
 │   ├── package.json              # Dependências do frontend
 │   └── README.md                 # Documentação detalhada do frontend
 │

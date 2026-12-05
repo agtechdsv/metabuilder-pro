@@ -1,4 +1,5 @@
 import type { AppAST, ModelNode } from '../ast'
+import { consolidateActionFiles } from './actionFiles'
 
 /**
  * Guarda de tabelas e de sessão das ações de servidor do app exportado (Node e frontend do app Java).
@@ -204,5 +205,7 @@ export function guardAllServerActions(files: Map<string, string>, prefix = ''): 
 /** Gera lib/table-guard.ts e protege todas as ações. Chamar no FIM da geração (depois de todas as camadas que criam ações). */
 export function finalizeActionGuards(ast: AppAST, files: Map<string, string>, prefix = ''): void {
   files.set(prefix + 'lib/table-guard.ts', tableGuardSource(ast))
+  // um arquivo de ações por tabela (sem cópias sob outros nomes nem funções de compatibilidade sem uso), antes de envolver as ações
+  consolidateActionFiles(files, prefix, ast.models)
   guardAllServerActions(files, prefix)
 }

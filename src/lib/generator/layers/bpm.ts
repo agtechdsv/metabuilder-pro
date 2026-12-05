@@ -21,7 +21,8 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   const needsFiles = bpmNeedsFiles(bpm)
   for (const [path, content] of Object.entries(BPM_RUNTIME_FILES)) {
     if (!needsFiles && (path.startsWith('lib/bpm/attachments.') || path.startsWith('lib/bpm/xlsxWriter.'))) continue
-    files.set(path, content)
+    // o rodapé dos e-mails leva o nome do app (o modelo é o mesmo do Agente CLI, que assina como a plataforma)
+    files.set(path, path === 'lib/bpm/emailTemplates.js' ? content.split('MetaBuilder PRO Enterprise Solutions').join(ast.projectName) : content)
   }
 
   files.set('lib/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))

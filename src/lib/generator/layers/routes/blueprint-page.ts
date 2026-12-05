@@ -194,7 +194,7 @@ ${[...new Map(buildOptionsCode.map(l => [(/^\s*'([^']+)'/.exec(l) || [])[1] || l
         </div>
       </div>
 
-      {/* Barra de Filtros / Argumentos da View (Oculta em modo embutido fiel à Web Produção) */}
+      {/* Barra de Filtros / Argumentos da View (Oculta em modo embutido) */}
       ${filterFields.length > 0 ? `
       {!isEmbedded && (
       <div className="px-6 sm:px-10">

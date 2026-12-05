@@ -48,7 +48,10 @@ describe('backend Java: validação do cadastro', () => {
   it('o 400 vem com a lista do que falta', async () => {
     const h = (await gen()).get(P + 'config/ValidationExceptionHandler.java')!
     expect(h).toContain('@ExceptionHandler(MethodArgumentNotValidException.class)')
-    expect(h).toContain('badRequest()')
+    expect(h).toContain('problem(HttpStatus.BAD_REQUEST, "Dados inválidos"')
+    // erro do banco e qualquer outro erro: mensagem genérica (o detalhe fica no log); o 403 do acesso vale antes
+    expect(h).toContain('@ExceptionHandler(DataIntegrityViolationException.class)')
+    expect(h).toContain('@Order(Ordered.LOWEST_PRECEDENCE)')
     expect(h).toContain('"fields"')
   })
 })

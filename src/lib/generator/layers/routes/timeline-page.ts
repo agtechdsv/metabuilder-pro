@@ -236,7 +236,7 @@ function TimelineLoading() {
       <Loader2 className="w-10 h-10 animate-spin text-indigo-500" />
       <div className="text-center">
         <h3 className="text-lg font-bold text-neutral-900 dark:text-neutral-200">Conectando ao banco...</h3>
-        <p className="text-sm">Buscando dados no Direct Access...</p>
+        <p className="text-sm">Buscando dados...</p>
       </div>
     </div>
   )
@@ -274,7 +274,7 @@ export default async function ${mn}TimelinePage({
 
   return (
     <div className={isEmbedded ? "p-2 sm:p-4 w-full space-y-6 animate-in fade-in duration-300" : "p-6 sm:p-10 max-w-[1600px] mx-auto space-y-8 animate-in fade-in duration-500"}>
-      {/* Cabeçalho Externo fiel à Web Produção (RuntimeHeader) */}
+      {/* Cabeçalho Externo */}
       {!isTab && (
         <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
           <div className="flex items-center gap-5">
@@ -688,7 +688,7 @@ ${hasRelationTabs ? route.relationTabs.map(tab => `      get${tab.relatedModelNa
     })
   }, [dataList, activeFilters, isTab, IGNORED_FILTER_KEYS])
 
-  // Paginação dinâmica por etapas (batching) idêntica à Web Produção
+  // Paginação dinâmica por etapas (batching)
   const displayedData = useMemo(() => {
     return filteredData.slice(0, visibleCount)
   }, [filteredData, visibleCount])
@@ -800,7 +800,7 @@ ${hasRelationTabs ? `      // Salva alterações nas abas de detalhe (relações
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
 
-      {/* Barra de Argumentos / Filtros Dinâmicos Fiel à Web Produção (Oculta apenas em abas de Personalizado) */}
+      {/* Barra de Argumentos / Filtros Dinâmicos (Oculta apenas em abas de Personalizado) */}
       {!isTab && filterFields.length > 0 && (
         <form onSubmit={handleSearch} className="p-6 bg-white dark:bg-neutral-900/50 border border-neutral-200 dark:border-neutral-800 rounded-3xl shadow-sm space-y-4">
           <div className="grid grid-cols-12 gap-4">

@@ -880,7 +880,7 @@ function AnalyticsLoading() {
       <Loader2 className="w-10 h-10 animate-spin text-indigo-500" />
       <div className="text-center">
         <h3 className="text-lg font-bold text-neutral-900 dark:text-neutral-200">Conectando ao banco...</h3>
-        <p className="text-sm">Buscando dados no Direct Access...</p>
+        <p className="text-sm">Buscando dados...</p>
       </div>
     </div>
   )
@@ -1091,7 +1091,7 @@ export default async function ${mn}AnalyticsPage({
 
   return (
     <div className={isEmbedded ? "p-2 sm:p-4 w-full space-y-6 animate-in fade-in duration-300" : "p-6 sm:p-10 max-w-[1600px] mx-auto space-y-8 animate-in fade-in duration-500"}>
-      {/* Cabeçalho da View (Fiel à Web Produção) */}
+      {/* Cabeçalho da View */}
       {!isEmbedded && (
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
         <div className="flex items-center gap-4">
@@ -1114,7 +1114,7 @@ ${headerButtonsHtml}
       </div>
       )}
 
-      {/* Barra de Filtros / Argumentos da View (Oculta em modo embutido fiel à Web Produção) */}
+      {/* Barra de Filtros / Argumentos da View (Oculta em modo embutido) */}
       ${filterFields.length > 0 ? `
       {!isEmbedded && (
       <form method="GET" className="p-6 bg-neutral-50 dark:bg-neutral-900/40 border border-neutral-200 dark:border-neutral-800 rounded-3xl shadow-inner">
@@ -2063,7 +2063,7 @@ ${liveEffect}
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
-      {/* Subheader da Seção de Indicadores de Desempenho (Fiel à Web Produção) */}
+      {/* Subheader da Seção de Indicadores de Desempenho */}
       <div className="flex justify-between items-center px-2">
         <h2 className="text-sm font-black uppercase tracking-[0.2em] text-neutral-400">
           Indicadores de Desempenho
@@ -2176,7 +2176,7 @@ ${liveEffect}
 
       <div className={cn("grid grid-cols-12", box.gap)} style={{ zoom: preset.zoom }}>
 
-        {/* Card Novo Indicador (Fiel à Web Produção) */}
+        {/* Card Novo Indicador */}
         <div className={cn(COL_CLASS[spanFor("third", scaleKey)], box.full, "border-2 border-dashed border-neutral-200 dark:border-neutral-800 rounded-[2.5rem] flex flex-col items-center justify-center p-8 text-neutral-400 hover:text-indigo-600 hover:border-indigo-500 hover:bg-indigo-50/20 dark:hover:bg-indigo-900/10 transition-all cursor-pointer group")}>
           <div className="w-14 h-14 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center mb-4 group-hover:scale-110 group-hover:bg-indigo-600 group-hover:text-white transition-all shadow-md shadow-neutral-500/5">
             <Plus className="w-6 h-6" />

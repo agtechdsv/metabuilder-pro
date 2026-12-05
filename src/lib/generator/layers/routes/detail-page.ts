@@ -312,7 +312,7 @@ export function generateDetailTabsClient(route: RouteNode, targetLang?: string):
 
   const tabsHeader = hasAnyTabs
     ? `
-          {/* Custom Tabs Header fiel à Web Produção */}
+          {/* Custom Tabs Header */}
           <div className="px-6 pt-2 border-b border-neutral-100 dark:border-neutral-800">
             <div className="flex gap-1 overflow-x-auto">
               <button
@@ -415,7 +415,7 @@ ${hasRelationTabs ? route.relationTabs.map((tab) => `  ${tab.relatedTable}Items?
 
   return (
     <div className="p-6 sm:p-10 max-w-[1600px] mx-auto space-y-8 animate-in fade-in duration-500">
-      {/* Cabeçalho Externo da View fiel à Web Produção (RuntimeHeader) */}
+      {/* Cabeçalho Externo da View */}
       {!isEmbedded && (
         <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
           <div className="flex items-center gap-5">
@@ -453,7 +453,7 @@ ${hasRelationTabs ? route.relationTabs.map((tab) => `  ${tab.relatedTable}Items?
 
       {/* Card Principal de Edição */}
       <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-3xl overflow-hidden shadow-sm flex flex-col">
-        {/* Cabeçalho Interno do Card fiel à Web Produção */}
+        {/* Cabeçalho Interno do Card */}
         <div className="flex items-center justify-between p-8 border-b border-neutral-100 dark:border-neutral-800">
           <div className="flex items-center gap-4">
             <div className="p-3 bg-indigo-500/10 rounded-2xl border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 shrink-0">

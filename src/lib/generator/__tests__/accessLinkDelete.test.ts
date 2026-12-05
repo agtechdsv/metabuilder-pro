@@ -60,7 +60,7 @@ describe('gestão de acesso: trocar o grupo não apaga o vínculo dos outros usu
 
   it('Postgres: DELETE com as duas colunas e os valores como parâmetros', async () => {
     const files = generateNodeProject(parseMetaBuilderJSON(raw('postgres'), 'postgres'))
-    const src = files.get('app/actions/perfisusuarios.ts')!
+    const src = files.get('app/actions/perfis_usuarios.ts')!
     expect(src).toContain('deletePerfisUsuariosWhere')
     const calls: Array<{ sql: string; params: unknown[] }> = []
     const mod = run(src, {
@@ -106,7 +106,7 @@ describe('gestão de acesso: trocar o grupo não apaga o vínculo dos outros usu
   it('as outras pilhas (Oracle, MySQL, SQL Server) também têm a exclusão por filtro', () => {
     for (const stack of ['oracle', 'mysql', 'sqlserver'] as const) {
       const files = generateNodeProject(parseMetaBuilderJSON(raw(stack), stack))
-      const src = files.get('app/actions/perfisusuarios.ts')!
+      const src = files.get('app/actions/perfis_usuarios.ts')!
       expect(src, stack).toContain('deletePerfisUsuariosWhere')
       const syntax = ts.transpileModule(src, { reportDiagnostics: true, compilerOptions: { module: ts.ModuleKind.ESNext } }).diagnostics || []
       expect(syntax, stack).toHaveLength(0)
