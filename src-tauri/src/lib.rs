@@ -472,12 +472,7 @@ fn start_nextjs_dev(app: tauri::AppHandle, state: State<'_, CliState>, project_p
                     let _ = app_handle.emit("nextjs-dev-log", String::from_utf8_lossy(&line).to_string());
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
-                    let text = String::from_utf8_lossy(&line).to_string();
-                    if { let l = text.to_lowercase(); l.contains("npm notice") || l.contains("npm warn") } {
-                        let _ = app_handle.emit("nextjs-dev-log", text);
-                    } else {
-                        let _ = app_handle.emit("nextjs-dev-log", format!("ERROR: {}", text));
-                    }
+                    let _ = app_handle.emit("nextjs-dev-log", stderr_log_line(&String::from_utf8_lossy(&line)));
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
                     let _ = app_handle.emit("nextjs-dev-log", get_terminated_msg(payload.code));
@@ -530,12 +525,7 @@ fn start_npm_install(app: tauri::AppHandle, state: State<'_, CliState>, project_
                     let _ = app_handle.emit("nextjs-dev-log", String::from_utf8_lossy(&line).to_string());
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
-                    let text = String::from_utf8_lossy(&line).to_string();
-                    if { let l = text.to_lowercase(); l.contains("npm notice") || l.contains("npm warn") } {
-                        let _ = app_handle.emit("nextjs-dev-log", text);
-                    } else {
-                        let _ = app_handle.emit("nextjs-dev-log", format!("ERROR: {}", text));
-                    }
+                    let _ = app_handle.emit("nextjs-dev-log", stderr_log_line(&String::from_utf8_lossy(&line)));
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
                     let state = app_handle.state::<CliState>();
@@ -587,7 +577,7 @@ fn start_nextjs_server(app: tauri::AppHandle, state: State<'_, CliState>, projec
                     let _ = app_handle.emit("nextjs-dev-log", String::from_utf8_lossy(&line).to_string());
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
-                    let _ = app_handle.emit("nextjs-dev-log", format!("ERROR: {}", String::from_utf8_lossy(&line)));
+                    let _ = app_handle.emit("nextjs-dev-log", stderr_log_line(&String::from_utf8_lossy(&line)));
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
                     let _ = app_handle.emit("nextjs-dev-log", get_terminated_msg(payload.code));
@@ -1166,6 +1156,21 @@ fn get_build_fail_msg(code: i32) -> String {
         "es" => format!("[Build] npm install falló con código {}", code),
         _ => format!("[Build] npm install falhou com código {}", code),
     }
+}
+
+/// Linha do stderr do npm / Next para o log do build: o npm e o Next escrevem avisos no stderr (pacote obsoleto, aviso de
+/// configuração, notícia de versão nova). Esses vão como estão; só o resto ganha "ERROR:". O resultado (sucesso ou falha) vem do código de saída.
+fn stderr_log_line(text: &str) -> String {
+    let l = text.trim_start().to_lowercase();
+    let aviso = l.contains("npm notice")
+        || l.contains("npm warn")
+        || l.starts_with("⚠")
+        || l.starts_with("warn")
+        || l.starts_with("(node:")
+        || l.contains("deprecationwarning")
+        || l.contains("experimentalwarning")
+        || l.contains("use `node --trace-");
+    if aviso { text.to_string() } else { format!("ERROR: {}", text) }
 }
 
 fn get_terminated_msg(code: Option<i32>) -> String {
