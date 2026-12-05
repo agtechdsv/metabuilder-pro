@@ -5,6 +5,10 @@ import { BaseDirectory, join } from '@tauri-apps/api/path';
 import git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 import { GitConfigManager } from './gitConfigManager';
+import {
+  GENERATED_MANIFEST, GENERATOR_AUTHOR, filesToRemove, manifestContent, parseManifest, bootstrapGenerated, executablePaths,
+  generatedCommitMessage, mergeCommitMessage, reviewCommitMessage, hasConflictMarkers,
+} from './syncPlan';
 
 class NodeError extends Error {
   code: string;
@@ -264,6 +268,11 @@ export class LocalSyncManager {
     // Checkout upstream branch to write the new files
     await git.checkout({ fs: tauriFsAdapter, dir: this.projectDir, ref: upstream, force: true });
 
+    // o que o gerador entregou da última vez (lista versionada no upstream; projeto antigo: deduzida do histórico do ramo)
+    let previousGenerated: string[] | null = null
+    try { previousGenerated = parseManifest((await tauriFsAdapter.promises.readFile(`${this.projectDir}/${GENERATED_MANIFEST}`, 'utf8')) as string) } catch { /* ainda não existe */ }
+    if (!previousGenerated) previousGenerated = await this.bootstrapGeneratedList(upstream)
+
     // Write files to disk
     for (const [relativePath, content] of Object.entries(fileMap)) {
       const fullPath = `${this.projectDir}/${relativePath}`;
@@ -278,21 +287,66 @@ export class LocalSyncManager {
       await tauriFsAdapter.promises.writeFile(fullPath, content);
     }
 
-    // Add all files
+    // Add all files (o que o .gitignore ignora — .env.local, local.properties — fica no disco, fora do Git e fora da lista do gerador)
+    const tracked: string[] = []
     for (const relativePath of Object.keys(fileMap)) {
+      if (await git.isIgnored({ fs: tauriFsAdapter, dir: this.projectDir, filepath: relativePath })) continue
       await git.add({ fs: tauriFsAdapter, dir: this.projectDir, filepath: relativePath });
+      tracked.push(relativePath)
     }
 
-    // Commit to upstream
+    // deixou de ser gerado: sai do upstream (só o que o gerador tinha entregue; a mesclagem com o ramo do dev decide o resto)
+    const removed: string[] = []
+    for (const filepath of filesToRemove(previousGenerated, tracked)) {
+      try {
+        await git.remove({ fs: tauriFsAdapter, dir: this.projectDir, filepath })
+        try { await tauriFsAdapter.promises.unlink(`${this.projectDir}/${filepath}`) } catch { /* já não estava no disco */ }
+        removed.push(filepath)
+      } catch { /* não estava no índice */ }
+    }
+
+    // bit de execução no Git (o Windows não guarda no disco): mvnw e scripts .sh rodam direto no Linux, no Docker e no CI
+    for (const filepath of executablePaths(tracked)) {
+      const content = fileMap[filepath]
+      const blob = typeof content === 'string' ? new TextEncoder().encode(content) : (content as unknown as Uint8Array)
+      const oid = await git.writeBlob({ fs: tauriFsAdapter, dir: this.projectDir, blob })
+      await git.updateIndex({ fs: tauriFsAdapter, dir: this.projectDir, filepath, oid, mode: 0o100755, add: true })
+    }
+
+    // a lista do que foi gerado agora (a próxima sincronização compara com ela)
+    await tauriFsAdapter.promises.writeFile(`${this.projectDir}/${GENERATED_MANIFEST}`, manifestContent(tracked));
+    await git.add({ fs: tauriFsAdapter, dir: this.projectDir, filepath: GENERATED_MANIFEST });
+
+    // Commit to upstream: autor é o gerador (nunca a identidade de uma pessoa)
     await git.commit({
       fs: tauriFsAdapter,
       dir: this.projectDir,
-      author: { name: 'MetaBuilder Web', email: 'system@metabuilder.app' },
-      message: `Sync from Web at ${new Date().toISOString()}`
+      author: GENERATOR_AUTHOR,
+      message: generatedCommitMessage(this.projectSlug, { written: tracked.length, removed: removed.length })
     });
 
     // Return back to previous branch
     await git.checkout({ fs: tauriFsAdapter, dir: this.projectDir, ref: previousBranch, force: true });
+  }
+
+  /**
+   * Projeto sincronizado antes da lista do gerador: o que veio do gerador é o que o upstream tem e o ponto de onde o ramo saiu não tinha.
+   * O ponto de partida é o commit mais novo do upstream que não é do gerador. Sem ele, não apaga nada (melhor sobrar do que perder).
+   */
+  private async bootstrapGeneratedList(upstream: string): Promise<string[]> {
+    try {
+      const commits = await git.log({ fs: tauriFsAdapter, dir: this.projectDir, ref: upstream })
+      const generator = new Set(['MetaBuilder Web', GENERATOR_AUTHOR.name])
+      const fork = commits.find(c => !generator.has(c.commit.author.name))
+      if (!fork) return []
+      const [upFiles, forkFiles] = await Promise.all([
+        git.listFiles({ fs: tauriFsAdapter, dir: this.projectDir, ref: upstream }),
+        git.listFiles({ fs: tauriFsAdapter, dir: this.projectDir, ref: fork.oid }),
+      ])
+      return bootstrapGenerated(upFiles, forkFiles)
+    } catch {
+      return []
+    }
   }
 
   /**
@@ -319,6 +373,7 @@ export class LocalSyncManager {
       ours: sandbox,
       theirs: upstream,
       author: this.author,
+      message: mergeCommitMessage(this.projectSlug),
       abortOnConflict: false
     });
 
@@ -332,12 +387,31 @@ export class LocalSyncManager {
    * Confirms the sync, merging sandbox into local.
    */
   public async confirmSync() {
-    const { local, sandbox } = await this.getConfiguredBranches();
+    const { local, sandbox, upstream } = await this.getConfiguredBranches();
 
-    // Ensure all changes in the working tree are committed to sandbox before merging to local
-    try {
-      await this.commitAll("Apply manual diff resolution in sandbox");
-    } catch(e) {}
+    // o que mudou na revisão (em relação ao sandbox). Nada mudou = nenhum commit extra (antes saía um "manual diff" sem edição de ninguém)
+    const changed = await this.getChangedFiles()
+    // conflito que sobrou com as marcas <<<<<<< ======= >>>>>>>: não confirma (iria para o código do dev)
+    const pending: string[] = []
+    for (const f of changed) {
+      if (f.status === 'deleted') continue
+      try {
+        const text = (await tauriFsAdapter.promises.readFile(`${this.projectDir}/${f.filepath}`, 'utf8')) as string
+        if (hasConflictMarkers(text)) pending.push(f.filepath)
+      } catch { /* binário ou ilegível */ }
+    }
+    if (pending.length) throw new Error('Ainda há conflitos sem resolver (marcas <<<<<<< e >>>>>>>) em: ' + pending.slice(0, 5).join(', ') + (pending.length > 5 ? '...' : ''))
+
+    if (changed.length > 0) {
+      // a mesclagem parou num conflito (sem commit de mesclagem): este commit a completa, com os dois pais
+      const head = await git.resolveRef({ fs: tauriFsAdapter, dir: this.projectDir, ref: sandbox })
+      const theirs = await git.resolveRef({ fs: tauriFsAdapter, dir: this.projectDir, ref: upstream })
+      const merged = head === theirs || await git.isDescendent({ fs: tauriFsAdapter, dir: this.projectDir, oid: head, ancestor: theirs, depth: -1 })
+      await this.commitAll(
+        merged ? reviewCommitMessage(changed.map(c => c.filepath)) : mergeCommitMessage(this.projectSlug) + '\n\nConflitos resolvidos na revisão:\n' + changed.map(c => '- ' + c.filepath).join('\n'),
+        merged ? undefined : [head, theirs],
+      )
+    }
 
     // Checkout local with force: true to safely move HEAD and working tree to local 
     // without complaining about conflicts, since we just committed everything to sandbox.
@@ -530,7 +604,8 @@ export class LocalSyncManager {
     /**
      * Commits all changes in the working directory
      */
-    public async commitAll(message: string) {
+    /** `parent`: os pais do commit (dois quando completa uma mesclagem que parou em conflito). */
+    public async commitAll(message: string, parent?: string[]) {
       if (!isTauri()) return;
       
       // Get all files in the working directory
@@ -558,7 +633,8 @@ export class LocalSyncManager {
           fs: tauriFsAdapter,
           dir: this.projectDir,
           message,
-          author: this.author
+          author: this.author,
+          ...(parent ? { parent } : {}),
         });
       }
     }

@@ -139,6 +139,12 @@ Ficou para uma próxima rodada (mudam contrato ou exigem teste de tela): CRUD ge
 
 Ficou: `react/display-name` e ~1.000 avisos do ESLint (857 `any`, 163 variáveis sem uso) até a Fase 3 final; testes de CRUD contra banco real não foram gerados (precisariam de banco no CI de quem recebe o projeto).
 
+**Fase 5 — feita na IDE (05/12), sem teste numa sincronização de verdade.**
+- Arquivos que deixaram de ser gerados: o ramo `upstream` guarda a lista do que o gerador entregou (`.metabuilder-generated.json`); na sincronização seguinte, o que saiu da geração sai do upstream e a mesclagem decide: arquivo que o dev não editou sai também do ramo dele; editado vira conflito na revisão; arquivo criado pelo dev nunca entra na lista. Projeto antigo (sem lista): a lista é deduzida do histórico do upstream (o que ele tem e o ponto de onde saiu não tinha). Arquivo ignorado pelo Git (`.env.local`, `local.properties`) nunca entra na lista.
+- Commits no padrão: `chore(gerador): código gerado do projeto X` (autor "MetaBuilder <gerador@metabuilder.app>", nunca uma pessoa), `chore(sync): incorpora o código gerado...` na mesclagem e `fix(sync): ajustes feitos na revisão...` só quando o dev editou algo; acabou o "Apply manual diff resolution in sandbox" sem edição. Mesclagem que parou em conflito é completada com os dois pais. Confirmar com marcas `<<<<<<<`/`>>>>>>>` sobrando é recusado.
+- `mvnw` e `*.sh` entram no Git com o bit de execução (100755) mesmo no Windows.
+- Testes: `syncPlan` (regras) e `syncGitBehavior` (isomorphic-git de verdade numa pasta temporária: sai quando não editado, conflito quando editado, arquivo do dev intacto, mvnw 100755).
+
 ## Pendências para a rodada final (depois da Fase 6)
 
 Juntadas das fases acima. Cada uma precisa de decisão do dono ou de teste que hoje não existe.
@@ -163,7 +169,7 @@ Juntadas das fases acima. Cada uma precisa de decisão do dono ou de teste que h
 13. `@Version` (precisa de coluna nova no banco do cliente).
 14. JSON do Oracle igual ao do PG (muda o contrato da API e o frontend).
 15. Quebrar o `DetailRelationSection` (~3.200 linhas): só com teste de tela.
-16. Sincronização da IDE não apaga arquivos que deixaram de ser gerados (as cópias antigas de ações ficam na pasta) → Fase 5.
+16. Fase 5 na IDE: provar numa sincronização de verdade (projeto antigo com as cópias de ações; arquivo editado pelo dev; mvnw executável no Linux; histórico com as mensagens novas).
 17. `package-lock.json` real: gerar exige `npm install` (o gerador não roda); versões ainda com `^`.
 18. ~1.000 avisos do ESLint no código gerado (`any`, variáveis sem uso) e `react/display-name` no `DetailRelationSection`.
 19. Testes gerados com banco de verdade (CRUD) — só valem com um banco no CI de quem recebe.

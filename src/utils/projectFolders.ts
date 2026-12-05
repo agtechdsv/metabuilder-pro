@@ -48,7 +48,7 @@ export function stackOfEntries(names: string[]): PilhaDaPasta {
   const n = new Set(names.map(x => x.toLowerCase()))
   if (n.has('backend') && (n.has('frontend') || n.has('pom.xml'))) return 'java'
   if (n.has('package.json')) return 'node'
-  const trabalho = ['.git', '.gitignore', '.metabuilder', '.trash']
+  const trabalho = ['.git', '.gitignore', '.metabuilder', '.metabuilder-generated.json', '.trash']
   if ([...n].every(x => trabalho.includes(x))) return 'vazia'
   return 'desconhecida'
 }
