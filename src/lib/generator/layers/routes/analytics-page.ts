@@ -1020,7 +1020,7 @@ ${tdCells}
                               recordName={String(item['${primaryKey}'] ?? '')}
                               onDelete={async () => {
                                 'use server'
-                                await delete${mn}(item['${primaryKey}'])
+                                return await delete${mn}(item['${primaryKey}'])
                               }}
                             />
                           </div>

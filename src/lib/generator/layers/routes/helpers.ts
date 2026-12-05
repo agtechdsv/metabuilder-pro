@@ -354,15 +354,16 @@ function renderFormFieldBase(
 
   // o tipo escolhido no Studio manda (date = só data; datetime/datetime-local = data e hora); sem ele vale o tipo da coluna e o nome
   const explicitDateTime = compType === 'datetime' || compType === 'datetime-local'
-  const isDate = !explicitDateTime && (
+  // coluna com hora (timestamp/timestamptz) nunca vira campo só de data pelo NOME (data_pedido...): salvar apagaria a hora
+  const isTimestampCol = dt === 'timestamp' || dt === 'timestamptz' || dt === 'datetime'
+  const isDate = !explicitDateTime && (compType === 'date' || (!isTimestampCol && (
     dt === 'date' ||
-    compType === 'date' ||
     col.toLowerCase().includes('data') ||
     col.toLowerCase().includes('date') ||
     col.toLowerCase().includes('criado') ||
     col.toLowerCase().includes('created') ||
     col.toLowerCase().includes('atualizado') ||
-    col.toLowerCase().includes('updated'))
+    col.toLowerCase().includes('updated'))))
 
   if (isDate) {
     return `

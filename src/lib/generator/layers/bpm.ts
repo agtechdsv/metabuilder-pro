@@ -398,7 +398,7 @@ function bpmRuntimeSource(bpm: BpmExport, approvalAuth: Record<string, any> | nu
 // Os fluxos são um RETRATO (lib/bpm/workflows.json): o app só muda quando o projeto é exportado/sincronizado de novo.
 import * as nodemailer from 'nodemailer'
 import * as cron from 'node-cron'
-import { query } from '@/app/actions/db'
+import { query, afterCommit } from '@/app/actions/db'
 import { BpmCore } from './core'
 import { wrapEmailInTemplate } from './emailTemplates'
 import data from './workflows.json'
@@ -595,8 +595,9 @@ export function bpmAfter(table: string, type: 'INSERT' | 'UPDATE' | 'DELETE', ro
 ${approvals
   ? `  // quem agiu (a sessão) é lido já, na própria requisição; o fluxo roda depois, sem atrasar a gravação
   const actor = approvalActor().catch(() => null)
-  actor.then(a => getBpm().processEvent(table, type, row, oldRow, a)).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message))`
-  : "  getBpm().processEvent(table, type, row, oldRow).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message))"}
+  // dentro do documento (mestre + itens numa transação) o fluxo só dispara depois do commit; se desfizer, não dispara
+  afterCommit(() => { actor.then(a => getBpm().processEvent(table, type, row, oldRow, a)).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message)) })`
+  : "  // dentro do documento (mestre + itens numa transação) o fluxo só dispara depois do commit; se desfizer, não dispara\n  afterCommit(() => { getBpm().processEvent(table, type, row, oldRow).catch((e: any) => console.error('[BPM] Erro ao processar ' + type + ':', e?.message)) })"}
 }${approvals ? `
 
 /** O documento (mestre + itens) ficou retido: guarda as operações inteiras na tarefa, para a aprovação gravar o conjunto. */

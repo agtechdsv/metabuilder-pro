@@ -181,7 +181,7 @@ interface DeleteButtonProps {
   recordName?: string
   iconOnly?: boolean
   className?: string
-  onDelete: (id?: string) => Promise<void> | void
+  onDelete: (id?: string) => Promise<unknown> | void
 }
 
 export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: DeleteButtonProps) {
@@ -204,8 +204,8 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
     startTransition(async () => {
       try {
         const res: any = await onDelete(id)
-        if (res && res.success === false) {
-          setErrorMsg(res.error || 'Não foi possível excluir o registro.')
+        if (res && (res.success === false || res.__bpmError)) {
+          setErrorMsg(res.error || res.__bpmError || 'Não foi possível excluir o registro.')
           return
         }
         handleClose()

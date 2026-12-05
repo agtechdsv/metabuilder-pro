@@ -236,7 +236,7 @@ const LOCK_IMPORT = "import { ApprovalLockBanner } from '@/components/ApprovalLo
 const IS_VIEW_LINE = "  const isView = (searchParams?.get('mode') === 'view') || initialMode === 'view'\n"
 const FORM_LINE = '            <DetailMasterForm id={id} '
 const ACTIONS_ROW = '                  <div className="flex items-center justify-end gap-1.5">\n                    <Link href={'
-const PAGINATED_LINE = '  const paginatedData = filteredData.slice((page - 1) * limit, page * limit)\n'
+const PAGINATED_LINE = '  const paginatedData = serverSide ? filteredData : filteredData.slice((page - 1) * limit, page * limit)\n'
 
 /** Tabela (minúscula) da tela cujo caminho gerado traz o slug (a rota mais específica). */
 function tableOfScreen(ast: AppAST, path: string): string {

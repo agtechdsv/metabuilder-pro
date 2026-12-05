@@ -144,7 +144,7 @@ describe('aprovação no app exportado: o código gerado funcionando (banco e se
     })
     const { files } = await buildProjectSource(world, { projectId: 'p1', dbStack: 'postgres', dbConnectionString: 'postgresql://u:p@h:5432/d' } as any)
     const req = loadApp(files, {
-      '@/app/actions/db': { query: async (sql: string, params: any[]) => ({ rows: await db.query(sql, params) }) },
+      '@/app/actions/db': { query: async (sql: string, params: any[]) => ({ rows: await db.query(sql, params) }), afterCommit: (fn: () => void) => fn() },
       '@/lib/session-server': { getSessionUser: async () => session },
       '@/lib/table-guard': { requireActionUser: async () => { if (!session) throw new Error('Sessão expirada. Entre novamente.') } },
       nodemailer: { createTransport: () => ({ sendMail: async (m: any) => { mails.push(m) } }) },

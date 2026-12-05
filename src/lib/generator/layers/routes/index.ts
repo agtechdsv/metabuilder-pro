@@ -53,7 +53,7 @@ export function generateRoutes(ast: AppAST, files: Map<string, string>) {
 
     if (route.logicType === 'pesquisa_cadastro' || route.logicType === 'personalizado') {
       // Listagem
-      files.set(`${routeDir}/page.tsx`, generateListPage(route, ast.targetLanguage))
+      files.set(`${routeDir}/page.tsx`, generateListPage(route, ast.targetLanguage, { serverPaging: !ast.restBackend && ast.backendStack !== 'java-spring' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle') }))
       // Mestre-Detalhe + Edição (formulário + abas de relacionamento)
       files.set(`${routeDir}/[id]/page.tsx`, generateDetailPage(route, ast.targetLanguage))
       files.set(`${routeDir}/[id]/DetailTabsClient.tsx`, generateDetailTabsClient(route, ast.targetLanguage))

@@ -10,7 +10,11 @@ import { fieldSearchTrigger, normalizeSearchMode } from '../../../filterSearchMo
 // Listagem (pesquisa_cadastro — page.tsx)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function generateListPage(route: RouteNode, targetLang?: string): string {
+/**
+ * `serverPaging` (app Node com PostgreSQL ou Oracle): a tela pede ao banco só a página, já filtrada e ordenada, com o total.
+ * Volta a ler a lista inteira só quando o filtro ou a ordenação é por coluna de outra tabela (tabela.coluna), que o banco não resolve aqui.
+ */
+export function generateListPage(route: RouteNode, targetLang?: string, opts: { serverPaging?: boolean } = {}): string {
   const dict = getGeneratorDictionary(targetLang)
   const mn = route.modelName
   const mnLower = mn.toLowerCase()
@@ -47,9 +51,27 @@ export function generateListPage(route: RouteNode, targetLang?: string): string 
   ).join('\n')
 
   const hasLookups = lookupModels.size > 0
+  // filtros da barra que são colunas de outra tabela (tabela.coluna): com eles ativos a lista é filtrada no servidor do app, não no banco
+  const dottedFilterCols = (route.filterFields || []).filter(f => f.dbColumn.includes('.')).map(f => f.dbColumn.replace('.', '_'))
+  const plainFilterCols = (route.filterFields || []).filter(f => !f.dbColumn.includes('.')).map(f => f.dbColumn)
+  const listCall = opts.serverPaging
+    ? `(serverSide ? get${mn}Page({ filters: pageFilters, sortBy, sortOrder, page, limit }) : get${mn}List({ filters: params }))`
+    : `get${mn}List({ filters: params })`
+  const pagingPrelude = opts.serverPaging
+    ? `  // a página vem pronta do banco (filtro, ordenação e total); só filtro/ordem por coluna de outra tabela lê a lista inteira
+  const dottedActive = ${JSON.stringify(dottedFilterCols)}.some((c: string) => params?.[c + '_filter'] || params?.[c])
+  const serverSide = !(sortBy && sortBy.includes('.')) && !dottedActive
+  // os filtros da barra procuram parte do texto (como antes, na memória): viram coluna_filter
+  const pageFilters: Record<string, any> = { ...params }
+  for (const c of ${JSON.stringify(plainFilterCols)} as string[]) {
+    const v = params?.[c + '_filter'] || params?.[c]
+    if (v) { delete pageFilters[c]; pageFilters[c + '_filter'] = v }
+  }
+`
+    : `  const serverSide = false\n`
   const fetchDataCode = hasLookups
-    ? `  const [rawData, ${Array.from(lookupModels.keys()).map(t => `${t}LookupList`).join(', ')}] : any[] = await Promise.all([\n    get${mn}List({ filters: params }),\n    ${Array.from(lookupModels.values()).map(m => `get${m}List().catch((): any => [])`).join(',\n    ')}\n  ])`
-    : `  const rawData = await get${mn}List({ filters: params })`
+    ? pagingPrelude + `  const [rawResult, ${Array.from(lookupModels.keys()).map(t => `${t}LookupList`).join(', ')}] : any[] = await Promise.all([\n    ${listCall},\n    ${Array.from(lookupModels.values()).map(m => `get${m}List().catch((): any => [])`).join(',\n    ')}\n  ])`
+    : pagingPrelude + `  const rawResult: any = await ${listCall}`
 
   const buildOptionsCode: string[] = []
   const registeredOptionKeys = new Set<string>()
@@ -265,7 +287,7 @@ ${helpIconJsx(visibleHelp(f.config?.label)) ? helpIconJsx(visibleHelp(f.config?.
   return `${exportImportLine(route)}import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import Link from 'next/link'
-import { get${mn}List } from '@/app/actions/${mnLower}'
+import { get${mn}List${opts.serverPaging ? `, get${mn}Page` : ''} } from '@/app/actions/${mnLower}'
 import { delete${mn} } from '@/app/actions/${mnLower}'
 ${lookupImports ? `${lookupImports}\n` : ''}import { Plus, Pencil, ChevronLeft, ChevronRight, Receipt, ArrowUpDown, ArrowUp, ArrowDown, Search, RefreshCcw, Download, Loader2 } from 'lucide-react'
 import { DynamicIcon } from '@/app/components/DynamicIcon'
@@ -309,15 +331,17 @@ async function ${mn}TableContent({
 
 ${fetchDataCode}
 
-  // Normaliza resposta: suporta array direto (Node.js) e Page object (Spring Boot / REST APIs paginadas)
+  // Normaliza resposta: página do banco ({ rows, total }), array direto (Node.js) e Page object (Spring Boot / REST APIs paginadas)
+  const rawData: any = serverSide && rawResult && !Array.isArray(rawResult) && Array.isArray(rawResult.rows) ? rawResult.rows : rawResult
+  const serverTotal: number = serverSide && rawResult && typeof rawResult.total === 'number' ? rawResult.total : 0
   const dataArray: any[] = Array.isArray(rawData) ? rawData : ((rawData as any)?.content ?? [])
 
   const relationalOptions: Record<string, Array<{ value: string; label: string }>> = {
 ${[...new Map(buildOptionsCode.map(l => [(/^\s*'([^']+)'/.exec(l) || [])[1] || l, l])).values()].join('\n')}
   }
 
-  // Filtros dinâmicos da URL
-  const filteredData = (dataArray).filter((item: any) => {
+  // Filtros dinâmicos da URL (a página do banco já vem filtrada)
+  const filteredData = serverSide ? dataArray : (dataArray).filter((item: any) => {
 ${filterFields.map(f => {
   const col = f.dbColumn.replace('.', '_')
   const rawCol = f.dbColumn
@@ -331,8 +355,8 @@ ${filterFields.map(f => {
     return true
   })
 
-  // Ordenação de colunas
-  if (sortBy) {
+  // Ordenação de colunas (a página do banco já vem ordenada)
+  if (sortBy && !serverSide) {
     filteredData.sort((a: any, b: any) => {
       const rawCol = sortBy.replace('.', '_')
       const camelCol = toCamel(sortBy)
@@ -347,9 +371,9 @@ ${filterFields.map(f => {
     })
   }
 
-  const totalRows = filteredData.length
+  const totalRows = serverSide ? serverTotal : filteredData.length
   const totalPages = Math.ceil(totalRows / limit) || 1
-  const paginatedData = filteredData.slice((page - 1) * limit, page * limit)
+  const paginatedData = serverSide ? filteredData : filteredData.slice((page - 1) * limit, page * limit)
 
   // Helper para construir querystring preservando filtros e ordenação
   const makeQuery = (newParams: Record<string, string | number | undefined>) => {
@@ -399,7 +423,7 @@ ${tdCells}
                     </Link>
                     <DeleteButton
                       recordName={String(item[${JSON.stringify(route.gridFields.find(f => !f.isPrimaryKey && !f.hidden)?.dbColumn || route.primaryKey)}] || itemId)}
-                      onDelete={async () => { 'use server'; await delete${mn}(itemId) }}
+                      onDelete={async () => { 'use server'; return await delete${mn}(itemId) }}
                     />
 ${rowButtonsHtml}
                   </div>

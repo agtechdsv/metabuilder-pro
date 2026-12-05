@@ -535,13 +535,24 @@ __ACTOR_BODY__
     /** "Ao criar/editar/excluir": depois de gravar, sem atrasar nem derrubar a gravação. */
     public void after(String table, String type, Map<String, Object> row, Map<String, Object> oldRow) {
         BpmEngine.Actor a = actor(); // lido já, na própria requisição; o fluxo roda depois
-        executor.execute(() -> {
+        Runnable run = () -> executor.execute(() -> {
             try {
                 engine.processEvent(table, type, row, oldRow, a);
             } catch (Exception e) {
                 log.error("[BPM] Erro ao processar {}: {}", type, e.getMessage());
             }
         });
+        // dentro de uma transação (o documento grava mestre + itens de uma vez): o fluxo só dispara DEPOIS do commit,
+        // e não dispara se a transação for desfeita (nada de e-mail ou automação sobre um registro que não ficou gravado)
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() { run.run(); }
+                    });
+        } else {
+            run.run();
+        }
     }
 
     /** O registro como está no banco agora (com o que o banco preencheu); sem achar, vale o `fallback`. */

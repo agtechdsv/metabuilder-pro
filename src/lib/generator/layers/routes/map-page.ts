@@ -406,8 +406,15 @@ ${modalStateVars}
 
   const handleDelete = async (row: any) => {
     const recordId = String(row.${pk} || row.id)
+    const before = dataList
     setDataList(prev => prev.filter(item => String(item.${pk} || item.id) !== recordId))
-    await delete${mn}(recordId)
+    // a exclusão que falha (acesso, vínculo, automação) volta o registro para a tela e avisa: nunca aparece como sucesso
+    const delRes: any = await delete${mn}(recordId).catch((e: any) => ({ success: false, error: e?.message }))
+    if (delRes && (delRes.success === false || delRes.__bpmError)) {
+      setDataList(before)
+      window.alert(delRes.error || delRes.__bpmError || 'Não foi possível excluir o registro.')
+      return
+    }
     router.refresh()
   }
 

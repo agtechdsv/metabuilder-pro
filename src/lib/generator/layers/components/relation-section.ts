@@ -1754,7 +1754,9 @@ export function DetailRelationSection({
       if (String(deletingItem.id).startsWith('temp-')) {
         setLocalItems(localItems.filter(i => i.id !== deletingItem.id))
       } else {
-        await deleteAction(deletingItem.id || deletingItem.codigo)
+        const delRes: any = await deleteAction(deletingItem.id || deletingItem.codigo)
+        // exclusão recusada (acesso, vínculo, automação): vira erro, nunca "excluído"
+        if (delRes && (delRes.success === false || delRes.__bpmError)) throw new Error(delRes.error || delRes.__bpmError || 'Não foi possível excluir.')
         setLocalItems(localItems.filter(i => (i.id || i.codigo) !== (deletingItem.id || deletingItem.codigo)))
       }
       setToastType('success')
@@ -1926,7 +1928,8 @@ export function DetailRelationSection({
       )
 
       if (isParentPersisted && deleteSubAction && deletingSubItem.subItem.id && !String(deletingSubItem.subItem.id).startsWith('temp-')) {
-        await deleteSubAction(deletingSubItem.subItem.id)
+        const delSubRes: any = await deleteSubAction(deletingSubItem.subItem.id)
+        if (delSubRes && (delSubRes.success === false || delSubRes.__bpmError)) throw new Error(delSubRes.error || delSubRes.__bpmError || 'Não foi possível excluir.')
       }
 
       setLocalItems(prev => prev.map((it, itIdx) => {

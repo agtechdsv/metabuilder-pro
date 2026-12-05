@@ -95,6 +95,8 @@ describe('campo Autocomplete (busca dinâmica) do Studio no app gerado', () => {
     const java = (await buildProjectSource(world(), { ...opts, backendStack: 'java-spring', jwtEnabled: true } as any)).files
     expect(java.get('frontend/app/actions/autocomplete.ts')).toContain("source.list({ page: 1, limit: lim, filters: { [col]: q } })")
     const oracle = (await buildProjectSource(world(), { ...opts, dbStack: 'oracle', dbConnectionString: 'oracle://u:p@h:1521/S' } as any)).files
-    expect(oracle.get('app/actions/autocomplete.ts')).toContain('source.list({ limit: 5000 })')
+    // Oracle também filtra no banco (coluna_filter com LIKE): nunca lê 5000 linhas por tecla
+    expect(oracle.get('app/actions/autocomplete.ts')).toContain("source.list({ limit: lim, filters: { [col + '_filter']: q } })")
+    expect(oracle.get('app/actions/clientes.ts')).toContain('UPPER(TO_CHAR(')
   })
 })

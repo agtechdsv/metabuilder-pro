@@ -80,7 +80,7 @@ const ACTION = (ast: AppAST) => {
   })
   const lower = (m: { name: string }) => m.name.toLowerCase()
   const java = ast.backendStack === 'java-spring'
-  const serverFilter = !java && (ast.dbStack === 'postgres' || ast.dbStack === 'supabase')
+  const serverFilter = !java && (ast.dbStack === 'postgres' || ast.dbStack === 'supabase' || ast.dbStack === 'oracle')
   return `'use server'
 // ARQUIVO GERADO pelo MetaBuilder — busca dos campos Autocomplete: devolve só os resultados da pesquisa, nunca a tabela inteira.
 ${models.map(m => `import { get${m.name}List, get${m.name}ByField } from '@/app/actions/${lower(m)}'`).join('\n')}

@@ -243,7 +243,23 @@ const pool = new Pool({
 })
 
 // Transação do documento (mestre + itens + subitens): dentro de runInTransaction toda consulta do mesmo fluxo usa a MESMA conexão
-const txStore = new AsyncLocalStorage<{ client: PoolClient; active: boolean }>()
+const txStore = new AsyncLocalStorage<{ client: PoolClient; active: boolean; after: Array<() => void> }>()
+
+/**
+ * Roda fn DEPOIS do commit da transação em curso (as automações "Depois de..." do documento); se a transação for desfeita, não roda.
+ * Fora de transação, roda já.
+ */
+export function afterCommit(fn: () => void): void {
+  const tx = txStore.getStore()
+  if (tx && tx.active) tx.after.push(fn)
+  else fn()
+}
+
+function runAfter(list: Array<() => void>) {
+  for (const fn of list) {
+    try { fn() } catch (e: any) { console.error('[afterCommit]', e?.message) }
+  }
+}
 
 export async function query(text: string, params?: any[]) {
   const start = Date.now()
@@ -273,11 +289,13 @@ export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
   const current = txStore.getStore()
   if (current && current.active) return fn()
   const client = await pool.connect()
-  const store = { client, active: true }
+  const store = { client, active: true, after: [] as Array<() => void> }
   try {
     await client.query('BEGIN')
     const result = await txStore.run(store, fn)
     await client.query('COMMIT')
+    store.active = false
+    runAfter(store.after)
     return result
   } catch (err) {
     try { await client.query('ROLLBACK') } catch { /* a conexão já caiu */ }
@@ -295,30 +313,30 @@ function generateOracleClient() {
   return `import oracledb from 'oracledb'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-// Fix de compatibilidade para Node.js 22/24:
-// O Node 24 otimiza streams/sockets chamando ArrayBuffer.prototype.transfer(), que lança
-// TypeError se o buffer for uma fatia do pool interno de memória (Buffer.poolSize / slab).
-if (typeof ArrayBuffer !== 'undefined' && typeof (ArrayBuffer.prototype as any).transfer === 'function') {
+// Compatibilidade do driver Oracle (modo Thin) com o Node 24: ao reaproveitar buffers de socket ele pode chamar
+// ArrayBuffer.prototype.transfer() num buffer do pool interno e receber "ArrayBuffer is not detachable".
+// Só no Node 24 ou mais novo (a imagem Docker do app usa o 22, onde nada disto é aplicado), uma vez por processo,
+// e SÓ esse erro é tolerado: qualquer outra exceção não tratada encerra o processo, como o Node faz por padrão.
+const g = globalThis as any
+const nodeMajor = Number(String(process.versions?.node || '0').split('.')[0])
+if (nodeMajor >= 24 && !g.__mbOracleNode24Fix && typeof (ArrayBuffer.prototype as any).transfer === 'function') {
+  g.__mbOracleNode24Fix = true
   const originalTransfer = (ArrayBuffer.prototype as any).transfer;
   (ArrayBuffer.prototype as any).transfer = function (newByteLength?: number) {
     try {
       return originalTransfer.call(this, newByteLength);
-    } catch {
+    } catch (e: any) {
+      if (!String(e?.message || e).includes('not detachable')) throw e
       const len = newByteLength !== undefined ? newByteLength : this.byteLength;
       const copy = new ArrayBuffer(len);
       new Uint8Array(copy).set(new Uint8Array(this, 0, Math.min(this.byteLength, len)));
       return copy;
     }
   };
-}
-
-if (typeof process !== 'undefined' && process.on) {
   process.on('uncaughtException', (err: any) => {
-    if (err && (err.message?.includes('ArrayBuffer is not detachable') || String(err).includes('ArrayBuffer is not detachable'))) {
-      // Ignora erro benigno de detach de socket buffers concorrentes no Node 24
-      return;
-    }
-    console.error('Uncaught Exception:', err);
+    if (String(err?.message || err).includes('ArrayBuffer is not detachable')) return
+    console.error('Uncaught Exception:', err)
+    process.exit(1)
   });
 }
 
@@ -440,7 +458,23 @@ async function getPool(): Promise<oracledb.Pool> {
 }
 
 // Transação do documento (mestre + itens + subitens): dentro de runInTransaction toda consulta do mesmo fluxo usa a MESMA conexão, sem autoCommit
-const txStore = new AsyncLocalStorage<{ connection: oracledb.Connection; active: boolean }>()
+const txStore = new AsyncLocalStorage<{ connection: oracledb.Connection; active: boolean; after: Array<() => void> }>()
+
+/**
+ * Roda fn DEPOIS do commit da transação em curso (as automações "Depois de..." do documento); se a transação for desfeita, não roda.
+ * Fora de transação, roda já.
+ */
+export function afterCommit(fn: () => void): void {
+  const tx = txStore.getStore()
+  if (tx && tx.active) tx.after.push(fn)
+  else fn()
+}
+
+function runAfter(list: Array<() => void>) {
+  for (const fn of list) {
+    try { fn() } catch (e: any) { console.error('[afterCommit]', e?.message) }
+  }
+}
 
 /** Executa fn numa transação (COMMIT no fim; qualquer erro desfaz tudo). Dentro de outra transação, apenas continua nela. */
 export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
@@ -448,10 +482,12 @@ export async function runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
   if (current && current.active) return fn()
   const pool = await getPool()
   const connection = await pool.getConnection()
-  const store = { connection, active: true }
+  const store = { connection, active: true, after: [] as Array<() => void> }
   try {
     const result = await txStore.run(store, fn)
     await connection.commit()
+    store.active = false
+    runAfter(store.after)
     return result
   } catch (err) {
     try { await connection.rollback() } catch { /* a conexão já caiu */ }
@@ -502,9 +538,10 @@ export async function query(text: string, params: any = {}) {
         if (Buffer.isBuffer(v)) {
           val = v.toString('utf-8')
         }
+        // a chave como o Oracle devolve (MAIÚSCULA) e em minúsculas (as telas leem item.id); só duas grafias por coluna
         normalized[k] = val
-        normalized[k.toLowerCase()] = val
-        normalized[k.toUpperCase()] = val
+        const lower = k.toLowerCase()
+        if (lower !== k) normalized[lower] = val
       }
       return normalized
     })
@@ -825,25 +862,22 @@ ${hasSecrets ? "    if (secretColumns.has(k) && (v === '' || v === null || v ===
       clean[k] = null
     } else if (typeof v === 'string') {
       const trimmed = v.trim()
-      const colType = (columnTypes[k] || '').toLowerCase()
-      const isInteger = colType === 'integer' || colType === 'int' || colType === 'int4' || colType === 'int8' || colType === 'bigint' || colType === 'smallint'
-      const isNumeric = isInteger || colType === 'number' || colType === 'numeric' || colType === 'decimal' || colType === 'float' || colType === 'real' || colType === 'double precision'${isOracle ? `\n      const isDate = colType.includes('date') || colType.includes('time') || /(_at|_em|data|date|criado|created|atualizado|updated)$/i.test(k)\n      const isText = colType.includes('char') || colType.includes('text') || colType.includes('string')` : ''}
+      // tipo da coluna sem tamanho/precisão (numeric(10,2) -> numeric): só coluna numérica vira número; texto fica texto ("1.000", "3,5" num varchar)
+      const colType = (columnTypes[k] || '').toLowerCase().replace(/\\(.*\\)/, '').trim()
+      const isInteger = colType === 'integer' || colType === 'int' || colType === 'int2' || colType === 'int4' || colType === 'int8' || colType === 'bigint' || colType === 'smallint' || colType === 'serial' || colType === 'bigserial'
+      const isNumeric = isInteger || colType === 'number' || colType === 'numeric' || colType === 'decimal' || colType === 'float' || colType === 'float4' || colType === 'float8' || colType === 'real' || colType === 'double' || colType === 'double precision' || colType === 'money'${isOracle ? `\n      const isDate = colType.includes('date') || colType.includes('time') || /(_at|_em|data|date|criado|created|atualizado|updated)$/i.test(k)\n      const isText = colType.includes('char') || colType.includes('text') || colType.includes('string')` : ''}
 
       if (isInteger) {
         // Inteiro: remove pontos de milhar, trata vírgulas caso tenha sido digitado decimal
         const cleanInt = trimmed.replace(/\\./g, '').replace(/,/g, '.')
         const parsed = parseInt(cleanInt, 10)
         clean[k] = isNaN(parsed) ? null : parsed
-      } else if (isNumeric || trimmed.includes(',')) {
-        // Numérico/decimal ou valor monetário formatado pt-BR
+      } else if (isNumeric) {
+        // Numérico/decimal: "1.234,56" (pt-BR), "1.000" (milhar) e "3.5"
         const cleanNum = trimmed.includes(',')
           ? trimmed.replace(/\\./g, '').replace(',', '.')
-          : trimmed
+          : (/^-?\\d{1,3}(\\.\\d{3})+$/.test(trimmed) ? trimmed.replace(/\\./g, '') : trimmed)
         const parsed = Number(cleanNum)
-        clean[k] = isNaN(parsed) ? trimmed : parsed
-      } else if (/^\\d{1,3}(\\.\\d{3})+$/.test(trimmed)) {
-        // Valor numérico inteiro formatado com pontos de milhar (ex: "1.000", "1.000.000")
-        const parsed = Number(trimmed.replace(/\\./g, ''))
         clean[k] = isNaN(parsed) ? trimmed : parsed
       ${dateBlock}} else {
         clean[k] = trimmed
@@ -1035,7 +1069,7 @@ function findRelationPath(startTable: string, targetTable: string): Array<{ tabl
   return null
 }
 
-export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
+export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any>; sortBy?: string; sortOrder?: string; offset?: number; withTotal?: boolean }) {
   const conditions: string[] = []
   const params: any[] = []
   if (opts?.dateField && opts.startDate) {
@@ -1090,8 +1124,23 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
   const where = conditions.length > 0 ? \` WHERE \${conditions.join(' AND ')}\` : ''
   const lim = safeLimit(opts?.limit)
   const limitClause = lim ? \` LIMIT \${lim}\` : ''
-  const res = await query(await secureSelect(\`SELECT ${selCols} FROM ${tableRef}\${where} ORDER BY \"${pk}\" DESC\${limitClause}\`), params)
+  const off = Number.isInteger(Number(opts?.offset)) && Number(opts?.offset) > 0 ? Math.min(Number(opts?.offset), 10000000) : 0
+  const offsetClause = off ? \` OFFSET \${off}\` : ''
+  // ordenação pedida pela tela (só coluna da tabela) ou a padrão: mais recentes primeiro (coluna de criação, senão a chave)
+  const sortCol = opts?.sortBy && allowedColumns.has(opts.sortBy) ? opts.sortBy : null
+  const orderBy = sortCol ? \`"\${sortCol}" \${opts?.sortOrder === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, "${pk}"\` : '${defaultOrderSql(model, '"')}'
+  const totalCol = opts?.withTotal ? ', COUNT(*) OVER() AS "__mb_total"' : ''
+  const res = await query(await secureSelect(\`SELECT ${selCols}\${totalCol} FROM ${tableRef}\${where} ORDER BY \${orderBy}\${limitClause}\${offsetClause}\`), params)
   return res.rows
+}
+
+/** Uma página da lista, ordenada e filtrada no banco, com o total de linhas (a tela não carrega a tabela inteira). */
+export async function get${model.name}Page(opts: { filters?: Record<string, any>; sortBy?: string; sortOrder?: string; page?: number; limit?: number }) {
+  const limit = Math.min(Math.max(Number(opts?.limit) || 25, 1), 500)
+  const page = Math.max(Number(opts?.page) || 1, 1)
+  const rows: any[] = await get${model.name}List({ filters: opts?.filters, sortBy: opts?.sortBy, sortOrder: opts?.sortOrder, limit, offset: (page - 1) * limit, withTotal: true })
+  const total = rows.length > 0 ? Number(rows[0].__mb_total) || 0 : 0
+  return { rows: rows.map(({ __mb_total, ...r }: any) => r), total }
 }
 
 export async function get${model.name}ById(id: string) {
@@ -1187,7 +1236,7 @@ import { secureSelect, secureWrite, secureCustom } from './access'
 
 ${generateParsePayloadCode(model, 'oracle', secretCols)}
 
-export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any> }) {
+export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any>; sortBy?: string; sortOrder?: string; offset?: number; withTotal?: boolean }) {
   const conditions: string[] = []
   const params: Record<string, any> = {}
   if (opts?.dateField && opts.startDate) {
@@ -1209,6 +1258,14 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
       if (rawVal === undefined || rawVal === null || rawVal === '') continue
       const key = rawKey.trim()
       if (ignoredKeys.has(key.toLowerCase())) continue
+      // coluna_filter: parte do texto, sem diferenciar maiúsculas (a busca do Autocomplete filtra no banco, não lê a tabela inteira)
+      const likeCol = key.toLowerCase().endsWith('_filter') ? allowedMap.get(key.toLowerCase().slice(0, -7)) : undefined
+      if (likeCol) {
+        pIdx++
+        params['f_' + pIdx] = '%' + String(rawVal) + '%'
+        conditions.push(\`UPPER(TO_CHAR("\${likeCol}")) LIKE UPPER(:f_\${pIdx})\`)
+        continue
+      }
       const matchedCol = allowedMap.get(key.toLowerCase())
       if (matchedCol) {
         pIdx++
@@ -1219,9 +1276,23 @@ export async function get${model.name}List(opts?: { dateField?: string; startDat
   }
   const where = conditions.length > 0 ? \` WHERE \${conditions.join(' AND ')}\` : ''
   const lim = safeLimit(opts?.limit)
-  const fetchFirst = lim ? \` FETCH FIRST \${lim} ROWS ONLY\` : ''
-  const rows = await query(await secureSelect(\`SELECT ${allColumns} FROM \"${model.dbTable}\"\${where} ORDER BY \"${pk}\" DESC\${fetchFirst}\`), params)
+  const off = Number.isInteger(Number(opts?.offset)) && Number(opts?.offset) > 0 ? Math.min(Number(opts?.offset), 10000000) : 0
+  const fetchFirst = (off ? \` OFFSET \${off} ROWS\` : '') + (lim ? \` FETCH \${off ? 'NEXT' : 'FIRST'} \${lim} ROWS ONLY\` : '')
+  // ordenação pedida pela tela (só coluna da tabela) ou a padrão: mais recentes primeiro (coluna de criação, senão a chave)
+  const sortCol = opts?.sortBy ? (${allowedColsCode} as string[]).find(c => c.toLowerCase() === String(opts.sortBy).toLowerCase()) : undefined
+  const orderBy = sortCol ? \`"\${sortCol}" \${opts?.sortOrder === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, "${pk}"\` : '${defaultOrderSql(model, '"')}'
+  const totalCol = opts?.withTotal ? ', COUNT(*) OVER () AS "__mb_total"' : ''
+  const rows = await query(await secureSelect(\`SELECT ${allColumns}\${totalCol} FROM \"${model.dbTable}\"\${where} ORDER BY \${orderBy}\${fetchFirst}\`), params)
   return rows
+}
+
+/** Uma página da lista, ordenada e filtrada no banco, com o total de linhas (a tela não carrega a tabela inteira). */
+export async function get${model.name}Page(opts: { filters?: Record<string, any>; sortBy?: string; sortOrder?: string; page?: number; limit?: number }) {
+  const limit = Math.min(Math.max(Number(opts?.limit) || 25, 1), 500)
+  const page = Math.max(Number(opts?.page) || 1, 1)
+  const rows: any[] = await get${model.name}List({ filters: opts?.filters, sortBy: opts?.sortBy, sortOrder: opts?.sortOrder, limit, offset: (page - 1) * limit, withTotal: true })
+  const total = rows.length > 0 ? Number(rows[0].__mb_total ?? rows[0].__MB_TOTAL) || 0 : 0
+  return { rows: rows.map(({ __mb_total, __MB_TOTAL, ...r }: any) => r), total }
 }
 
 export async function get${model.name}ById(id: string) {
@@ -1553,4 +1624,15 @@ export function ensureImportedActions(files: Map<string, string>, prefix: string
     const p = prefix + 'app/actions/' + name + '.ts'
     if (!files.has(p)) files.set(p, missingActionStub(name))
   }
+}
+
+/**
+ * Ordem padrão das listas: os registros mais recentes primeiro pela coluna de criação (criado_em, created_at...);
+ * sem ela, pela chave. Chave UUID sozinha não tem ordem útil, por isso a coluna de criação vem antes.
+ */
+export function defaultOrderSql(model: ModelNode, q: string): string {
+  const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
+  const names = ['criado_em', 'created_at', 'data_criacao', 'dt_criacao', 'data_cadastro', 'createdat', 'inserted_at']
+  const created = model.fields.find(f => !f.dbColumn.includes('.') && names.includes(f.dbColumn.toLowerCase()))
+  return created ? `${q}${created.dbColumn}${q} DESC NULLS LAST, ${q}${pk}${q} DESC` : `${q}${pk}${q} DESC`
 }

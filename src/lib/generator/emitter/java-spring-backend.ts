@@ -1,4 +1,5 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
+import { accessStatements } from '../accessAdmin'
 import { credentialColumns, cascadeDeleteStatements, cascadeSql } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { generateJavaDocument } from './java-spring-document'
@@ -652,7 +653,8 @@ function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
     )
   }
 
-  if (ast.accessAdmin) {
+  // com Flyway as tabelas de acesso vão na migração V2 (spring.sql.init junto com o Flyway impedia instalar num banco vazio)
+  if (ast.accessAdmin && !(ast.generateMigrations && ast.migrationEngine !== 'liquibase')) {
     lines.push(
       ``,
       `# ── Tabelas de acesso (gestão de acesso) ──`,
@@ -1935,7 +1937,23 @@ function generateMigrationFiles(ast: AppAST, files: Map<string, string>): void {
     files.set('backend/src/main/resources/db/changelog/db.changelog-master.yaml', generateLiquibaseChangelog(ast))
   } else {
     files.set('backend/src/main/resources/db/migration/V1__init.sql', generateFlywayMigration(ast))
+    // tabelas de acesso pelo próprio Flyway (V2): misturar com spring.sql.init deixava o banco vazio sem as tabelas do app
+    // (o script de acesso criava tabelas antes, o Flyway via o esquema "não vazio", marcava a linha de base e pulava a V1)
+    if (ast.accessAdmin) files.set('backend/src/main/resources/db/migration/V2__access_control.sql', flywayAccessMigration(ast))
   }
+}
+
+/** Tabelas de acesso como migração do Flyway: pode rodar num banco que já as tem (criadas por versões anteriores do app). */
+function flywayAccessMigration(ast: AppAST): string {
+  const oracle = ast.dbStack === 'oracle'
+  const body = accessStatements(ast).map(s => {
+    if (oracle && /^CREATE TABLE /i.test(s)) {
+      // o Oracle não tem CREATE TABLE IF NOT EXISTS: tabela que já existe (ORA-00955) não é erro
+      return `BEGIN\n  EXECUTE IMMEDIATE '${s.replace(/'/g, "''")}';\nEXCEPTION WHEN OTHERS THEN\n  IF SQLCODE != -955 THEN RAISE; END IF;\nEND;\n/`
+    }
+    return s + ';'
+  })
+  return ['-- ARQUIVO GERADO pelo MetaBuilder — tabelas de acesso (gestão de acesso) e os dados do projeto. Não apaga nada que já exista.', '', ...body].join('\n') + '\n'
 }
 
 /** Modelos com uma tabela só por nome: a mesma tabela pode vir duas vezes no projeto (ex.: a da gestão de acesso e a do Studio) e o segundo CREATE TABLE falharia. */
@@ -1958,17 +1976,28 @@ function generateFlywayMigration(ast: AppAST): string {
     `-- =========================================================================\n`,
   ]
 
-  for (const model of uniqueTableModels(ast)) {
+  const db = ast.dbStack
+  const models = uniqueTableModels(ast)
+  const bare = (t: string) => sanitizeTableForMapping(t).split('.').pop()!.toLowerCase()
+  const fkLines: string[] = []
+  const authTable = bare(ast.authConfig?.tableName || '')
+  const authEmail = String(ast.authConfig?.emailColumn || '').toLowerCase()
+
+  for (const model of models) {
     const tableName = sanitizeTableForMapping(model.dbTable)
     const realFields = model.fields.filter(f => !f.dbColumn.includes('.'))
     const pkFields = realFields.filter(f => f.isPrimary)
     const isComposite = pkFields.length > 1
 
     const fieldDefs = realFields.map(f => {
-      const sqlType = toSqlMigrationTypeForDb(f.dataType, ast.dbStack)
+      // chave numérica: a entidade usa IDENTITY, então a coluna precisa ser gerada pelo banco (senão o cadastro falha num banco novo)
+      const generated = !isComposite && f.isPrimary && isGeneratedPk(toJavaType(f.dataType))
+      const sqlType = generated ? identityColumnType(f.dataType, db) : faithfulSqlType(f.dataType, db)
       const pkModifier = (!isComposite && f.isPrimary) ? ' PRIMARY KEY' : ''
-      const nullModifier = (!f.isPrimary && f.isRequired) ? ' NOT NULL' : ''
-      return `    ${f.dbColumn} ${sqlType}${pkModifier}${nullModifier}`
+      const nullModifier = (!f.isPrimary && (f.isRequired || f.notNull)) ? ' NOT NULL' : ''
+      // e-mail do login: único (dois cadastros com o mesmo e-mail confundiriam o login)
+      const unique = bare(model.dbTable) === authTable && f.dbColumn.toLowerCase() === authEmail && !f.isPrimary ? ' UNIQUE' : ''
+      return `    ${f.dbColumn} ${sqlType}${pkModifier}${nullModifier}${unique}`
     })
 
     if (isComposite) {
@@ -1976,16 +2005,61 @@ function generateFlywayMigration(ast: AppAST): string {
       fieldDefs.push(`    CONSTRAINT pk_${tableName} PRIMARY KEY (${pkCols})`)
     }
 
-    const ifNotExists = (ast.dbStack === 'oracle') ? '' : 'IF NOT EXISTS '
+    const ifNotExists = (db === 'oracle') ? '' : 'IF NOT EXISTS '
     sqlBlocks.push(
       `-- Tabela: ${model.name} (${tableName})\n` +
       `CREATE TABLE ${ifNotExists}${tableName} (\n` +
       fieldDefs.join(',\n') +
       `\n);\n`
     )
+
+    // chaves estrangeiras (as relações do projeto) e um índice em cada coluna de ligação: vêm no fim, depois de todas as tabelas
+    for (const f of realFields) {
+      const target = f.relation?.targetModel ? models.find(m => m.name === f.relation!.targetModel || bare(m.dbTable) === String(f.relation!.targetModel).toLowerCase()) : undefined
+      if (!target || target === model) continue
+      const targetPk = target.fields.find(x => x.isPrimary)
+      if (!targetPk || target.fields.filter(x => x.isPrimary).length !== 1) continue
+      const name = (s: string) => s.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 28)
+      fkLines.push(`ALTER TABLE ${tableName} ADD CONSTRAINT ${name('fk_' + bare(model.dbTable) + '_' + f.dbColumn)} FOREIGN KEY (${f.dbColumn}) REFERENCES ${sanitizeTableForMapping(target.dbTable)} (${targetPk.dbColumn});`)
+      fkLines.push(`CREATE INDEX ${name('ix_' + bare(model.dbTable) + '_' + f.dbColumn)} ON ${tableName} (${f.dbColumn});`)
+    }
   }
 
+  if (fkLines.length) sqlBlocks.push('-- Relações entre as tabelas (chaves estrangeiras) e índices das colunas de ligação', ...fkLines, '')
   return sqlBlocks.join('\n')
+}
+
+/** Tipo da coluna mantendo tamanho e precisão do banco de origem (varchar(120), numeric(12,2), timestamptz...). */
+function faithfulSqlType(dataType: string, db: DbType): string {
+  const raw = String(dataType || '').trim().toLowerCase()
+  const size = /\(([\d\s,]+)\)/.exec(raw)?.[1]?.replace(/\s/g, '')
+  const base = raw.replace(/\(.*\)/, '').trim()
+  const pg = db === 'postgres' || db === 'supabase'
+  if (pg) {
+    if (base === 'timestamptz' || base === 'timestamp with time zone') return 'TIMESTAMPTZ'
+    if (base === 'bigint' || base === 'int8') return 'BIGINT'
+    if (base === 'smallint' || base === 'int2') return 'SMALLINT'
+    if (base === 'jsonb') return 'JSONB'
+    if (base === 'json') return 'JSON'
+  }
+  if (size && /^(varchar|character varying|varchar2|nvarchar|nvarchar2|char|character)$/.test(base)) {
+    return db === 'oracle' ? `VARCHAR2(${size.split(',')[0]})` : db === 'sqlserver' ? `NVARCHAR(${size.split(',')[0]})` : `VARCHAR(${size.split(',')[0]})`
+  }
+  if (size && /^(numeric|decimal|number)$/.test(base)) {
+    return db === 'oracle' ? `NUMBER(${size})` : db === 'mysql' || db === 'sqlserver' ? `DECIMAL(${size})` : `NUMERIC(${size})`
+  }
+  return toSqlMigrationTypeForDb(dataType, db)
+}
+
+/** Coluna de chave gerada pelo banco (combina com @GeneratedValue IDENTITY da entidade). */
+function identityColumnType(dataType: string, db: DbType): string {
+  const big = /bigint|int8|long/i.test(dataType)
+  switch (db) {
+    case 'oracle': return 'NUMBER(19) GENERATED BY DEFAULT ON NULL AS IDENTITY'
+    case 'mysql': return (big ? 'BIGINT' : 'INT') + ' AUTO_INCREMENT'
+    case 'sqlserver': return (big ? 'BIGINT' : 'INT') + ' IDENTITY(1,1)'
+    default: return (big ? 'BIGINT' : 'INTEGER') + ' GENERATED BY DEFAULT AS IDENTITY'
+  }
 }
 
 function generateLiquibaseChangelog(ast: AppAST): string {

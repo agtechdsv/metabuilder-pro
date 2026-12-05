@@ -105,3 +105,15 @@ Pendências da auditoria de 02/12 que já estavam resolvidas no gerador (não re
 - Teste `exportedSecurityAttacks`: as explorações do relatório rodando contra o código gerado.
 
 Ficou de fora (decisão do dono): "tela sem linha de permissão vale como escrita" continua (é a regra do Studio; inverter exige migrar as permissões já gravadas); o `Referer` continua só como restrição extra (a guarda por tabela não depende dele). Backend Java sem regras de acesso (`javaNeedsAccess` falso) não tem `systemWrite`: a proteção é a do frontend, o único que tem o JWT_SECRET.
+
+**Fase 2 — feita no gerador (04/12), sem teste com o app rodando nem banco real.**
+- `parsePayload`: só coluna numérica vira número ("1.000" e "3,5" num texto ficam texto); tipo sem tamanho (`numeric(10,2)` → numeric).
+- Exclusão que falha não aparece mais como sucesso: lista, BI, quadros (kanban, galeria, mapa, agenda, timeline, mapa mental) e abas de itens; o registro volta para a tela e o motivo aparece.
+- `timestamp`/`timestamptz` nunca vira campo só de data pelo nome da coluna (`data_pedido` mantém a hora).
+- Oracle no Node: `ArrayBuffer` e `uncaughtException` só no Node 24+ e só para o erro do driver (o resto encerra o processo); duas grafias por coluna em vez de três; Autocomplete filtra no banco (`UPPER(TO_CHAR(col)) LIKE`).
+- "Depois de...": no documento (Node PG/Oracle e Java) o fluxo só dispara depois do commit e não dispara se a transação for desfeita (`afterCommit` / `TransactionSynchronization`).
+- Lista (`pesquisa_cadastro`) no Node PG/Oracle: página, ordenação e filtro no banco (`get…Page`, `COUNT(*) OVER()`); ordem padrão pela coluna de criação. Filtro ou ordem por coluna de outra tabela ainda lê a lista inteira.
+- Flyway: V1 com chave gerada pelo banco (identity), tipos com tamanho, NOT NULL, FK + índice nas ligações e e-mail do login único; tabelas de acesso na V2 (idempotente, Oracle ignora ORA-00955) e sem `spring.sql.init` junto.
+- Teste `exportedCorrectnessPhase2`.
+
+Ficou de fora: quadros (kanban, gantt, mapa...) e o frontend Java ainda carregam a tabela inteira; o V1 é um retrato do projeto a cada exportação (mudar o esquema muda o checksum de um banco que já rodou a V1 — tratar na Fase 4 com migrações incrementais).
