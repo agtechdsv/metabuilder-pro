@@ -1,4 +1,6 @@
 import { AppAST } from '../ast'
+import { splitDetailRelationSection } from './split-detail-relation'
+import { pruneImportsInFiles } from './prune-imports'
 import { scrubInternalRefs } from './scrub-internal-refs'
 import { generateJavaFrontend } from './java-spring-frontend'
 import { generateSpringBootBackend, generateRootReadme, randomJwtSecret, generateBackendDockerfile } from './java-spring-backend'
@@ -78,8 +80,12 @@ export function generateJavaSpringProject(input: AppAST): Map<string, string> {
 
   // BLOCO 3 — Root README
   files.set('README.md', generateRootReadme(ast))
+  // a aba de itens (DetailRelationSection) em arquivos menores: tipos, regras dos campos e acordeão dos subitens
+  splitDetailRelationSection(files, 'frontend/')
   // comentários sem caminhos internos da plataforma (cli/..., src/lib/...)
   scrubInternalRefs(files)
+  // imports que o arquivo não usa saem (eram a maior parte dos avisos do ESLint do app)
+  pruneImportsInFiles(files)
 
   return files
 }

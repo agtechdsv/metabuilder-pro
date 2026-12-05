@@ -59,8 +59,9 @@ describe('campo Autocomplete (busca dinâmica) do Studio no app gerado', () => {
     expect(comp).toContain('searchOptions(table, labelCol, valueCol, q, limit)')
     expect(comp).toContain('Digite pelo menos {n} caracteres para buscar...')
     // abas de relacionamento (detalhe e subdetalhe, linha e modal) leem a mesma configuração
-    const section = files.get('components/DetailRelationSection.tsx')!
-    expect(syntax(section)).toBe(true)
+    // a aba de itens vem dividida (principal, acordeão do subitem e regras dos campos): confere o conjunto
+    for (const p of ['components/DetailRelationSection.tsx', 'components/detail-relation/SubItemAccordion.tsx']) expect(syntax(files.get(p)!)).toBe(true)
+    const section = ['components/DetailRelationSection.tsx', 'components/detail-relation/SubItemAccordion.tsx', 'components/detail-relation/field-helpers.ts'].map(p => files.get(p) || '').join(String.fromCharCode(10))
     expect((section.match(/<AutocompleteInput/g) || []).length).toBe(4)
     expect(section).toContain('function getAutocompleteConfig(f: any)')
     expect(section).toContain("'autocomplete (busca dinâmica)'")

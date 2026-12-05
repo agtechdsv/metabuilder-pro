@@ -211,6 +211,14 @@ describe('projeto gerado compila', () => {
     expect(java.get('frontend/app/api/ai-db/route.ts')).toContain('apiGet')
     // exclusão: o pedido (com "Em cascata") leva os itens; o cliente (sem) com pedidos é recusado, nunca apaga os pedidos
     const cli = node.get('app/actions/clientes.ts') ?? [...node].find(([k]) => /^app\/actions\/clientes/i.test(k))![1]
+    // a aba de itens dividida em arquivos menores (o tsc acima compila a divisão); quem importa os tipos do arquivo principal continua funcionando
+    for (const [files, p] of [[node, ''], [java, 'frontend/']] as const) {
+      expect(files.get(p + 'components/detail-relation/SubItemAccordion.tsx')).toContain('export const SubItemAccordion = React.forwardRef(')
+      expect(files.get(p + 'components/detail-relation/field-helpers.ts')).toContain('export function evaluateFormula(')
+      const main = files.get(p + 'components/DetailRelationSection.tsx')!
+      expect(main).toContain("export type { DetailFieldConfig")
+      expect(main.split('\n').length).toBeLessThan(2500)
+    }
     // a marca da ferramenta não aparece nas telas nem nos e-mails (o app é do cliente)
     for (const [k, v] of [...node, ...java]) {
       if (!/\.(tsx|ts|js|java)$/.test(k)) continue

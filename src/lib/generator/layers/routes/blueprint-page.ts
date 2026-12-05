@@ -155,7 +155,9 @@ export default async function ${mn}BlueprintPage(props: {
 }) {
   const searchParams = props.searchParams ? await props.searchParams : {}
   const isEmbedded = searchParams?.embedded === 'true'
-  const data: any = await get${mn}List().catch((): any => [])
+  // quadro: no máximo 5.000 registros (os mais recentes); para ver o resto, use os filtros
+  const data: any = await get${mn}List({ limit: 5000 }).catch((): any => [])
+  if (Array.isArray(data) && data.length >= 5000) console.warn('[quadro] ${mn}: mostrando só os 5.000 registros mais recentes')
 ${lookupQueries ? `${lookupQueries}\n` : ''}
   const relationalOptions: Record<string, Array<{ value: string; label: string }>> = {
 ${[...new Map(buildOptionsCode.map(l => [(/^\s*'([^']+)'/.exec(l) || [])[1] || l, l])).values()].join('\n')}
@@ -409,12 +411,14 @@ export function generateBlueprintClient(route: RouteNode): string {
 
       if (modalMode === 'edit' && activeRecord) {
         const recordId = String(activeRecord.${pk} || activeRecord.id)
-        await update${mn}(recordId, payload)
+        const saved: any = await update${mn}(recordId, payload)
+        if (saved && (saved.__bpmError || saved.success === false)) throw new Error(saved.__bpmError || saved.error || 'Não foi possível salvar.')
         setDataList(prev => prev.map(item =>
           String(item.${pk} || item.id) === recordId ? { ...item, ...payload } : item
         ))
       } else {
         const res: any = await create${mn}(payload)
+        if (res && (res.__bpmError || res.success === false)) throw new Error(res.__bpmError || res.error || 'Não foi possível salvar.')
         if (res) setDataList(prev => [res, ...prev])
       }
       setIsModalOpen(false)
@@ -479,6 +483,9 @@ export function generateBlueprintClient(route: RouteNode): string {
             </div>
 
             <form key={activeRecord ? String(activeRecord.${pk} || activeRecord.id || '') : 'new'} onSubmit={handleSaveRecord} className="flex flex-col flex-1 overflow-hidden">
+              {saveError && (
+                <div role="alert" className="mx-6 mt-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-400 text-xs font-medium">{saveError}</div>
+              )}
               <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
 ${modalFormFieldsHtml}
@@ -557,6 +564,9 @@ ${modalFormFieldsHtml}
             </div>
 
             <form key={activeRecord ? String(activeRecord.${pk} || activeRecord.id || '') : 'new'} onSubmit={handleSaveRecord} className="flex flex-col flex-1 overflow-hidden">
+              {saveError && (
+                <div role="alert" className="mx-6 mt-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-400 text-xs font-medium">{saveError}</div>
+              )}
               <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6 custom-scrollbar">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
 ${modalFormFieldsHtml}

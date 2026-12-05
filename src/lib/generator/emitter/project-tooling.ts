@@ -76,8 +76,10 @@ export default defineConfig([
   {
     rules: {
       // o código gerado ainda usa \`any\` em muitos pontos e deixa de usar algumas variáveis: aparecem como aviso, não quebram o lint
-      '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      // as telas tratam linhas do banco cujas colunas vêm da configuração do projeto (Record<string, any>): no código gerado a regra
+      // só repetiria o mesmo aviso milhares de vezes e esconderia os outros. Em código escrito à mão, ligue-a na sua pasta (ex.: files: ['src/**'])
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],
       '@typescript-eslint/no-require-imports': 'warn',
       '@typescript-eslint/no-empty-object-type': 'warn',
       '@typescript-eslint/ban-ts-comment': 'warn',

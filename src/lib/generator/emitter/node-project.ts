@@ -1,4 +1,6 @@
 import { AppAST } from '../ast'
+import { splitDetailRelationSection } from './split-detail-relation'
+import { pruneImportsInFiles } from './prune-imports'
 import { scrubInternalRefs } from './scrub-internal-refs'
 import { finalizeActionGuards } from '../layers/tableGuard'
 import { hoistSharedHelpers } from '../layers/sharedHelpers'
@@ -75,8 +77,12 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
   applyProjectTooling(ast, files)
   // README montado dos arquivos que existem (o que ele cita existe)
   if (!files.has('README.md')) files.set('README.md', generateNodeReadme(ast, files))
+  // a aba de itens (DetailRelationSection) em arquivos menores: tipos, regras dos campos e acordeão dos subitens
+  splitDetailRelationSection(files)
   // comentários sem caminhos internos da plataforma (cli/..., src/lib/...)
   scrubInternalRefs(files)
+  // imports que o arquivo não usa saem (eram a maior parte dos avisos do ESLint do app)
+  pruneImportsInFiles(files)
 
   return files
 }

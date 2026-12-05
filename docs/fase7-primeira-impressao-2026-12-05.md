@@ -38,11 +38,11 @@ Continuação de `docs/auditoria-codigo-exportado-2026-12-04.md` e `docs/reaudit
 - [x] C2 `package-lock.json` versionado.
 
 ### D. Estruturais (pendências de 04/12)
-- [ ] D1 (item 10) Quadros (kanban, gantt, calendário...) e frontend Java leem a tabela inteira.
-- [ ] D2 (item 18) Avisos do ESLint (~3 mil por app).
-- [ ] D3 (item 15) Quebrar `DetailRelationSection` (3.251 linhas).
-- [ ] D4 (item 12) Java: CRUD genérico / DTOs.
-- [ ] D5 (item 19) Testes com banco de verdade.
+- [x] D1 (item 10) Quadros (kanban, gantt, calendário...) e frontend Java leem a tabela inteira.
+- [x] D2 (item 18) Avisos do ESLint (~3 mil por app).
+- [x] D3 (item 15) Quebrar `DetailRelationSection` (3.251 linhas).
+- [ ] D4 (item 12) Java: CRUD genérico / DTOs. **Escopo combinado para não mudar o contrato da API:** (a) a paginação/ordenação segura (pageOf, MAX_PAGE_SIZE) num utilitário único usado por todos os serviços; (b) classe base só para o que é idêntico entre os serviços sem regras de acesso; (c) DTOs de entrada e @Version ficam fora (mudam o JSON da API e exigem coluna nova no banco do cliente).
+- [ ] D5 (item 19) Testes com banco de verdade. **Escopo:** teste opcional no app Node que só roda com TEST_DATABASE_URL (lê a página de uma tabela, sem gravar nada); no Java, o mesmo com SPRING_DATASOURCE_URL de teste. Sem a variável, fica pulado (o CI de quem recebe não tem banco).
 
 ## Registro
 - **05/12, reconferência (0.1):** as 4 apps exportadas hoje passam em tudo, em cópias: install, tsc, next build, npm test, lint (só erros) e, nas Java, mvn test.
@@ -63,4 +63,7 @@ Continuação de `docs/auditoria-codigo-exportado-2026-12-04.md` e `docs/reaudit
 - **B10:** testes gerados no app Node: releitura da sessão sem ciclo (tests/session-refresh.test.ts), exclusão recusada sem apagar nada e decimal com ponto (tests/actions.test.ts). Java backend continua só com AccessRulesTest quando há regras (os serviços guardados não têm teste unitário gerado).
 - **C1:** .gitattributes com `*.cmd -text` e `*.bat -text`: o mvnw.cmd (CRLF) não aparece mais alterado depois de exportar (conferido com Git de verdade, inclusive autocrlf=true).
 - **C2:** depois de um npm install que deu certo, a IDE versiona o package-lock.json no ramo atual (LocalSyncManager.commitLockfiles). Vale pela web (sem release da IDE).
+- **D1:** quadros (kanban, gantt, galeria, agenda, timeline, mapa, mapa mental, fluxo) leem no máximo 5.000 registros, os mais recentes (antes: a tabela inteira), com aviso no log do servidor quando cortam; o frontend Java para de buscar páginas ao chegar no limite. Paginação de verdade dentro do quadro (janela de datas, colunas sob demanda) fica para depois: muda a interação.
+- **D2:** avisos do ESLint (pg-node, medido em cópia): 3.351 → ~200 sem o no-explicit-any. Imports e funções de apoio não usados saem do código exportado (emitter/prune-imports.ts, com teste); catch sem uso da variável aceito; estado das abas só quando há abas. **no-explicit-any desligada no app gerado**, com o motivo no eslint.config (linhas do banco com colunas da configuração): decisão consciente, a reauditoria deve pesar. Achado no caminho: os quadros não mostravam o erro ao salvar pelo modal (saveError nunca aparecia) e o bloqueio de um fluxo nem virava erro; agora aparece.
+- **D3:** DetailRelationSection dividido em components/detail-relation/ (types.ts, field-helpers.ts, SubItemAccordion.tsx); o principal reexporta os tipos (emitter/split-detail-relation.ts).
 

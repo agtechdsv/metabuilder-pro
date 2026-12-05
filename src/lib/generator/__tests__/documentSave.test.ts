@@ -66,11 +66,12 @@ describe('gravação do documento em uma transação (app Node)', () => {
     expect(syntaxErrors(rel, 'RelationSection.tsx')).toEqual([])
   })
 
-  it('excluir: PostgreSQL e Oracle limpam as dependências e excluem numa transação só', async () => {
+  it('excluir: PostgreSQL e Oracle conferem as dependências e excluem numa transação só', async () => {
     const pg = await gen('postgres')
     const pgAct = [...pg.entries()].find(([k]) => /app\/actions\/clientes/i.test(k))?.[1]!
     expect(pgAct).toContain('await runInTransaction(async () => {')
-    expect(pgAct).toContain("import { query, runInTransaction, tolerate } from './db'")
+    // sem "Em cascata" a exclusão só confere quem usa o registro (sem limpeza): o import do que não se usa sai
+    expect(pgAct).toMatch(/import \{ query, runInTransaction(, tolerate)? \} from '\.\/db'/)
     expect(pg.get('app/actions/db.ts')).toContain('SAVEPOINT mb_tolerate')
     expect(syntaxErrors(pgAct, 'clientes.ts')).toEqual([])
     const ora = await gen('oracle', { dbConnectionString: 'oracle://u:p@h:1521/svc' })

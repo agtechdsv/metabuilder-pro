@@ -208,7 +208,9 @@ export default async function ${mn}GanttPage(props: {
   const searchParams = props.searchParams ? await props.searchParams : {}
   const isEmbedded = searchParams?.embedded === 'true'
   const isTab = searchParams?.tab === 'true' || searchParams?.view_mode === 'tab'
-  const rawData = await get${mn}List({ filters: searchParams }).catch(() => [])
+  // quadro: no máximo 5.000 registros (os mais recentes); para ver o resto, use os filtros
+  const rawData = await get${mn}List({ filters: searchParams, limit: 5000 }).catch(() => [])
+  if (Array.isArray(rawData) && rawData.length >= 5000) console.warn('[quadro] ${mn}: mostrando só os 5.000 registros mais recentes')
 ${lookupQueries ? `${lookupQueries}\n` : ''}
   const relationalOptions: Record<string, Array<{ value: string; label: string }>> = {
 ${[...new Map(buildOptionsCode.map(l => [(/^\s*'([^']+)'/.exec(l) || [])[1] || l, l])).values()].join('\n')}
@@ -504,12 +506,14 @@ export function generateGanttClient(route: RouteNode): string {
 
       if (modalMode === 'edit' && activeRecord) {
         const recordId = String(activeRecord.${pk} || activeRecord.id)
-        await update${mn}(recordId, payload)
+        const saved: any = await update${mn}(recordId, payload)
+        if (saved && (saved.__bpmError || saved.success === false)) throw new Error(saved.__bpmError || saved.error || 'Não foi possível salvar.')
         setDataList(prev => prev.map(item =>
           String(item.${pk} || item.id) === recordId ? { ...item, ...payload } : item
         ))
       } else {
         const res: any = await create${mn}(payload)
+        if (res && (res.__bpmError || res.success === false)) throw new Error(res.__bpmError || res.error || 'Não foi possível salvar.')
         if (res) setDataList(prev => [res, ...prev])
       }
       setIsModalOpen(false)

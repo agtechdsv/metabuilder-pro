@@ -216,7 +216,9 @@ export default async function ${mn}GalleryPage(props: {
   const searchParams = props.searchParams ? await props.searchParams : {}
   const isEmbedded = searchParams?.embedded === 'true'
   const isTab = searchParams?.tab === 'true' || searchParams?.view_mode === 'tab'
-  const rawData = await get${mn}List({ filters: searchParams }).catch(() => [])
+  // quadro: no máximo 5.000 registros (os mais recentes); para ver o resto, use os filtros
+  const rawData = await get${mn}List({ filters: searchParams, limit: 5000 }).catch(() => [])
+  if (Array.isArray(rawData) && rawData.length >= 5000) console.warn('[quadro] ${mn}: mostrando só os 5.000 registros mais recentes')
 ${lookupQueries ? `${lookupQueries}\n` : ''}
   const rawJoins = ${JSON.stringify(rawJoins)}
   const tablesData: Record<string, any[]> = {
@@ -631,7 +633,8 @@ export function generateGalleryClient(route: RouteNode): string {
       const formData = new FormData(e.currentTarget)
       if (modalMode === 'edit' && activeRecord) {
         const id = activeRecord.${pk} || activeRecord.id
-        await update${mn}(id, formData)
+        const saved: any = await update${mn}(id, formData)
+        if (saved && (saved.__bpmError || saved.success === false)) throw new Error(saved.__bpmError || saved.error || 'Não foi possível salvar.')
         const updatedEntries = Object.fromEntries(formData.entries())
         setDataList(prev => prev.map(item =>
           String(item.${pk} || item.id) === String(id)
@@ -640,6 +643,7 @@ export function generateGalleryClient(route: RouteNode): string {
         ))
       } else {
         const res: any = await create${mn}(formData)
+        if (res && (res.__bpmError || res.success === false)) throw new Error(res.__bpmError || res.error || 'Não foi possível salvar.')
         if (res) setDataList(prev => [res, ...prev])
       }
       setIsModalOpen(false)

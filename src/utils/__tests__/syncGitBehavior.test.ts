@@ -110,7 +110,8 @@ describe('package-lock.json depois do npm install (commitLockfiles)', () => {
       await git.add({ fs, dir: d, filepath: 'package-lock.json' })
       await git.commit({ fs, dir: d, author, message: 'lock' })
       expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('unmodified')
-      fs.writeFileSync(path.join(d, 'package-lock.json'), '{"v":2}')
+      // tamanho diferente: o isomorphic-git compara pelo tamanho e pela data, e na mesma fração de segundo só o tamanho denuncia a mudança
+      fs.writeFileSync(path.join(d, 'package-lock.json'), '{"v":2,"x":true}')
       expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('*modified')
     } finally { fs.rmSync(d, { recursive: true, force: true }) }
   })

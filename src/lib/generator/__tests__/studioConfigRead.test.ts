@@ -55,7 +55,7 @@ describe('package.json do app exportado instala e compila', () => {
 describe('correções achadas pelos testes de ponta a ponta', () => {
   it('numérico com casas decimais aceita decimais; data/hora das abas guarda a hora; booleano desmarcado é enviado', async () => {
     const { files } = await buildProjectSource(world(), opts as any)
-    const section = files.get('components/DetailRelationSection.tsx')!
+    const section = ['components/DetailRelationSection.tsx', 'components/detail-relation/SubItemAccordion.tsx', 'components/detail-relation/field-helpers.ts'].map(p => files.get(p) || '').join(String.fromCharCode(10))
     expect(section).toContain("step={isNumber && !dt.includes('int') ? 'any' : undefined}")
     expect(section).toContain("'datetime-local'")
     expect(section).toContain('formatDateTimeForInput')
@@ -68,7 +68,7 @@ describe('correções achadas pelos testes de ponta a ponta', () => {
 describe('o tipo de campo escolhido no Studio manda sobre o tipo da coluna', () => {
   it('timestamp configurado como "date" mostra só a data; "datetime-local" mostra data e hora', async () => {
     const { files } = await buildProjectSource(world(), opts as any)
-    const section = files.get('components/DetailRelationSection.tsx')!
+    const section = ['components/DetailRelationSection.tsx', 'components/detail-relation/SubItemAccordion.tsx', 'components/detail-relation/field-helpers.ts'].map(p => files.get(p) || '').join(String.fromCharCode(10))
     expect(section).toContain("if (compType === 'date') return false")
     const master = files.get('app/(protected)/clientes/[id]/DetailTabsClient.tsx')!
     expect(master).toBeTruthy()

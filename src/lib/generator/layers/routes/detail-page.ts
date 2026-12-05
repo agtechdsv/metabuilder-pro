@@ -139,7 +139,7 @@ export function generateDetailTabsClient(route: RouteNode, targetLang?: string):
         ? route.relationTabs.map((tab, i) => [
             `            <button`,
             `              type="button"`,
-            `              onClick={() => { setActiveTab(${i + 1}); setVisitedTabs(p => ({ ...p, [${i + 1}]: true })) }}`,
+            `              onClick={() => { setActiveTab(${i + 1}) }}`,
             `              className={activeTab === ${i + 1}`,
             `                ? 'flex items-center gap-2 px-4 py-3 text-[10px] font-black uppercase tracking-widest transition-all border-b-2 whitespace-nowrap shrink-0 border-indigo-600 text-indigo-600'`,
             `                : 'flex items-center gap-2 px-4 py-3 text-[10px] font-black uppercase tracking-widest transition-all border-b-2 whitespace-nowrap shrink-0 border-transparent text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300'}`,
@@ -317,7 +317,7 @@ export function generateDetailTabsClient(route: RouteNode, targetLang?: string):
             <div className="flex gap-1 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => { setActiveTab(0); setVisitedTabs(p => ({ ...p, 0: true })) }}
+                onClick={() => { setActiveTab(0)${hasCustomSlots ? '; setVisitedTabs(p => ({ ...p, 0: true }))' : ''} }}
                 className={activeTab === 0
                   ? "flex items-center gap-2 px-4 py-3 text-[10px] font-black uppercase tracking-widest transition-all border-b-2 whitespace-nowrap shrink-0 border-indigo-600 text-indigo-600"
                   : "flex items-center gap-2 px-4 py-3 text-[10px] font-black uppercase tracking-widest transition-all border-b-2 whitespace-nowrap shrink-0 border-transparent text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"}
@@ -395,12 +395,13 @@ ${hasRelationTabs ? route.relationTabs.map((tab) => `  ${tab.relatedTable}Items?
   }, [])
   const isEmbedded = searchParams?.get('embedded') === 'true' || isIframe
   const isView = (searchParams?.get('mode') === 'view') || initialMode === 'view'
-  const [activeTab, setActiveTab] = useState(0)
-  const [visitedTabs, setVisitedTabs] = useState<Record<number, boolean>>({ 0: true })
+${hasAnyTabs ? '  const [activeTab, setActiveTab] = useState(0)\n' : ''}  // os campos do formulário usam isEdit (esta tela é a de edição; a de criação tem a própria)
+  const isEdit = true
+${hasCustomSlots ? `  const [visitedTabs, setVisitedTabs] = useState<Record<number, boolean>>({ 0: true })
   const [loadedIframes, setLoadedIframes] = useState<Record<number, boolean>>({})
   const [isChildModalOpen, setIsChildModalOpen] = useState(false)
-  const isEdit = true
 
+  // a tela da aba (iframe) avisa quando abre um modal: o iframe ocupa a tela toda enquanto ele está aberto
   useEffect(() => {
     const handleMsg = (e: MessageEvent) => {
       if (e.data?.type === 'MB_MODAL_STATE') {
@@ -410,7 +411,7 @@ ${hasRelationTabs ? route.relationTabs.map((tab) => `  ${tab.relatedTable}Items?
     window.addEventListener('message', handleMsg)
     return () => window.removeEventListener('message', handleMsg)
   }, [])
-
+` : ''}
 
 
   return (
@@ -495,7 +496,7 @@ ${tabsHeader}
 
         <div className="p-8">
           {/* Formulário com Suporte a Abas */}
-          <div className={(!${hasAnyTabs} || activeTab === 0) ? 'block' : 'hidden'}>
+          <div className={${hasAnyTabs ? "activeTab === 0 ? 'block' : 'hidden'" : "'block'"}}>
             <DetailMasterForm id={id} backPath={backPath} title={title} updateAction={updateAction} isView={isView} createAction={createAction} pkColumn="${pk}" docTable="${String(route.modelTable || route.modelName || '').split('.').pop()!.toLowerCase()}">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-x-6 gap-y-6">
 ${formFieldsHtml}
@@ -503,11 +504,9 @@ ${formFieldsHtml}
             </DetailMasterForm>
           </div>
           
-          {${hasAnyTabs} && (
-            <div className={activeTab !== 0 ? 'block w-full' : 'hidden'}>
+${hasAnyTabs ? `          <div className={activeTab !== 0 ? 'block w-full' : 'hidden'}>
 ${hasCustomSlots ? customTabPanels : tabPanels}
-            </div>
-          )}
+          </div>` : ''}
         </div>
       </div>
     </div>

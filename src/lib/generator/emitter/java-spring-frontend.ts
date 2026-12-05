@@ -401,9 +401,10 @@ export async function get${mn}List(opts?: { page?: number; limit?: number; searc
     if (Array.isArray(res)) return rowsWithCases(res)
     all.push(...(res?.content ?? []))
     const totalPages = res?.page?.totalPages ?? res?.totalPages ?? 1
-    if (page + 1 >= totalPages) break
+    // limite pedido pela tela (quadros: 5.000): para de buscar quando chega nele
+    if (page + 1 >= totalPages || (opts?.limit && all.length >= opts.limit)) break
   }
-  return rowsWithCases(all)
+  return rowsWithCases(opts?.limit ? all.slice(0, opts.limit) : all)
 }
 
 export async function get${mn}ById(id: string) {
