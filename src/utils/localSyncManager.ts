@@ -604,6 +604,33 @@ export class LocalSyncManager {
     /**
      * Commits all changes in the working directory
      */
+    /**
+     * Depois do npm install: versiona o package-lock.json (o README do app manda versionar; sem ele cada máquina instala versões diferentes).
+     * Só ele, no ramo atual, e só quando mudou. Devolve os arquivos commitados.
+     */
+    public async commitLockfiles(paths: string[] = ['package-lock.json', 'frontend/package-lock.json']): Promise<string[]> {
+      if (!isTauri()) return [];
+      const changed: string[] = [];
+      for (const filepath of paths) {
+        try {
+          if (await git.isIgnored({ fs: tauriFsAdapter, dir: this.projectDir, filepath })) continue;
+          const status = await git.status({ fs: tauriFsAdapter, dir: this.projectDir, filepath });
+          // absent / unmodified: nada a fazer; *added, *modified ou novo: entra no commit
+          if (status === 'absent' || status === 'unmodified' || status === 'ignored' || status.startsWith('*deleted') || status === 'deleted') continue;
+          await git.add({ fs: tauriFsAdapter, dir: this.projectDir, filepath });
+          changed.push(filepath);
+        } catch { /* sem o arquivo: segue */ }
+      }
+      if (changed.length === 0) return [];
+      await git.commit({
+        fs: tauriFsAdapter,
+        dir: this.projectDir,
+        author: this.author,
+        message: 'chore(deps): package-lock.json do npm install',
+      });
+      return changed;
+    }
+
     /** `parent`: os pais do commit (dois quando completa uma mesclagem que parou em conflito). */
     public async commitAll(message: string, parent?: string[]) {
       if (!isTauri()) return;

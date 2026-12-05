@@ -1103,7 +1103,7 @@ export default async function ${mn}AnalyticsPage({
               ${route.title}
             </h1>
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400 mt-0.5">
-              SISTEMA METABUILDER
+              {${JSON.stringify(String(route.description || 'Painel'))}}
             </p>
           </div>
         </div>

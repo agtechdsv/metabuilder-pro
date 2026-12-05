@@ -59,7 +59,9 @@ public class BpmApprovalController {
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage() == null ? "Não foi possível concluir." : e.getMessage()));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("message", e.getMessage() == null ? "Não foi possível concluir." : e.getMessage()));
+            // erro interno: o detalhe fica no log, nunca na resposta
+            org.slf4j.LoggerFactory.getLogger(BpmApprovalController.class).error("Aprovação: " + action, e);
+            return ResponseEntity.status(500).body(Map.of("message", "Não foi possível concluir."));
         }
     }
 

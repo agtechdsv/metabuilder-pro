@@ -269,7 +269,7 @@ export default async function ${mn}KanbanPage({
               <div className="flex items-center gap-2 mt-1">
                 <div className="w-8 h-1 bg-indigo-600 rounded-full" />
                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400">
-                  KANBAN • SISTEMA METABUILDER
+                  {${JSON.stringify(String(route.description || 'Kanban'))}}
                 </span>
               </div>
             </div>

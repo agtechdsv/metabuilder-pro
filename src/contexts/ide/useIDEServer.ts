@@ -15,6 +15,8 @@ export interface UseIDEServerProps {
   isSyncing: boolean
   /** Stack detectada no fileTree (Módulo 9.2 / 10.4). Default: 'nodejs'. */
   isJavaSpringProject?: boolean
+  /** depois de um npm install que deu certo (a IDE versiona o package-lock.json) */
+  onDepsInstalled?: () => Promise<void>
 }
 
 export function useIDEServer({
@@ -23,6 +25,7 @@ export function useIDEServer({
   setShowConsole,
   isSyncing,
   isJavaSpringProject = false,
+  onDepsInstalled,
 }: UseIDEServerProps) {
   const { t } = useI18n()
   const { toast } = useToast()
@@ -187,6 +190,8 @@ export function useIDEServer({
       })
 
       addConsoleLog(`✓ ${t('workspace_components.ide_local.deps_installed_success', 'Dependências instaladas com sucesso!')}`, 'info', key)
+      // o lock de versões vai para o Git (falhar aqui não atrapalha o build)
+      try { await onDepsInstalled?.() } catch { /* sem Git ou sem o arquivo */ }
     } catch (err: any) {
       addConsoleLog(`✗ Erro no build: ${err?.message || err}`, 'error', key)
       toast('Erro ao instalar dependências', 'error')

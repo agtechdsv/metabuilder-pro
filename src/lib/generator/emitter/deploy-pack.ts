@@ -171,7 +171,7 @@ function bpmDeploySection(ast: AppAST): string {
 Este app leva **${n} fluxo${n === 1 ? '' : 's'} de automação**, um *retrato* do que estava ativo no Studio quando o código foi gerado: o app só muda quando o projeto é exportado de novo.
 
 - **Validações ("Antes de criar/editar/excluir"):** rodam no servidor, antes de gravar, e podem bloquear a ação com a mensagem do fluxo.
-- **Eventos ("Ao criar/editar/excluir"), botões ligados a fluxos e webhook de entrada** (\`POST /api/bpm/webhook/<id do fluxo>\`, com o segredo do fluxo em \`Authorization: Bearer\` ou \`X-Webhook-Secret\`).
+- **Eventos ("Ao criar/editar/excluir") e botões ligados a fluxos**${ast.bpm.hasWebhook ? ', e webhook de entrada (\`POST /api/bpm/webhook/<id do fluxo>\`, com o segredo do fluxo em \`Authorization: Bearer\` ou \`X-Webhook-Secret\`)' : ''}.
 - **Agendamentos:** o servidor precisa ficar **ligado** nos horários. Com várias réplicas, só uma executa cada disparo (trava na tabela \`mb_bpm_locks\`); para desligar os agendamentos de uma instância, \`BPM_SCHEDULER=off\`.
 - **E-mail:** sai pelo SMTP da empresa (\`SMTP_HOST\`, \`SMTP_PORT\`, \`SMTP_USER\`, \`SMTP_PASSWORD\` no \`.env\`). Sem SMTP, o fluxo continua e a execução fica registrada com erro. "Usuários e grupos do sistema" como destinatários não são resolvidos aqui: use e-mail fixo, campo da tabela ou \`BPM_MAIL_FALLBACK\`.
 - **Histórico:** cada execução é gravada na tabela \`mb_bpm_runs\` do banco do app (criada sozinha na primeira execução, se o usuário do banco puder criar tabelas). \`BPM_RUNS_RETENTION_DAYS\` define por quantos dias fica; \`BPM_ERROR_EMAIL\` recebe aviso de falhas.
@@ -184,7 +184,7 @@ ${approvalsEnabledFor(ast) ? APPROVALS_DEPLOY_NOTE : ''}- **Log:** por padrão o
 function nodeCompose(ast: AppAST): string {
   const slug = slugOf(ast)
   const buildArgs = [
-    ...(ast.projectId ? [`        NEXT_PUBLIC_PROJECT_ID: "${ast.projectId}"`] : []),
+    ...(ast.projectId && ast.routes.some(r => r.isAiGenerated) ? [`        NEXT_PUBLIC_PROJECT_ID: "${ast.projectId}"`] : []),
     ...(ast.dbStack === 'supabase' ? ['        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}', '        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}'] : []),
   ]
   return `# =========================================================================
@@ -242,7 +242,7 @@ volumes:
 
 export function addNodeDeployPack(ast: AppAST, files: Map<string, string>): void {
   const publicArgs = [
-    ...(ast.projectId ? [{ name: 'NEXT_PUBLIC_PROJECT_ID', value: ast.projectId }] : []),
+    ...(ast.projectId && ast.routes.some(r => r.isAiGenerated) ? [{ name: 'NEXT_PUBLIC_PROJECT_ID', value: ast.projectId }] : []),
     ...(ast.dbStack === 'supabase' ? [{ name: 'NEXT_PUBLIC_SUPABASE_URL', value: '' }, { name: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', value: '' }] : []),
   ]
   files.set('Dockerfile', nextDockerfile({ dir: '.', port: 3000, publicArgs, comment: 'Dockerfile — app Next.js (Node.js)' }))

@@ -1,7 +1,7 @@
 import type { AppAST } from '../ast'
 import { getPkFields, hasCompositePk, getPkJavaType, getEffectivePkField, javaParseExpr } from './java-spring-backend'
 import { javaApprovalsEnabled } from './java-spring-bpm'
-import { childLockLinks } from '../layers/components/document-batch'
+import { childLockLinks, documentFamily } from '../layers/components/document-batch'
 import { bpmTableName } from '../bpmExport'
 import { writableTables } from '../layers/tableGuard'
 
@@ -84,6 +84,65 @@ ${childEntries.join(',\n')}
         });
     }
 ` : ''
+  // o documento leva só o mestre e os itens/subitens das abas da tela; retido, cada item precisa apontar para o próprio documento
+  const fam = documentFamily(ast)
+  const J = (v: string) => JSON.stringify(v)
+  const mapOf = (entries: string[]) => entries.length ? `Map.ofEntries(\n${entries.join(',\n')}\n    )` : 'Map.of()'
+  const familyHelpers = `
+    private static final Map<String, String> CANON = ${mapOf(Object.entries(fam.canon).map(([k, v]) => `        Map.entry(${J(k)}, ${J(v)})`))};
+    private static final Map<String, Set<String>> FAMILY = ${mapOf(Object.entries(fam.family).map(([k, v]) => `        Map.entry(${J(k)}, Set.of(${v.map(J).join(', ')}))`))};
+
+    private static String canon(String raw) {
+        String t = table(raw);
+        return CANON.getOrDefault(t, t);
+    }
+
+    /** Operação de outra tabela (fora do mestre e das abas da tela) não entra no documento. */
+    private static void checkFamily(JsonNode ops) {
+        String root = canon(ops.get(0).path("table").asText(""));
+        Set<String> allowed = FAMILY.getOrDefault(root, Set.of());
+        for (int i = 1; i < ops.size(); i++) {
+            String t = canon(ops.get(i).path("table").asText(""));
+            if (!t.equals(root) && !allowed.contains(t)) throw new DocFail("O documento só grava o registro e os itens dele.");
+        }
+    }
+${appr ? `
+    /** Como cada item aponta para o pai: { coluna da chave estrangeira, tabela do pai }. */
+    private static final Map<String, List<String[]>> DOC_LINKS = ${mapOf(Object.entries(fam.links).map(([k, l]) => `        Map.entry(${J(k)}, List.<String[]>of(${l.links.map(x => `new String[]{${J(x.fk)}, ${J(x.parent)}}`).join(', ')}))`))};
+    private static final Map<String, String[]> DOC_TABLES = ${mapOf(Object.entries(fam.links).map(([k, l]) => `        Map.entry(${J(k)}, new String[]{${J(bpmTableName(l.table))}, ${J(l.pk)}})`))};
+
+    /** Retido para aprovação: cada item aponta para o próprio documento (uma referência dele ou um registro editado nele). */
+    private void checkHeldBelongs(JsonNode ops) throws Exception {
+        Set<String> refs = new HashSet<>();
+        Set<String> docIds = new HashSet<>();
+        for (JsonNode o : ops) {
+            refs.add(o.path("ref").asText(""));
+            JsonNode id = o.get("id");
+            if ("update".equals(o.path("kind").asText("")) && id != null && !id.isNull() && !REF.matcher(id.asText()).matches()) docIds.add(canon(o.path("table").asText("")) + ":" + id.asText());
+        }
+        for (int i = 1; i < ops.size(); i++) {
+            JsonNode o = ops.get(i);
+            String t = canon(o.path("table").asText(""));
+            List<String[]> links = DOC_LINKS.get(t);
+            if (links == null) throw new DocFail("O documento só grava o registro e os itens dele.");
+            boolean ok = false;
+            for (String[] l : links) {
+                JsonNode v = o.path("data").get(l[0]);
+                String val = v == null || v.isNull() || v.asText().isEmpty() ? null : v.asText();
+                JsonNode id = o.get("id");
+                if (val == null && "update".equals(o.path("kind").asText("")) && id != null && !id.isNull()) {
+                    String[] tp = DOC_TABLES.get(t);
+                    Object key = id.isNumber() ? (Object) id.numberValue() : (id.asText().matches("-?\\\\d+") ? (Object) Long.valueOf(id.asText()) : id.asText());
+                    Map<String, Object> row = bpm.reload(tp[0], tp[1], key, null);
+                    if (row != null) for (Map.Entry<String, Object> e : row.entrySet()) if (e.getKey().equalsIgnoreCase(l[0]) && e.getValue() != null) val = String.valueOf(e.getValue());
+                }
+                if (val == null) continue;
+                if ((REF.matcher(val).matches() && refs.contains(val)) || docIds.contains(l[1] + ":" + val)) { ok = true; break; }
+            }
+            if (!ok) throw new DocFail("O documento retido para aprovação só pode levar os itens do próprio registro.");
+        }
+    }
+` : ''}`
   const pkCases = models.map(m => `            ${names(m).map(n => `case ${JSON.stringify(n)}:`).join(' ')} return ${JSON.stringify(pkCol(m))};`).join('\n')
 
   files.set(`${basePkg}/controllers/DocumentController.java`, `package ${groupId}.controllers;
@@ -119,7 +178,9 @@ public class DocumentController {
     private final Validator validator;
     private final PlatformTransactionManager txManager;
 ${appr ? '    private final BpmService bpm;\n' : ''}${models.map(m => `    private final ${m.name}Controller ${ctl(m)};`).join('\n')}
-${apprHelpers}
+${apprHelpers}${familyHelpers}
+    private static final org.slf4j.Logger DOC_LOG = org.slf4j.LoggerFactory.getLogger("documento");
+
     /** Recusa que desfaz a transação e volta ao formulário com a mensagem. */
     private static class DocFail extends RuntimeException {
         DocFail(String message) { super(message); }
@@ -198,6 +259,11 @@ ${pkCases}
         if (ops == null || !ops.isArray()) return ResponseEntity.badRequest().body(Map.of("message", "Corpo inválido: esperado { ops: [...] }."));
         if (ops.isEmpty()) return ResponseEntity.ok(Map.of("ids", Map.of()));
         if (ops.size() > 5000) return ResponseEntity.badRequest().body(Map.of("message", "Documento grande demais."));
+        try {
+            checkFamily(ops);
+        } catch (DocFail e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
         return saveOps(ops, false);
     }
 
@@ -258,10 +324,15 @@ ${appr ? `                        // o mestre (primeira operação) ficou retido
                             ids.put(ref, id);
                         }
                     }
-${appr ? '                    if (rootTask != null) bpm.attachHeldOps(rootTask, mapper.convertValue(ops, new TypeReference<List<Map<String, Object>>>() { }));\n' : ''}                } catch (DocFail e) {
+${appr ? '                    if (rootTask != null) {\n                        checkHeldBelongs(ops);\n                        bpm.attachHeldOps(rootTask, mapper.convertValue(ops, new TypeReference<List<Map<String, Object>>>() { }));\n                    }\n' : ''}                } catch (DocFail e) {
                     throw e;
+                } catch (org.springframework.web.server.ResponseStatusException e) {
+                    // recusa de um controlador (registro em uso, trava...): o motivo é para o usuário
+                    throw new DocFail(e.getReason() == null ? "Erro ao salvar o documento." : e.getReason());
                 } catch (Exception e) {
-                    throw new DocFail(e.getMessage() == null ? "Erro ao salvar o documento." : e.getMessage());
+                    // erro interno (banco, conversão...): o detalhe fica no log, nunca na resposta
+                    DOC_LOG.error("Erro ao salvar o documento", e);
+                    throw new DocFail("Erro ao salvar o documento.");
                 }
                 out.put("ids", ids);
                 if (!heldMessage.isEmpty()) { out.put("held", heldMessage); out.put("saved", saved); }
@@ -269,7 +340,8 @@ ${appr ? '                    if (rootTask != null) bpm.attachHeldOps(rootTask, 
         } catch (DocFail e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage() == null ? "Erro ao salvar o documento." : e.getMessage()));
+            DOC_LOG.error("Erro ao salvar o documento", e);
+            return ResponseEntity.badRequest().body(Map.of("message", "Erro ao salvar o documento."));
         }
         return ResponseEntity.ok(out);
     }

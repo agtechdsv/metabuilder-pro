@@ -1,4 +1,5 @@
 import type { AppAST, ModelNode } from '../ast'
+import { debrandEmails } from '../layers/bpm'
 import { BPM_JAVA_FILES } from '../bpmJavaFiles.generated'
 import { bpmTableName } from '../bpmExport'
 import { bpmTableDdl, bpmLinkedFlowIds, BUTTON_IMPORT, BUTTON_BRANCH } from '../layers/bpm'
@@ -48,7 +49,7 @@ export function generateJavaBpm(ast: AppAST, files: Map<string, string>, basePkg
     if (name === 'BpmApprovalController.java' && !approvals) continue
     let out = src.split('__GROUP__').join(groupId)
     // o rodapé dos e-mails leva o nome do app, não o da plataforma
-    if (name === 'BpmEmailTemplates.java') out = out.split('MetaBuilder PRO Enterprise Solutions').join(ast.projectName.replace(/["\\]/g, ''))
+    if (name === 'BpmEmailTemplates.java') out = debrandEmails(out, ast.projectName.replace(/["\\]/g, ''))
     if (name === 'BpmService.java') {
       out = out
         .split('__DIALECT__').join(dialect)

@@ -313,7 +313,7 @@ ${hasAccess ? `    : error === 'setup'
 
           <div className="mt-10 flex items-center justify-center gap-3">
              <div className="h-[1px] w-12 bg-slate-200 dark:bg-[#27272a]/50 transition-colors duration-300"></div>
-             <p className="text-center text-[9px] text-slate-400 dark:text-[#52525b] tracking-[0.2em] uppercase font-bold transition-colors duration-300">POWERED BY METABUILDER</p>
+             <p className="text-center text-[9px] text-slate-400 dark:text-[#52525b] tracking-[0.2em] uppercase font-bold transition-colors duration-300">{${JSON.stringify(String(ast.projectName || ''))}}</p>
              <div className="h-[1px] w-12 bg-slate-200 dark:bg-[#27272a]/50 transition-colors duration-300"></div>
           </div>
         </div>

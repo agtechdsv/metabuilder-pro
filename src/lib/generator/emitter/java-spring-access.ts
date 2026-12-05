@@ -1,7 +1,7 @@
 import type { AppAST, ModelNode, RouteNode } from '../ast'
 import { tableAccessConfigs } from '../layers/access'
 import { isTableClosed } from '../../rowPolicy/policy'
-import { screenTables, isEngineTable } from '../layers/tableGuard'
+import { screenTables, isEngineTable, internalTables } from '../layers/tableGuard'
 import {
   getIncomingFks, getPkFields, getPkJavaType, hasCompositePk, getEffectivePkField,
   javaParseExpr, toCamelCase, toJavaType, javaCascadeDelete, javaPageHelper,
@@ -27,11 +27,15 @@ export function javaNeedsAccess(ast: AppAST): boolean {
   return ast.models.some(m => (m.rowPolicy && m.rowPolicy.rules.length > 0) || !!m.audit || isTableClosed(ast.authConfig?.tableAccess, m.dbTable))
 }
 
-/** Tabelas só do próprio app (gestão de acesso): o usuário final nunca as lê nem grava, só as chamadas internas. */
+/**
+ * Tabelas só do próprio app: as da gestão de acesso criadas pelo app e as internas que nenhuma tela usa (mb_logs, mb_help_feedback...).
+ * O usuário final nunca as lê nem grava pela API, só as chamadas internas do servidor (o frontend já as recusa; aqui vale também na API).
+ */
 function systemTables(ast: AppAST): Set<string> {
+  const out = new Set<string>(internalTables(ast).filter(t => !isEngineTable(t)).map(lastSeg))
   const a = ast.accessAdmin
-  if (!a) return new Set()
-  return new Set([a.perms.table, ...(a.groups.synthetic ? [a.groups.table] : []), ...(a.link.kind === 'table' && a.link.synthetic ? [a.link.table] : [])].map(lastSeg))
+  if (a) for (const t of [a.perms.table, ...(a.groups.synthetic ? [a.groups.table] : []), ...(a.link.kind === 'table' && a.link.synthetic ? [a.link.table] : [])]) out.add(lastSeg(t))
+  return out
 }
 
 /**

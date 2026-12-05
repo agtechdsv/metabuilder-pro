@@ -226,7 +226,7 @@ ${[...new Map(buildOptionsCode.map(l => [(/^\s*'([^']+)'/.exec(l) || [])[1] || l
             <div className="flex items-center gap-2 mt-1">
               <div className="w-8 h-1 bg-indigo-600 rounded-full" />
               <span className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400">
-                ${dict.form.system_tag}
+                {${JSON.stringify(String(route.description || route.title))}}
               </span>
             </div>
           </div>

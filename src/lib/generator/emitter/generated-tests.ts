@@ -1,5 +1,5 @@
 import type { AppAST, ModelNode } from '../ast'
-import { credentialColumns } from '../layers/actions'
+import { credentialColumns, cascadeDeleteStatements, cascadeLinksFor } from '../layers/actions'
 import { writableTables, internalTables, appHasLogin } from '../layers/tableGuard'
 
 const guardTableLists = (ast: AppAST) => ({ writable: writableTables(ast), internal: internalTables(ast), login: appHasLogin(ast) })
@@ -10,7 +10,9 @@ const guardTableLists = (ast: AppAST) => ({ writable: writableTables(ast), inter
  *
  *  - guarda de sessão e de tabelas (o que o navegador pode ler e gravar);
  *  - limite de tentativas do login;
- *  - ações de uma tabela de verdade (Node com PostgreSQL ou Oracle): sem sessão nada roda, texto continua texto, a página só ordena por coluna da tabela.
+ *  - ações de uma tabela de verdade (Node com PostgreSQL ou Oracle): sem sessão nada roda, texto continua texto, decimal com ponto, a página só
+ *    ordena por coluna da tabela, e a exclusão de um registro em uso é recusada sem apagar nada;
+ *  - releitura do cadastro da sessão: uma vez por minuto, sem ciclo (montar as permissões pede a sessão de novo).
  *
  * Não há teste de CRUD contra banco real: exigiria um banco no CI de quem recebe o projeto.
  */
@@ -18,7 +20,7 @@ const guardTableLists = (ast: AppAST) => ({ writable: writableTables(ast), inter
 const bare = (t: string) => String(t || '').split('.').pop()!.toLowerCase()
 
 /** Tabela usada nos testes das ações: tem tela, cria registros, sem regra por linha, sem automação e com uma coluna de texto comum. */
-function probeModel(ast: AppAST, writable: string[]): { model: ModelNode; file: string; textCol: string | null; sortCol: string } | null {
+function probeModel(ast: AppAST, writable: string[]): { model: ModelNode; file: string; textCol: string | null; sortCol: string; decimalCol: string | null } | null {
   const hooked = new Set((ast.bpm?.hookedTables || []).map(t => bare(t)))
   for (const m of ast.models) {
     const t = bare(m.dbTable)
@@ -31,7 +33,8 @@ function probeModel(ast: AppAST, writable: string[]): { model: ModelNode; file: 
     const text = usable.find(f => /char|text|string/i.test(f.dataType || '') && !/\buuid\b/i.test(f.dataType || ''))
     const sort = m.fields.find(f => !f.dbColumn.includes('.') && !secrets.has(f.dbColumn.toLowerCase()))
     if (!sort) continue
-    return { model: m, file: t, textCol: text?.dbColumn ?? null, sortCol: sort.dbColumn }
+    const decimal = usable.find(f => /^(numeric|decimal|number|float|real|double)/i.test(String(f.dataType || '').trim()) && !/\(\s*\d+\s*(,\s*0\s*)?\)/.test(String(f.dataType || '')))
+    return { model: m, file: t, textCol: text?.dbColumn ?? null, sortCol: sort.dbColumn, decimalCol: decimal?.dbColumn ?? null }
   }
   return null
 }
@@ -124,8 +127,21 @@ describe('limite de tentativas do login', () => {
 })
 `
 
+/** Tabela cuja exclusão é recusada enquanto outra tabela a usa (sem "Em cascata"): o teste confere que nada é apagado. */
+function blockedModel(ast: AppAST, writable: string[]): { model: ModelNode; file: string; table: string } | null {
+  const hooked = new Set((ast.bpm?.hookedTables || []).map(t => bare(t)))
+  for (const m of ast.models) {
+    const t = bare(m.dbTable)
+    if (!writable.includes(t) || hooked.has(t) || m.canDelete === false || (m.rowPolicy && m.rowPolicy.rules.length > 0)) continue
+    if (m.fields.filter(f => f.isPrimary).length !== 1) continue
+    const block = cascadeDeleteStatements(m, ast.models, 3, cascadeLinksFor(ast, m)).find(s => s.block)
+    if (block) return { model: m, file: t, table: bare(block.table) }
+  }
+  return null
+}
+
 /** Testes das ações de uma tabela (app Node com PostgreSQL ou Oracle). */
-function actionsTest(ast: AppAST, probe: NonNullable<ReturnType<typeof probeModel>>, login: boolean): string {
+function actionsTest(ast: AppAST, probe: NonNullable<ReturnType<typeof probeModel>>, login: boolean, blocked: ReturnType<typeof blockedModel>): string {
   const oracle = ast.dbStack === 'oracle'
   const M = probe.model.name
   const result = oracle ? "[{ ID: 1, __MB_TOTAL: 42 }]" : "{ rows: [{ id: 1, __mb_total: '42' }] }"
@@ -150,6 +166,7 @@ ${needsHeaders ? "vi.mock('next/headers', () => ({ headers: async () => new Head
 }))
 
 import { create${M}, get${M}Page, get${M}List } from '@/app/actions/${probe.file}'
+${blocked ? `import { delete${blocked.model.name} } from '@/app/actions/${blocked.file}'\n` : ''}
 
 const USER = { email: 'teste@exemplo.com', attrs: {}, exp: 9999999999, acc: { no: [], ro: [], wt: [], gr: [] } }
 
@@ -170,6 +187,23 @@ ${login
     const insert = h.calls.find(c => /^INSERT/i.test(c.sql))
     expect(insert, 'a ação deveria gravar').toBeTruthy()
     expect(JSON.stringify(insert!.params)).toContain('"1.000"')
+  })
+
+` : ''}${probe.decimalCol
+    ? `  it('decimal: com vírgula é pt-BR ("1.234,56"); sem vírgula o ponto é o decimal ("-23.550" continua -23.55)', async () => {
+    await create${M}({ ${JSON.stringify(probe.decimalCol)}: '1.234,56' })
+    expect(JSON.stringify(h.calls.find(c => /^INSERT/i.test(c.sql))!.params)).toContain('1234.56')
+    h.calls.length = 0
+    await create${M}({ ${JSON.stringify(probe.decimalCol)}: '-23.550' })
+    expect(JSON.stringify(h.calls.find(c => /^INSERT/i.test(c.sql))!.params)).toContain('-23.55')
+  })
+
+` : ''}${blocked
+    ? `  it('excluir um registro de ${blocked.file} que ${blocked.table} usa é recusado, e nada é apagado', async () => {
+    const res: any = await delete${blocked.model.name}('1')
+    expect(res.success).toBe(false)
+    expect(res.error).toMatch(/relacionamentos ativos/)
+    expect(h.calls.some(c => /^DELETE/i.test(c.sql))).toBe(false)
   })
 
 ` : ''}  it('a página vem do banco: ordena só por coluna da tabela, com deslocamento e total', async () => {
@@ -216,14 +250,54 @@ describe('ações da tabela ${probe.file} (frontend do app Java)', () => {
 `
 }
 
+/** Releitura do cadastro da sessão: lê uma vez por minuto e não entra em ciclo quando montar as permissões pede a sessão de novo. */
+function sessionRefreshTest(ast: AppAST, hasAccess: boolean): string {
+  const emailCol = ast.authConfig?.emailColumn || 'email'
+  return `import { describe, it, expect, vi } from 'vitest'
+
+// o cadastro e as permissões são dublês: o teste não precisa de banco
+const h = vi.hoisted(() => ({ finds: 0 }))
+vi.mock('@/lib/auth-user', () => ({ findAuthUsers: async (email: string) => { h.finds++; return [{ ${JSON.stringify(emailCol)}: email }] } }))
+vi.mock('@/lib/session-server', () => ({ getSessionUser: async () => null }))
+${hasAccess ? `// como as ações reais: montar as permissões lê grupos e vínculos pelas ações, que pedem o usuário da sessão de novo
+vi.mock('@/lib/access-control', () => ({
+  loadAccess: async (row: Record<string, unknown>) => {
+    const m = await import('@/lib/session-refresh')
+    await m.refreshSessionUser({ email: String(row[${JSON.stringify(emailCol)}]) } as never)
+    return { no: [], ro: [], wt: [], gr: [] }
+  },
+}))
+` : ''}
+import { refreshSessionUser } from '@/lib/session-refresh'
+
+describe('releitura do cadastro da sessão', () => {
+  it('lê o cadastro uma vez, mesmo com pedidos simultâneos (e sem ciclo)', async () => {
+    const users = await Promise.all([1, 2, 3].map(() => refreshSessionUser({ email: 'ana@exemplo.com' } as never)))
+    expect(users.every(u => u && u.email === 'ana@exemplo.com')).toBe(true)
+    expect(h.finds).toBe(1)
+  })
+
+  it('dentro do minuto não relê', async () => {
+    const before = h.finds
+    await refreshSessionUser({ email: 'ana@exemplo.com' } as never)
+    expect(h.finds).toBe(before)
+  })
+})
+`
+}
+
 /** Os arquivos de teste (caminho relativo à pasta do app) que fazem sentido para este projeto. */
 export function generatedTestFiles(ast: AppAST, files: Map<string, string>, prefix: string, kind: 'node' | 'java-frontend'): Array<[string, string]> {
   const out: Array<[string, string]> = [['tests/table-guard.test.ts', GUARD_TEST(ast)]]
   if (files.has(prefix + 'lib/login-limit.ts')) out.push(['tests/login-limit.test.ts', LOGIN_LIMIT_TEST])
+  const refresh = files.get(prefix + 'lib/session-refresh.ts')
+  if (refresh && files.has(prefix + 'lib/auth-user.ts')) out.push(['tests/session-refresh.test.ts', sessionRefreshTest(ast, refresh.includes("from '@/lib/access-control'"))])
   const { writable, login } = guardTableLists(ast)
   const probe = probeModel(ast, writable)
   if (!probe || !files.has(prefix + 'app/actions/' + probe.file + '.ts')) return out
-  if (kind === 'node' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle')) out.push(['tests/actions.test.ts', actionsTest(ast, probe, login)])
+  const blocked = blockedModel(ast, writable)
+  const blockedOk = blocked && files.has(prefix + 'app/actions/' + blocked.file + '.ts') ? blocked : null
+  if (kind === 'node' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle')) out.push(['tests/actions.test.ts', actionsTest(ast, probe, login, blockedOk)])
   if (kind === 'java-frontend' && login) out.push(['tests/actions.test.ts', javaActionsTest(probe)])
   return out
 }

@@ -1,8 +1,10 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { accessStatements } from '../accessAdmin'
 import { generateJavaSystemLogin } from './java-spring-login'
+import { generateJavaFirstAdmin } from './java-spring-first-admin'
 import { credentialColumns, cascadeDeleteStatements, cascadeSql, cascadeLinksFor, inUseMessage } from '../layers/actions'
-import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
+import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts, javaApprovalsEnabled } from './java-spring-bpm'
+import { childLockLinks } from '../layers/components/document-batch'
 import { generateJavaDocument } from './java-spring-document'
 import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
 
@@ -96,6 +98,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
   if (ast.jwtEnabled) generateJwtFiles(ast, files, basePkg, groupId)
   // login: a senha é conferida aqui (POST /api/system/login), o hash nunca sai da API
   generateJavaSystemLogin(ast, files, basePkg, groupId)
+  // banco vazio: MB_ADMIN_EMAIL/MB_ADMIN_PASSWORD criam o primeiro administrador na primeira subida
+  generateJavaFirstAdmin(ast, files, basePkg, groupId)
   // acesso por linha, tabela fechada e auditoria: o backend aplica as regras do usuário que vem no JWT
   if (javaNeedsAccess(ast)) {
     generateJavaAccess(ast, files, basePkg, groupId)
@@ -476,7 +480,7 @@ function generatePomXml(ast: AppAST): string {
   <artifactId>${artifactId}</artifactId>
   <version>1.0.0</version>
   <name>${ast.projectName} Backend</name>
-  <description>API REST gerada pelo MetaBuilder Pro</description>
+  <description>API REST do ${xmlText(ast.projectName)}</description>
 
   <properties>
     <java.version>${javaVersion}</java.version>
@@ -682,8 +686,8 @@ function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
     `spring.data.web.pageable.page-serialization-mode=via-dto`,
     ``,
     `# ── Logging SQL & Connection Pool ──`,
-    `# Para ver os valores dos parâmetros em desenvolvimento use logging.level.org.hibernate.orm.jdbc.bind=TRACE (podem aparecer dados sensíveis).`,
-    `logging.level.org.hibernate.SQL=DEBUG`,
+    `# SQL no log só quando pedido: LOGGING_LEVEL_ORG_HIBERNATE_SQL=DEBUG no ambiente (e ...ORM_JDBC_BIND=TRACE para os valores; podem aparecer dados sensíveis).`,
+    `logging.level.org.hibernate.SQL=WARN`,
     `logging.level.com.zaxxer.hikari=INFO`,
     ``,
     `# ── CORS ──`,
@@ -897,7 +901,7 @@ public class OpenApiConfig {
         return new OpenAPI()
             .info(new Info()
                 .title("${ast.projectName} API")
-                .description("API REST gerada pelo MetaBuilder Pro")
+                .description(${JSON.stringify("API REST do " + String(ast.projectName || ""))})
                 .version("1.0.0"));
     }
 }
@@ -1273,11 +1277,27 @@ export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: s
   // desce também pelos itens e subitens (pedido -> itens -> subitens), até 3 níveis, as mais fundas primeiro
   // "Em cascata" marcado no botão Excluir: apaga junto o que aponta para o registro; sem a opção, recusa a exclusão (409) enquanto houver linhas
   const cascata = cascadeDeleteStatements(model, ast.models, 3, cascadeLinksFor(ast, model))
-  if (cascata.length === 0) return vazio
+  // gestão de acesso: excluir um grupo apaga as permissões e os vínculos dele; excluir um usuário apaga os vínculos (na mesma transação,
+  // então o frontend faz uma chamada só e nada fica pela metade). Comparação como texto: a coluna das permissões é texto e a chave pode ser número
+  const a = ast.accessAdmin
+  const bareOf = (t: unknown) => String(t || '').split('.').pop()!.toLowerCase()
+  const textType = ast.dbStack === 'mysql' ? 'CHAR(64)' : 'VARCHAR(64)'
+  const sameText = (col: string) => `CAST(${col} AS ${textType}) = CAST(:id AS ${textType})`
+  const accessCleanups: string[] = []
+  if (a) {
+    const t = bareOf(model.dbTable)
+    if (t === bareOf(a.groups.table)) {
+      accessCleanups.push(`DELETE FROM ${a.perms.table} WHERE ${sameText(a.perms.roleCol)}`)
+      if (a.link.kind === 'table') accessCleanups.push(`DELETE FROM ${a.link.table} WHERE ${sameText(a.link.roleCol)}`)
+    }
+    if (t === bareOf(a.usersTable) && a.link.kind === 'table') accessCleanups.push(`DELETE FROM ${a.link.table} WHERE ${sameText(a.link.userCol)}`)
+  }
+  if (cascata.length === 0 && accessCleanups.length === 0) return vazio
   const q = ast.dbStack === 'mysql' ? '`' : '\\"'
   // coluna de auditoria (criado_por/atualizado_por): o registro fica, só a referência ao usuário excluído é anulada
   const checks = cascata.filter(c => c.block).map(c => `        if (em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).setMaxResults(1).getResultList().size() > 0)\n            throw new ResponseStatusException(HttpStatus.CONFLICT, ${JSON.stringify(inUseMessage(c.table))});`)
-  const stmts = [...checks, ...cascata.filter(c => !c.block).map(c => `        em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).executeUpdate();`)]
+  const stmts = [...checks, ...cascata.filter(c => !c.block).map(c => `        em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).executeUpdate();`),
+    ...accessCleanups.map(sql => `        em.createNativeQuery(${JSON.stringify(sql)}).setParameter("id", id).executeUpdate();`)]
   return {
     fieldCode: '    @PersistenceContext\n    private EntityManager em;\n',
     imports: ['import jakarta.persistence.EntityManager;', 'import jakarta.persistence.PersistenceContext;', 'import org.springframework.transaction.annotation.Transactional;', ...(checks.length ? ['import org.springframework.http.HttpStatus;', 'import org.springframework.web.server.ResponseStatusException;'] : [])],
@@ -1414,6 +1434,8 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
   const pkColumns = (isComposite ? getPkFields(model) : [getEffectivePkField(model)]).filter(Boolean).map(f => (f as FieldNode).dbColumn)
   // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos
   const bpmParts = javaBpmHooked(ast, model) ? javaBpmControllerParts(groupId, model, pkColumns) : null
+  // itens de um registro com aprovação: enquanto o pai aguarda (trava ligada), criar/editar/excluir o item direto pela API também é recusado
+  const lockLink = javaApprovalsEnabled(ast) ? childLockLinks(ast)[String(model.dbTable || '').split('.').pop()!.toLowerCase()] : undefined
   const childModelOf = (out: OutgoingSubResourceDef) => ast.models.find(m => m.name === out.childModelName)
   const childFkType = (out: OutgoingSubResourceDef) => {
     const f = ast.models.find(m => m.name === out.childModelName)?.fields.find(x => x.dbColumn === out.fkField)
@@ -1443,8 +1465,9 @@ function generateControllerClass(model: ModelNode, ast: AppAST, groupId: string,
     `import java.util.HashMap;`,
     `import java.util.Map;`,
     (!isComposite ? pkImport(pkType) : ``),
-    ...(bpmParts ? bpmParts.imports : [])
-  ].filter(Boolean).join('\n')
+    ...(bpmParts ? bpmParts.imports : []),
+    ...(lockLink ? ['import com.fasterxml.jackson.core.type.TypeReference;', 'import java.util.LinkedHashMap;'] : [])
+  ].filter(Boolean).filter((l, i, a) => a.indexOf(l) === i).join('\n')
 
   const searchEndpoint = `
     @GetMapping("/search")
@@ -1525,9 +1548,36 @@ ${[...pkColumns, ...(guarded ? auditCols : [])].map(c => `        patch.remove("
         return ResponseEntity.noContent().build();
 `)
 
+  const idType = isComposite ? `${model.name}Id` : pkType
+  const lockCheck = (entityExpr: string, idExpr: string) => lockLink ? `        { String lockMsg = parentLock(${entityExpr}, ${idExpr}); if (lockMsg != null) return ResponseEntity.status(409).body(Map.of("message", lockMsg)); }\n` : ''
+  const lockHelper = lockLink ? `
+    // itens de um registro que aguarda aprovação (trava ligada): o servidor não os grava nem exclui, nem pelo documento nem direto por aqui
+    private static final String[][] PARENT_LOCKS = { ${lockLink.links.map(l => `{ ${JSON.stringify(l.fk)}, ${JSON.stringify(l.parent)} }`).join(', ')} };
+${bpmParts ? '' : `    private final ${groupId}.bpm.BpmService bpm;\n`}
+    /** O pai do item (o que chegou e o que está no banco) aguarda aprovação? Devolve a mensagem de bloqueio ou null. */
+    private String parentLock(Object incoming, ${idType} id) throws Exception {
+        if (bpm.isApplyingApproved()) return null;
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        if (incoming != null) rows.add(mapper.convertValue(incoming, new TypeReference<LinkedHashMap<String, Object>>() { }));
+        if (id != null) service.findById(id).ifPresent(e -> rows.add(mapper.convertValue(e, new TypeReference<LinkedHashMap<String, Object>>() { })));
+        for (String[] p : PARENT_LOCKS) {
+            for (Map<String, Object> row : rows) {
+                Object parentId = null;
+                for (Map.Entry<String, Object> e : row.entrySet()) if (e.getKey().equalsIgnoreCase(p[0])) parentId = e.getValue();
+                String msg = bpm.parentLockMessage(p[1], parentId);
+                if (msg != null) return msg;
+            }
+        }
+        return null;
+    }
+` : ''
+  const lockedCreate = lockLink && !createGuard ? lockCheck('entity', 'null') + createBody : createBody
+  const lockedUpdate = lockLink && !updateGuard ? lockCheck('body', keyExpr) + updateBodyFinal : updateBodyFinal
+  const lockedDelete = lockLink && !deleteGuard ? lockCheck('null', keyExpr) + deleteBody : deleteBody
+
   return `package ${groupId}.controllers;
 
-${imports}
+${imports}${lockLink ? '\nimport java.util.List;' : ''}
 
 @RestController
 @RequestMapping("/api/${mapping}")
@@ -1538,7 +1588,7 @@ public class ${model.name}Controller {
     private final ${model.name}Service service;
     private final ObjectMapper mapper;
 ${outgoingSubResources.map(out => `    private final ${out.childModelName}Service ${toCamelCase(out.childModelName)}Service;`).join('\n')}
-${bpmParts ? bpmParts.field + '\n' : ''}${bpmParts ? bpmParts.helpers : ''}${bpmParts ? bpmParts.heldWriter({ keyOfPk, patchRemovals: [...pkColumns, ...(guarded ? auditCols : [])], guarded, canCreate: model.canCreate !== false, canUpdate: model.canUpdate !== false, canDelete: model.canDelete !== false }) : ''}
+${bpmParts ? bpmParts.field + '\n' : ''}${bpmParts ? bpmParts.helpers : ''}${lockHelper}${bpmParts ? bpmParts.heldWriter({ keyOfPk, patchRemovals: [...pkColumns, ...(guarded ? auditCols : [])], guarded, canCreate: model.canCreate !== false, canUpdate: model.canUpdate !== false, canDelete: model.canDelete !== false }) : ''}
     @GetMapping
     public ResponseEntity<Page<${model.name}>> list(
             @RequestParam Map<String, String> allParams,
@@ -1579,18 +1629,18 @@ ${searchEndpoint}${incomingEndpoints}${outgoingEndpoints}
     }
 
     @PostMapping
-    public ResponseEntity<?> create(@RequestBody @Valid ${model.name} entity)${bpmParts ? ' throws Exception' : ''} {
-${createBody}    }
+    public ResponseEntity<?> create(@RequestBody @Valid ${model.name} entity)${bpmParts || lockLink ? ' throws Exception' : ''} {
+${lockedCreate}    }
 
     @PutMapping("/{id}")
     public ResponseEntity<?> update(
             @PathVariable ${pathType} id,
             @RequestBody JsonNode body) throws Exception {
-${updateBodyFinal}    }
+${lockedUpdate}    }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@PathVariable ${pathType} id)${bpmParts ? ' throws Exception' : ''} {
-${deleteBody}    }
+    public ResponseEntity<?> delete(@PathVariable ${pathType} id)${bpmParts || lockLink ? ' throws Exception' : ''} {
+${lockedDelete}    }
 }
 `
 }
@@ -1632,24 +1682,13 @@ A API utiliza autenticação **Stateless** com tokens JWT (algoritmo HMAC-SHA256
 
 > **Antes de publicar:** a chave \`JWT_SECRET\` foi gerada para este projeto na exportação. Em produção defina a sua própria pela variável de ambiente e não publique o \`local.properties\`/\`.env\`. ${javaNeedsAccess(ast) ? 'As regras de acesso das tabelas (permissões, regras por linha, auditoria e tabelas só do sistema) estão em \`src/main/resources/mb-access.json\` e valem em toda consulta e gravação (pacote \`access\`).' : 'Este backend não tem regras de acesso por tabela: quem protege as tabelas é o servidor do frontend (sessão obrigatória e tabelas das telas), o único que conhece o \`JWT_SECRET\`.'}
 
-### 1. Obter Token de Acesso
-\`\`\`bash
-curl -X POST http://localhost:${port}/api/auth/login \\
-  -H "Content-Type: application/json" \\
-  -d '{"email": "admin@metabuilder.com", "password": "senhaSegura123"}'
-\`\`\`
+### Quem emite o token
+O login dos usuários é feito pelo **frontend** (Next.js): ele confere a senha aqui no backend (\`POST /api/system/login\`, chamada interna) e, a cada chamada à API, assina um JWT HS256 com o mesmo \`JWT_SECRET\`, com a claim \`email\` do usuário logado. O backend aceita só tokens assinados com esse segredo e com o e-mail (ou a claim \`sys\` das chamadas internas do servidor).
 
-**Resposta (200 OK):**
-\`\`\`json
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "email": "admin@metabuilder.com",
-  "expiresIn": 86400000
-}
-\`\`\`
+\`POST /api/auth/login\` existe só por compatibilidade e responde **501**: emitir token sem o frontend deixaria a senha fora da conferência.
 
-### 2. Consumir Endpoints Protegidos
-Envie o token no header \`Authorization\`:
+### Chamadas manuais (desenvolvimento)
+Gere um JWT HS256 com o \`JWT_SECRET\` do \`local.properties\` e a claim \`email\` de um usuário cadastrado, e envie no header \`Authorization\`:
 \`\`\`bash
 curl -X GET http://localhost:${port}/api/${ast.models[0] ? sanitizeTableForMapping(ast.models[0].dbTable) : 'dados'} \\
   -H "Authorization: Bearer <SEU_TOKEN_AQUI>"
@@ -1664,7 +1703,7 @@ ${ast.migrationEngine === 'liquibase'
 - Changelog mestre: \`src/main/resources/db/changelog/db.changelog-master.yaml\`
 - As tabelas e constraints são aplicadas automaticamente no boot do Spring Boot.`
   : `O versionamento de banco é automatizado com **Flyway** (opção "Gerar Migrations SQL" da exportação; vem **desligada** por padrão, e só quem a liga recebe estes arquivos):
-- **\`V1__init.sql\`** (\`src/main/resources/db/migration/\`): cria as tabelas do projeto, como estavam no MetaBuilder no momento da exportação${ast.dbStack === 'oracle' ? '' : ' (com \`IF NOT EXISTS\`)'}. Não traz índices, chaves estrangeiras nem dados.
+- **\`V1__init.sql\`** (\`src/main/resources/db/migration/\`): cria as tabelas do projeto, como estavam no MetaBuilder no momento da exportação${ast.dbStack === 'oracle' ? '' : ' (com \`IF NOT EXISTS\`)'}. Traz as chaves estrangeiras e os índices das colunas de ligação; não traz dados.
 - **Banco que já existe** (o caso comum no MetaBuilder, que trabalha sobre o banco do cliente): o app sobe com \`spring.flyway.baseline-on-migrate=true\`. Se o esquema já tem tabelas e ainda não tem o histórico do Flyway, ele registra o estado atual como a versão 1 e **não executa** o \`V1__init.sql\`; só as migrações seguintes (\`V2\`, \`V3\`...) rodam.
 - **Banco vazio**: o \`V1__init.sql\` cria as tabelas na primeira subida.
 - **Novas alterações de schema**: crie arquivos \`V2__descricao.sql\`, \`V3__outra.sql\`... na mesma pasta. Eles rodam em ordem, uma única vez cada, na inicialização.
@@ -1688,6 +1727,10 @@ docker build -t ${ast.projectSlug}-backend:latest .
 docker run -d \\
   --name ${ast.projectSlug}-backend \\
   -p ${port}:${port} \\
+  -e SPRING_DATASOURCE_URL="jdbc:..." \\
+  -e SPRING_DATASOURCE_USERNAME="usuario" \\
+  -e SPRING_DATASOURCE_PASSWORD="senha" \\${ast.jwtEnabled ? `
+  -e JWT_SECRET="o mesmo do frontend" \\` : ''}
   ${ast.projectSlug}-backend:latest
 \`\`\`
 ` : ''
@@ -1701,7 +1744,7 @@ Execute a suíte de testes com o Maven Wrapper:
 sh ./mvnw test
 
 # Executar apenas testes de uma classe específica
-sh ./mvnw test -Dtest=${ast.models[0] ? ast.models[0].name : 'App'}ServiceTest
+sh ./mvnw test -Dtest=${javaNeedsAccess(ast) ? 'AccessRulesTest' : (ast.models[0] ? ast.models[0].name : 'App') + (ast.generateServiceTests ? 'ServiceTest' : 'ControllerTest')}
 \`\`\`
 ` : ''
 
@@ -1734,17 +1777,16 @@ sh ./mvnw test -Dtest=${ast.models[0] ? ast.models[0].name : 'App'}ServiceTest
 
 ## ⚙️ Configuração do Ambiente
 
-1. Crie o arquivo de configuração baseado no exemplo:
-\`\`\`bash
-cp .env.example .env
+**Desenvolvimento:** a exportação já criou \`backend/local.properties\` (fora do Git e da imagem Docker) com a conexão do banco${ast.jwtEnabled ? ' e o \`JWT_SECRET\`' : ''}. O \`application.properties\` o importa e não guarda segredo nenhum. Para trocar de banco, edite o \`local.properties\`:
+\`\`\`properties
+spring.datasource.url=jdbc:...
+spring.datasource.username=...
+spring.datasource.password=...
 \`\`\`
 
-2. Verifique as credenciais no arquivo \`src/main/resources/application.properties\`:
-\`\`\`properties
-spring.datasource.url=jdbc:... # configure a URL JDBC correta
-spring.datasource.username=seu_usuario
-spring.datasource.password=sua_senha
-\`\`\`
+**Produção:** variáveis de ambiente, que o Spring lê direto: \`SPRING_DATASOURCE_URL\`, \`SPRING_DATASOURCE_USERNAME\`, \`SPRING_DATASOURCE_PASSWORD\`${ast.jwtEnabled ? ' e \`JWT_SECRET\`' : ''}. O \`.env.example\` lista todas; ele serve ao \`docker compose\` (copie para \`.env\` ao lado do compose), não ao Spring.${ast.accessAdmin && ast.authConfig?.authType === 'database' ? `
+
+**Primeiro acesso num banco vazio:** suba o backend uma vez com \`MB_ADMIN_EMAIL\` e \`MB_ADMIN_PASSWORD\` (e, se quiser, \`MB_ADMIN_NAME\`). Como a tabela de usuários está vazia, ele cria o grupo "Administradores" com escrita em todas as telas, o usuário e o vínculo (\`config/FirstAdminSetup.java\`). Com usuários já cadastrados, nada acontece. Depois de entrar, tire \`MB_ADMIN_PASSWORD\` do ambiente e troque a senha pela tela de usuários.` : ''}
 
 ---
 
@@ -1812,7 +1854,7 @@ ${ast.generateDockerfile ? '├── Dockerfile                            # Do
 |---|---|---|
 | \`Port ${port} is already in use\` | A porta configurada já está em uso por outro processo | Altere \`server.port\` no \`application.properties\` ou encerre o processo conflitante |
 | \`Connection to localhost refused\` | O banco de dados ${dbStackUpper} não está ativo | Inicie o serviço do banco de dados ou use o \`docker-compose up db -d\` |
-| \`401 Unauthorized\` | Token JWT ausente ou inválido | Faça login em \`POST /api/auth/login\` e adicione o header \`Authorization: Bearer <token>\` |
+| \`401 Unauthorized\` | Token JWT ausente, vencido ou assinado com outro segredo | Confira se o \`JWT_SECRET\` do frontend é o mesmo do backend; em chamadas manuais, veja "Chamadas manuais" acima |
 | \`CORS header missing\` | Requisições vindas de portas não liberadas | Ajuste \`app.cors.allowed-origins\` em \`application.properties\` |
 
 ${javaVersion === 21 ? `---
@@ -2515,6 +2557,8 @@ ${javaCascadeDelete(model, ast).fieldCode ? `
         ast.jwtEnabled ? `    @MockBean\n    private ${groupId}.security.JwtUtil jwtUtil;` : '',
         // o controlador com automações injeta um EntityManager (@PersistenceContext): sem banco, a fábrica é de mentira
         javaBpmHooked(ast, model) ? `    @MockBean\n    private ${groupId}.bpm.BpmService bpmService;\n\n    @MockBean\n    private jakarta.persistence.EntityManagerFactory entityManagerFactory;` : '',
+        // item de um registro com aprovação (trava do pai): o controlador injeta o serviço das automações só para conferir a trava
+        !javaBpmHooked(ast, model) && javaApprovalsEnabled(ast) && childLockLinks(ast)[String(model.dbTable || '').split('.').pop()!.toLowerCase()] ? `    @MockBean\n    private ${groupId}.bpm.BpmService bpmService;` : '',
       ].filter(Boolean).join('\n\n')
 
       files.set(`${testBasePkg}/controllers/${model.name}ControllerTest.java`, `package ${groupId}.controllers;
@@ -2973,4 +3017,9 @@ ${modelsRows}
 - 📙 [Documentação Completa do Frontend (Next.js)](./frontend/README.md)
 - 🚢 [Guia para subir em produção](./DEPLOY.md) (Docker Compose, Windows Server, Kubernetes)
 `
+}
+
+/** Texto seguro dentro de um elemento XML (pom.xml). */
+function xmlText(v: unknown): string {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }

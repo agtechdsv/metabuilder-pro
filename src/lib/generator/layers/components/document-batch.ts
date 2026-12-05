@@ -49,6 +49,47 @@ export function childLockLinks(ast: AppAST): Record<string, { table: string; pk:
   return out
 }
 
+/**
+ * O que um documento pode levar: a tabela do mestre e as dos itens e subitens das abas da tela (family), como cada item aponta para o pai
+ * (links: coluna da chave estrangeira e tabela do pai) e o nome canônico de cada tabela (canon: nome do modelo ou da tabela → tabela sem esquema).
+ * Um documento que traga operação de outra tabela é recusado; retido para aprovação, cada item precisa apontar para o próprio documento.
+ */
+export function documentFamily(ast: AppAST): {
+  family: Record<string, string[]>
+  links: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }>
+  canon: Record<string, string>
+} {
+  const bare = (t: unknown) => String(t || '').split('.').pop()!.toLowerCase()
+  const canon: Record<string, string> = {}
+  for (const m of ast.models) { if (!m.dbTable) continue; canon[bare(m.dbTable)] = bare(m.dbTable); canon[String(m.name).toLowerCase()] = bare(m.dbTable) }
+  const family: Record<string, string[]> = {}
+  const links: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> = {}
+  const addFamily = (master: string, child: string) => { const f = (family[master] ||= []); if (child && child !== master && !f.includes(child)) f.push(child) }
+  const addLink = (childRaw: string, fk: string, parentRaw: string) => {
+    const child = bare(childRaw), parent = bare(parentRaw)
+    if (!child || !parent || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fk || '')) return
+    const m = ast.models.find(x => x.dbTable && bare(x.dbTable) === child)
+    if (!m) return
+    const e = (links[child] ||= { table: m.dbTable, pk: m.fields.find(f => f.isPrimary)?.dbColumn || 'id', links: [] })
+    if (!e.links.some(l => l.fk === fk && l.parent === parent)) e.links.push({ fk, parent })
+  }
+  for (const r of ast.routes || []) {
+    const master = bare(r.modelTable)
+    if (!master) continue
+    for (const tab of r.relationTabs || []) {
+      const child = bare(tab.relatedTable)
+      addFamily(master, child)
+      addLink(tab.relatedTable, tab.foreignKey, r.modelTable)
+      for (const sub of tab.subDetails || []) {
+        addFamily(master, bare(sub.relatedTable))
+        addFamily(child, bare(sub.relatedTable))
+        addLink(sub.relatedTable, sub.foreignKey, tab.relatedTable)
+      }
+    }
+  }
+  return { family, links, canon }
+}
+
 export function generateDocumentBatch(ast: AppAST, files: Map<string, string>) {
   const enabled = documentSaveEnabled(ast)
   const appr = approvalsEnabledFor(ast) && ast.backendStack !== 'java-spring'
@@ -150,9 +191,11 @@ export async function saveDocument(_input: { ops: any[] }): Promise<any> {
   const fileOf = (m: { name: string }) => m.name.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '')
   const pkOf = (m: { fields: Array<{ isPrimary: boolean; dbColumn: string }> }) => m.fields.find(f => f.isPrimary)?.dbColumn || 'id'
 
+  const fam = documentFamily(ast)
+  const oracleDoc = ast.dbStack === 'oracle'
   files.set('app/actions/document.ts', `'use server'
 // ARQUIVO GERADO pelo MetaBuilder — grava o documento (mestre + itens + subitens) numa transação do banco: tudo ou nada.
-import { runInTransaction } from './db'
+import { runInTransaction${appr ? ', query' : ''} } from './db'
 ${appr ? "import { bpmAttachHeldOps, bpmApplyingApproved, bpmParentLock } from '@/lib/bpm/runtime'\n" : ''}${models.map(m => `import { create${m.name} as create_${fileOf(m)}, update${m.name} as update_${fileOf(m)} } from './${fileOf(m)}'`).join('\n')}
 
 type Op = { ref: string; kind: 'create' | 'update'; table: string; id?: any; data?: Record<string, any> }
@@ -163,6 +206,45 @@ ${models.map(m => `  ${JSON.stringify(m.dbTable.split('.').pop()!.toLowerCase())
 ${models.filter(m => m.name.toLowerCase() !== m.dbTable.split('.').pop()!.toLowerCase()).map(m => `  ${JSON.stringify(m.name.toLowerCase())}: { create: create_${fileOf(m)}, update: update_${fileOf(m)}, pk: ${JSON.stringify(pkOf(m))} },`).join('\n')}
 }
 
+// o documento leva só o mestre e os itens/subitens das abas da tela: operação de outra tabela é recusada
+const CANON: Record<string, string> = ${JSON.stringify(fam.canon)}
+const FAMILY: Record<string, string[]> = ${JSON.stringify(fam.family)}
+const canonOf = (t: any) => { const k = String(t || '').split('.').pop()!.toLowerCase(); return CANON[k] || k }
+
+function checkFamily(ops: Op[]): void {
+  const root = canonOf(ops[0]?.table)
+  const allowed = new Set([root, ...(FAMILY[root] || [])])
+  for (const op of ops.slice(1)) if (!allowed.has(canonOf(op?.table))) throw new Error('O documento só grava o registro e os itens dele.')
+}
+${appr ? `
+// retido para aprovação: a tarefa guarda o documento inteiro e a aprovação o grava sem os "Antes de..." e sem as travas. Cada item precisa
+// apontar para o próprio documento (o pai é uma referência dele ou um registro editado nele), senão o aprovador gravaria o que não viu.
+const DOC_LINKS: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> = ${JSON.stringify(fam.links)}
+const quoteName = (t: string) => t.split('.').map(p => '"' + p.replace(/"/g, '') + '"').join('.')
+
+async function checkHeldBelongs(ops: Op[]): Promise<void> {
+  const refs = new Set(ops.map(o => String(o?.ref)))
+  const docIds = new Set<string>()
+  for (const o of ops) if (o?.kind === 'update' && o.id !== undefined && o.id !== null && !REF.test(String(o.id))) docIds.add(canonOf(o.table) + ':' + String(o.id))
+  for (const o of ops.slice(1)) {
+    const link = DOC_LINKS[canonOf(o?.table)]
+    if (!link) throw new Error('O documento só grava o registro e os itens dele.')
+    let ok = false
+    for (const l of link.links) {
+      let v: any = o.data ? o.data[l.fk] : undefined
+      if ((v === undefined || v === null || v === '') && o.kind === 'update' && o.id !== undefined && o.id !== null) {
+        const r: any = await query('SELECT ' + quoteName(l.fk) + ' AS "fk" FROM ' + quoteName(link.table) + ' WHERE ' + quoteName(link.pk) + ' = ${oracleDoc ? ':1' : '$1'}', [o.id])
+        const rows: any[] = Array.isArray(r) ? r : (r?.rows || [])
+        const k = rows[0] ? Object.keys(rows[0]).find(x => x.toLowerCase() === 'fk') : undefined
+        v = k ? rows[0][k] : undefined
+      }
+      if (v === undefined || v === null || v === '') continue
+      if ((REF.test(String(v)) && refs.has(String(v))) || docIds.has(l.parent + ':' + String(v))) { ok = true; break }
+    }
+    if (!ok) throw new Error('O documento retido para aprovação só pode levar os itens do próprio registro.')
+  }
+}
+` : ''}
 ${appr ? '// itens de uma tabela com aprovação: enquanto o pai aguarda aprovação (trava ligada), o servidor não os grava\nconst CHILD_LINKS: Record<string, { table: string; pk: string; links: { fk: string; parent: string }[] }> = ' + JSON.stringify(childLinks) + '\n\n' : ''}const REF = /^__mbref__\\d+$/
 class HeldRef extends Error {}
 
@@ -183,6 +265,7 @@ export async function saveDocument(input: { ops: Op[] }): Promise<{ ok: true; id
     const ops = Array.isArray(input?.ops) ? input.ops : []
     if (ops.length === 0) return { ok: true, ids: {} }
     if (ops.length > 5000) return { ok: false, error: 'Documento grande demais.' }
+    checkFamily(ops)
     let heldMessage = ''
     let savedCount = 0
 ${appr ? "    let rootTask = ''\n    // gravando um documento JÁ aprovado: o pai não está mais travado e nenhum \"Antes de...\" roda (mestre e itens)\n    const approved = bpmApplyingApproved()\n" : ''}    const ids = await runInTransaction(async () => {
@@ -212,7 +295,7 @@ ${appr ? "        // o mestre (primeira operação) ficou retido: o documento IN
           if (id !== undefined && id !== null && id !== '') ids[op.ref] = id
         }
       }
-${appr ? "      if (rootTask) await bpmAttachHeldOps(rootTask, ops)\n" : ''}      return ids
+${appr ? "      if (rootTask) { await checkHeldBelongs(ops); await bpmAttachHeldOps(rootTask, ops) }\n" : ''}      return ids
     })
     return heldMessage ? { ok: true, ids, held: heldMessage, saved: savedCount } : { ok: true, ids }
   } catch (e: any) {

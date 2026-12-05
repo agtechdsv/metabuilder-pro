@@ -61,6 +61,15 @@ describe('app Node (PostgreSQL): código gerado rodando', () => {
     expect(insert.params).toContain(1234.56)
   })
 
+  it('coluna decimal sem vírgula: o ponto é o decimal ("-23.550" é uma latitude); dois pontos só podem ser milhar', async () => {
+    calls.length = 0
+    await produtos.createProdutos({ codigo: 'a', preco: '-23.550' })
+    expect(calls.find(c => /^INSERT/i.test(c.sql))!.params).toContain(-23.55)
+    calls.length = 0
+    await produtos.createProdutos({ codigo: 'b', preco: '1.234.567' })
+    expect(calls.find(c => /^INSERT/i.test(c.sql))!.params).toContain(1234567)
+  })
+
   it('a página vem do banco: ordenação permitida, LIMIT/OFFSET e total; coluna desconhecida cai na ordem padrão', async () => {
     calls.length = 0
     const pg = await produtos.getProdutosPage({ sortBy: 'codigo', sortOrder: 'desc', page: 3, limit: 10 })

@@ -10,7 +10,9 @@ export function toCamel(str: string): string {
 }
 
 export function toPascalCase(str: string): string {
-  return str
+  // nome todo em maiúsculas (o padrão do Oracle: ITENS_PEDIDO) vira minúsculo antes, para as palavras se separarem (ItensPedido, não ITENSPEDIDO)
+  const base = /[a-z]/.test(str) ? str : str.toLowerCase()
+  return base
     .replace(/[^a-zA-Z0-9]+(.)/g, (_m, c) => c.toUpperCase())
     .replace(/^[a-z]/, (m) => m.toUpperCase())
 }

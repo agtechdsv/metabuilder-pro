@@ -1,4 +1,5 @@
 import { AppAST } from '../ast'
+import { scrubInternalRefs } from './scrub-internal-refs'
 import { finalizeActionGuards } from '../layers/tableGuard'
 import { hoistSharedHelpers } from '../layers/sharedHelpers'
 import { generateNodeReadme } from './node-readme'
@@ -74,6 +75,8 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
   applyProjectTooling(ast, files)
   // README montado dos arquivos que existem (o que ele cita existe)
   if (!files.has('README.md')) files.set('README.md', generateNodeReadme(ast, files))
+  // comentários sem caminhos internos da plataforma (cli/..., src/lib/...)
+  scrubInternalRefs(files)
 
   return files
 }

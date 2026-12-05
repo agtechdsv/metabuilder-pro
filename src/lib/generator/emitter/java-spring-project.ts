@@ -1,4 +1,5 @@
 import { AppAST } from '../ast'
+import { scrubInternalRefs } from './scrub-internal-refs'
 import { generateJavaFrontend } from './java-spring-frontend'
 import { generateSpringBootBackend, generateRootReadme, randomJwtSecret, generateBackendDockerfile } from './java-spring-backend'
 import { addJavaDeployPack } from './deploy-pack'
@@ -77,6 +78,8 @@ export function generateJavaSpringProject(input: AppAST): Map<string, string> {
 
   // BLOCO 3 — Root README
   files.set('README.md', generateRootReadme(ast))
+  // comentários sem caminhos internos da plataforma (cli/..., src/lib/...)
+  scrubInternalRefs(files)
 
   return files
 }

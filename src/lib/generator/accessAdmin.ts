@@ -218,10 +218,10 @@ export function accessStatements(ast: AppAST): string[] {
     : db === 'oracle' ? `CREATE TABLE ${table} (\n${body}\n)`
     : `CREATE TABLE IF NOT EXISTS ${table} (\n${body}\n)`
   // insere só se a linha (pelas colunas-chave) ainda não existe: rodar duas vezes não duplica
-  const insert = (table: string, cols: string[], vals: string[], keys: number[]) => {
+  const insert = (table: string, cols: string[], vals: string[], keys: number[], also = '') => {
     const from = db === 'oracle' || db === 'mysql' ? ' FROM DUAL' : ''
     const where = keys.map(i => `${cols[i]} = ${q(vals[i])}`).join(' AND ')
-    return `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${vals.map(q).join(', ')}${from} WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${where})`
+    return `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${vals.map(q).join(', ')}${from} WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${where})${also}`
   }
 
   const P = a.perms
@@ -231,7 +231,10 @@ export function accessStatements(ast: AppAST): string[] {
     out.push(create(a.link.table, `  ${idCol(a.link.pk)},\n  ${a.link.userCol} ${text(128)} NOT NULL,\n  ${a.link.roleCol} ${text(64)} NOT NULL`))
   }
   for (const r of a.seed.roles) out.push(insert(a.groups.table, [a.groups.pk, a.groups.nameCol], [r.id, r.name], [0]))
-  for (const p of a.seed.permissions) out.push(insert(P.table, [P.roleCol, P.viewCol, P.levelCol], [p.roleId, p.viewSlug, p.level], [0, 1]))
+  // permissões dos grupos do projeto: só para os grupos que existem neste banco (num banco novo os grupos da plataforma não existem;
+  // o primeiro administrador do app Java vem de MB_ADMIN_EMAIL/MB_ADMIN_PASSWORD)
+  const groupExists = (roleId: string) => a.groups.synthetic ? '' : ` AND EXISTS (SELECT 1 FROM ${a.groups.table} WHERE ${db === 'postgres' ? `CAST(${a.groups.pk} AS TEXT)` : a.groups.pk} = ${q(roleId)})`
+  for (const p of a.seed.permissions) out.push(insert(P.table, [P.roleCol, P.viewCol, P.levelCol], [p.roleId, p.viewSlug, p.level], [0, 1], groupExists(p.roleId)))
   if (a.link.kind === 'table' && a.link.synthetic) {
     for (const u of a.seed.userRoles) out.push(insert(a.link.table, [a.link.userCol, a.link.roleCol], [u.userId, u.roleId], [0, 1]))
   }

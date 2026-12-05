@@ -22,7 +22,7 @@ export function generateBpmLayer(ast: AppAST, files: Map<string, string>) {
   for (const [path, content] of Object.entries(BPM_RUNTIME_FILES)) {
     if (!needsFiles && (path.startsWith('lib/bpm/attachments.') || path.startsWith('lib/bpm/xlsxWriter.'))) continue
     // o rodapé dos e-mails leva o nome do app (o modelo é o mesmo do Agente CLI, que assina como a plataforma)
-    files.set(path, path === 'lib/bpm/emailTemplates.js' ? content.split('MetaBuilder PRO Enterprise Solutions').join(ast.projectName) : content)
+    files.set(path, path === 'lib/bpm/emailTemplates.js' ? debrandEmails(content, String(ast.projectName || '').replace(/[`$\\]/g, '')) : content)
   }
 
   files.set('lib/bpm/workflows.json', JSON.stringify({ models: bpm.models, workflows: bpm.flows }, null, 2))
@@ -700,4 +700,12 @@ export async function startBpm(): Promise<void> {
   setInterval(cleanup, 24 * 60 * 60 * 1000).unref?.()
 }
 `
+}
+
+/** Modelos de e-mail do app exportado: o nome do app no lugar do nome da ferramenta (quem recebe é o cliente do cliente). */
+export function debrandEmails(content: string, appName: string): string {
+  return content
+    .split('MetaBuilder PRO Enterprise Solutions').join(appName)
+    .split('Sistema de Gestão MetaBuilder PRO').join(appName)
+    .split('MetaBuilder PRO').join(appName)
 }

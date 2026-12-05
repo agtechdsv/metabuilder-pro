@@ -59,7 +59,9 @@ import { perfSettings } from '@/lib/bi/perf'
 // ─────────────────────────────────────────────────────────────────────────────
 
 function toPascalCase(str: string): string {
-  return (str || '')
+  // nome todo em maiúsculas (o padrão do Oracle: ITENS_PEDIDO) vira minúsculo antes, para as palavras se separarem (ItensPedido, não ITENSPEDIDO)
+  const s = str || ''
+  return (/[a-z]/.test(s) ? s : s.toLowerCase())
     .replace(/[^a-zA-Z0-9]+(.)/g, (_m, chr) => chr.toUpperCase())
     .replace(/^[a-z]/, (m) => m.toUpperCase())
 }

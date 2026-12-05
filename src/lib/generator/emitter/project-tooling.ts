@@ -30,10 +30,11 @@ end_of_line = crlf
 trim_trailing_whitespace = false
 `
 
-export const GITATTRIBUTES = `# Fim de linha: o repositório guarda LF; o Windows converte ao baixar só onde precisa (.cmd e .bat).
+export const GITATTRIBUTES = `# Fim de linha: o repositório guarda LF; .cmd e .bat ficam como estão (CRLF, que é o que o Windows precisa).
+# Sem conversão neles: com "eol=crlf" o Git espera LF no repositório e mostraria o mvnw.cmd como alterado logo depois de exportar.
 * text=auto eol=lf
-*.cmd text eol=crlf
-*.bat text eol=crlf
+*.cmd -text
+*.bat -text
 # o wrapper do Maven roda em Linux: precisa de LF (e do bit de execução: git update-index --chmod=+x backend/mvnw)
 mvnw text eol=lf
 *.sh text eol=lf

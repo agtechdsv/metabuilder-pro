@@ -121,7 +121,8 @@ export function generateBaseFiles(ast: AppAST, files: Map<string, string>) {
     if (supaUrl) envLines.push(`NEXT_PUBLIC_SUPABASE_URL="${supaUrl}"`)
     if (supaKey) envLines.push(`NEXT_PUBLIC_SUPABASE_ANON_KEY="${supaKey}"`)
   }
-  if (ast.projectId) {
+  // só as telas feitas por IA usam o id do projeto
+  if (ast.projectId && ast.routes.some(r => r.isAiGenerated)) {
     envLines.push(`NEXT_PUBLIC_PROJECT_ID="${ast.projectId}"`)
   }
 

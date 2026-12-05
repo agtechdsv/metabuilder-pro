@@ -62,6 +62,14 @@ export function generateAccessAdmin(ast: AppAST, files: Map<string, string>): vo
       : a.hash === 'md5' ? `crypto.createHash('md5').update(pw).digest('hex')`
       : a.hash === 'sha256' ? `crypto.createHash('sha256').update(pw).digest('hex')`
       : 'pw',
+    // excluir grupo/usuário tudo ou nada: no app Node, uma transação do banco; no Java, o próprio backend apaga vínculos e permissões
+    // na mesma transação da exclusão (javaCascadeDelete), então o frontend faz uma única chamada
+    ATOMIC_IMPORT: ast.backendStack !== 'java-spring' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle')
+      ? "import { runInTransaction } from '@/app/actions/db'\nconst atomic = <T>(fn: () => Promise<T>): Promise<T> => runInTransaction(fn)\n"
+      : 'const atomic = <T>(fn: () => Promise<T>): Promise<T> => fn()\n',
+    BACKEND_DELETES_LINKS: ast.backendStack === 'java-spring'
+      ? '// o backend Java apaga os vínculos e as permissões na mesma transação da exclusão do grupo/usuário\nconst BACKEND_DELETES_LINKS = true\n'
+      : 'const BACKEND_DELETES_LINKS = false\n',
     SLUG_USERS: ACCESS_SLUGS.users, SLUG_GROUPS: ACCESS_SLUGS.groups, SLUG_PERMS: ACCESS_SLUGS.permissions,
     PROJECT: ast.projectName.replace(/[^\p{L}\p{N} _.-]/gu, ''),
   }
@@ -287,6 +295,8 @@ import { get__GM__List, create__GM__, update__GM__, delete__GM__ } from '@/app/a
 import { get__PM__List, get__PM__ByField, create__PM__, update__PM__, delete__PM__ } from '@/app/actions/__PF__'
 __LINK_IMPORT__
 __HASH_IMPORT__
+__ATOMIC_IMPORT__
+__BACKEND_DELETES_LINKS__
 const linkByField: any = __LINK_BY_FIELD__
 const linkList: any = __LINK_LIST__
 const linkCreate: any = __LINK_CREATE__
@@ -419,10 +429,11 @@ export async function resetUserPassword(userId: string, password: string): Promi
 
 export async function deleteUser(userId: string): Promise<void> {
   await need('__SLUG_USERS__', 'write')
-  await asAccessAdmin(async () => {
-    if ((S.link as any).kind === 'table') await assignRole(userId, '')
+  await asAccessAdmin(() => atomic(async () => {
+    // backend que apaga o vínculo junto (app Java): uma chamada só
+    if (!BACKEND_DELETES_LINKS && (S.link as any).kind === 'table') await assignRole(userId, '')
     await delete__UM__(userId)
-  })
+  }))
 }
 
 export async function createRole(name: string): Promise<void> {
@@ -444,7 +455,8 @@ export async function renameRole(id: string, name: string): Promise<void> {
 
 export async function deleteRole(id: string): Promise<void> {
   await need('__SLUG_GROUPS__', 'write')
-  await asAccessAdmin(async () => {
+  await asAccessAdmin(() => atomic(async () => {
+    if (!BACKEND_DELETES_LINKS) {
     for (const r of rowsOf(await get__PM__ByField(S.perms.roleCol, id))) {
       if (str(pick(r, S.perms.roleCol)) === id) await delete__PM__(str(pick(r, S.perms.pk)))
     }
@@ -454,8 +466,11 @@ export async function deleteRole(id: string): Promise<void> {
         if (str(pick(r, L.roleCol)) === id) await linkDelete(str(pick(r, L.pk)))
       }
     }
-    await delete__GM__(id)
-  })
+    }
+    // o grupo com usuários ainda ligados por coluna (ou outra tabela) é recusado e nada acima fica apagado
+    const res: any = await delete__GM__(id)
+    if (res && res.success === false) throw new Error(res.error || 'Não foi possível excluir o grupo.')
+  }))
 }
 
 export async function loadMatrix(): Promise<AccessMatrix> {

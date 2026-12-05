@@ -100,6 +100,17 @@ describe('app Node exportado: as explorações do relatório são recusadas (có
     expect(update).not.toContain('hash_senha')
   })
 
+  it('documento não carrega operação de outra tabela (fora do mestre e das abas da tela)', async () => {
+    g.__user = ana
+    sqls.length = 0
+    const doc = await mods.document.saveDocument({ ops: [
+      { ref: 'a', kind: 'create', table: 'pedidos', data: { status: 'novo' } },
+      { ref: 'b', kind: 'update', table: 'usuarios', id: '1', data: { nome: 'carona' } },
+    ] })
+    expect(doc).toEqual({ ok: false, error: 'O documento só grava o registro e os itens dele.' })
+    expect(sqls.some(s => /usuarios/.test(s))).toBe(false)
+  })
+
   it('o que a tela legítima faz continua funcionando', async () => {
     g.__user = ana
     sqls.length = 0

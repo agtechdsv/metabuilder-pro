@@ -98,3 +98,20 @@ describe('sincronização com Git de verdade (isomorphic-git)', () => {
     expect(tree.tree.find(e => e.path === 'mvnw')?.mode).toBe('100755')
   })
 })
+
+describe('package-lock.json depois do npm install (commitLockfiles)', () => {
+  it('os estados que a IDE usa: novo = *added, versionado = unmodified, mudou = *modified, ausente = absent', async () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-lock-'))
+    try {
+      await git.init({ fs, dir: d, defaultBranch: 'local' })
+      expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('absent')
+      fs.writeFileSync(path.join(d, 'package-lock.json'), '{"v":1}')
+      expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('*added')
+      await git.add({ fs, dir: d, filepath: 'package-lock.json' })
+      await git.commit({ fs, dir: d, author, message: 'lock' })
+      expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('unmodified')
+      fs.writeFileSync(path.join(d, 'package-lock.json'), '{"v":2}')
+      expect(await git.status({ fs, dir: d, filepath: 'package-lock.json' })).toBe('*modified')
+    } finally { fs.rmSync(d, { recursive: true, force: true }) }
+  })
+})

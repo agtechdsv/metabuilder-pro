@@ -211,6 +211,20 @@ describe('projeto gerado compila', () => {
     expect(java.get('frontend/app/api/ai-db/route.ts')).toContain('apiGet')
     // exclusão: o pedido (com "Em cascata") leva os itens; o cliente (sem) com pedidos é recusado, nunca apaga os pedidos
     const cli = node.get('app/actions/clientes.ts') ?? [...node].find(([k]) => /^app\/actions\/clientes/i.test(k))![1]
+    // a marca da ferramenta não aparece nas telas nem nos e-mails (o app é do cliente)
+    for (const [k, v] of [...node, ...java]) {
+      if (!/\.(tsx|ts|js|java)$/.test(k)) continue
+      expect(/SISTEMA METABUILDER|POWERED BY METABUILDER|METABUILDER SYSTEM/i.test(v), k).toBe(false)
+    }
+    expect(node.get('lib/bpm/emailTemplates.js') ?? '').not.toContain('MetaBuilder PRO')
+    // trava do pai (pedido aguardando aprovação): as ações e a API dos itens também recusam, não só o documento
+    const itensNode = node.get('app/actions/itens_pedido.ts')!
+    expect(itensNode.match(/bpmParentLock\(PARENT_LOCK/g)!.length).toBeGreaterThanOrEqual(3)
+    expect(itensNode).toContain("import { bpmParentLock, bpmApplyingApproved } from '@/lib/bpm/runtime'")
+    const itensCtl = [...java.entries()].find(([k]) => k.endsWith('/controllers/ItensPedidoController.java'))![1]
+    expect(itensCtl.match(/parentLock\(/g)!.length).toBe(4)
+    expect(itensCtl).toContain('ResponseEntity.status(409)')
+    expect(itensCtl).toContain('bpm.isApplyingApproved()')
     // exclusão recusada: o modal mostra só o motivo e "Fechar" (sem o "Você tem certeza?" e sem o botão de confirmar)
     const delBtn = node.get('components/ui/delete-button.tsx')!
     expect(delBtn).toContain("{errorMsg ? 'Fechar' : 'Cancelar'}")
@@ -304,6 +318,46 @@ describe('projeto gerado com toda a segurança ligada compila', () => {
     const { parseMetaBuilderJSON } = await import('../parser')
     return generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), db, { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateServiceTests: true, generateControllerTests: true } as any))
   }
+
+  it('banco vazio: primeiro administrador por MB_ADMIN_EMAIL/MB_ADMIN_PASSWORD; a V2 só dá permissão a grupo que existe', async () => {
+    const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    for (const db of ['postgres', 'oracle'] as const) {
+      const files = generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), db, { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateMigrations: true, generateServiceTests: true } as any))
+      const setup = files.get('backend/src/main/java/com/vendas/config/FirstAdminSetup.java')!
+      expect(setup).toContain('@Value("${MB_ADMIN_EMAIL:}")')
+      expect(setup).toContain('BCryptPasswordEncoder().encode(raw)')
+      expect(setup).toContain('"acesso-usuarios"')
+      expect(setup).toContain("VALUES (?, ?, 'write')")
+      // README do backend fala a verdade: onde ficam as credenciais, o primeiro acesso, o teste que existe, o login que responde 501
+      const readme = files.get('backend/README.md')!
+      expect(readme).toContain('MB_ADMIN_EMAIL')
+      expect(readme).toContain('backend/local.properties')
+      expect(readme).toContain('-Dtest=AccessRulesTest')
+      expect(readme).toContain('responde **501**')
+      expect(readme).not.toContain('senhaSegura123')
+      expect(readme).not.toContain('cp .env.example .env\n')
+      expect(readme).not.toContain('Faça login em `POST /api/auth/login`')
+      const v2 = files.get('backend/src/main/resources/db/migration/V2__access_control.sql')!
+      const perm = v2.split('\n').find(l => /INSERT INTO mb_role_permissions/i.test(l))!
+      expect(perm).toMatch(/AND EXISTS \(SELECT 1 FROM perfis WHERE (CAST\(id AS TEXT\)|id) = '2'\)/i)
+    }
+  })
+
+  it('excluir grupo ou usuário é tudo ou nada: transação no Node; no Java o backend apaga vínculos e permissões junto', async () => {
+    const { generateNodeProject } = await import('../emitter/node-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    const node = generateNodeProject(parseMetaBuilderJSON(secureRaw(), 'postgres')).get('app/actions/access-admin.ts')!
+    expect(node).toContain("import { runInTransaction } from '@/app/actions/db'")
+    expect(node).toContain('await asAccessAdmin(() => atomic(async () => {')
+    expect(node).toContain('const BACKEND_DELETES_LINKS = false')
+    const java = await javaFiles('postgres')
+    expect(java.get('frontend/app/actions/access-admin.ts')).toContain('const BACKEND_DELETES_LINKS = true')
+    const svc = java.get('backend/src/main/java/com/vendas/services/PerfisService.java')!
+    expect(svc).toContain('DELETE FROM mb_role_permissions WHERE CAST(role_id AS VARCHAR(64)) = CAST(:id AS VARCHAR(64))')
+    expect(svc).toContain('DELETE FROM perfis_usuarios WHERE CAST(perfil_id AS VARCHAR(64))')
+    expect(java.get('backend/src/main/java/com/vendas/services/UsuariosService.java')).toContain('DELETE FROM perfis_usuarios WHERE CAST(usuario_id AS VARCHAR(64))')
+  })
 
   it('frontend do app Java: tsc sem erros', async () => {
     const files = await javaFiles('postgres')

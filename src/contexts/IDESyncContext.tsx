@@ -132,7 +132,11 @@ export function IDESyncProvider({ children }: { children: ReactNode }) {
     addConsoleLog: consoleState.addConsoleLog,
     setShowConsole: consoleState.setShowConsole,
     isSyncing: gitState.isSyncing,
-    isJavaSpringProject
+    isJavaSpringProject,
+    onDepsInstalled: async () => {
+      const committed = await syncManager?.commitLockfiles()
+      if (committed && committed.length > 0) consoleState.addConsoleLog('✓ package-lock.json versionado no Git (' + committed.join(', ') + ')', 'info')
+    },
   })
 
   // IDE UI State

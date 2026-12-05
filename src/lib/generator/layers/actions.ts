@@ -2,7 +2,8 @@ import { AppAST, ModelNode, FieldNode } from '../ast'
 import { toPascalCase } from './routes/helpers'
 import { applyWriteGuard } from '../emitter/access-admin'
 import { applyBpmHooks } from './bpm'
-import { documentSaveEnabled } from './components/document-batch'
+import { documentSaveEnabled, childLockLinks } from './components/document-batch'
+import { approvalsEnabledFor } from './approvals'
 import { applyTableGuard } from './tableGuard'
 
 
@@ -64,6 +65,9 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
 
     // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos (antes da gestão de acesso: a conferência de acesso vai por fora)
     actionContent = applyBpmHooks(actionContent, model, ast.bpm)
+    // itens de um registro com aprovação: enquanto o pai aguarda (trava ligada), criar/editar/excluir o item direto pela ação também é recusado
+    const lockLink = approvalsEnabledFor(ast) && ast.backendStack !== 'java-spring' ? childLockLinks(ast)[String(model.dbTable || '').split('.').pop()!.toLowerCase()] : undefined
+    if (lockLink) actionContent = applyParentLock(actionContent, model, lockLink)
     // apagar em massa por filtro só serve ao vínculo usuário-grupo da gestão de acesso; nas demais tabelas seria uma porta sem o "Antes de excluir"
     if (!isAccessLinkModel(ast, model)) actionContent = removeDeleteWhere(actionContent, model)
     // sessão e tabela: gravar só nas tabelas das telas, ler nada das internas, editar nunca troca a senha
@@ -269,7 +273,9 @@ export async function query(text: string, params?: any[]) {
   const tx = txStore.getStore()
   const res = tx && tx.active ? await tx.client.query(text, params) : await pool.query(text, params)
   const duration = Date.now() - start
-  console.log('Executed query', { text, duration, rows: res.rowCount })
+  // log do SQL só quando pedido (DB_LOG_SQL=1) ou quando a consulta demora: o texto pode ter dados do negócio
+  if (process.env.DB_LOG_SQL === '1') console.log('Executed query', { text, duration, rows: res.rowCount })
+  else if (duration > 2000) console.warn('Consulta lenta (' + duration + ' ms)', text.slice(0, 200))
   return res
 }
 
@@ -384,8 +390,12 @@ function normalizeOracleParams(params: any): any {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return params;
   }
+  // colunas de texto (a ação de gravar informa quais): "2024-01-01" num VARCHAR2 continua texto, não vira data
+  const textCols = new Set<string>(Array.isArray(params.__mbTextCols) ? params.__mbTextCols.map((c: any) => String(c).toLowerCase()) : []);
   const clean: Record<string, any> = {};
   for (const [k, v] of Object.entries(params)) {
+    if (k === '__mbTextCols') continue;
+    if (typeof v === 'string' && textCols.has(k.toLowerCase())) { clean[k] = v; continue; }
     if (typeof v === 'string') {
       const trimmed = v.trim();
       if (/^\\d{4}-\\d{2}-\\d{2}$/.test(trimmed)) {
@@ -525,7 +535,9 @@ export async function query(text: string, params: any = {}) {
       autoCommit: !inTx
     })
     const duration = Date.now() - startTime
-    console.log('Executed query', { text, duration, rows: result.rows?.length || 0 })
+    // log do SQL só quando pedido (DB_LOG_SQL=1) ou quando a consulta demora: o texto pode ter dados do negócio
+    if (process.env.DB_LOG_SQL === '1') console.log('Executed query', { text, duration, rows: result.rows?.length || 0 })
+    else if (duration > 2000) console.warn('Consulta lenta (' + duration + ' ms)', String(text).slice(0, 200))
 
     let rawRows = (result.rows || []) as any[]
     if (returning) {
@@ -916,10 +928,11 @@ ${hasSecrets ? "    if (secretColumns.has(k) && (v === '' || v === null || v ===
         const parsed = parseInt(cleanInt, 10)
         clean[k] = isNaN(parsed) ? null : parsed
       } else if (isNumeric) {
-        // Numérico/decimal: "1.234,56" (pt-BR), "1.000" (milhar) e "3.5"
+        // Numérico/decimal: com vírgula é pt-BR ("1.234,56"); sem vírgula o ponto é o decimal ("-23.550" é uma latitude, não -23550),
+        // a não ser que haja mais de um ponto ("1.234.567" só pode ser milhar)
         const cleanNum = trimmed.includes(',')
           ? trimmed.replace(/\\./g, '').replace(',', '.')
-          : (/^-?\\d{1,3}(\\.\\d{3})+$/.test(trimmed) ? trimmed.replace(/\\./g, '') : trimmed)
+          : ((trimmed.match(/\\./g) || []).length > 1 ? trimmed.replace(/\\./g, '') : trimmed)
         const parsed = Number(cleanNum)
         clean[k] = isNaN(parsed) ? trimmed : parsed
       ${dateBlock}} else {
@@ -1281,6 +1294,9 @@ import { secureSelect, secureWrite, secureCustom } from './access'
 
 ${generateParsePayloadCode(model, 'oracle', secretCols)}
 
+// colunas de texto da tabela: o cliente do banco não as converte em data (ver normalizeOracleParams em ./db)
+const TEXT_COLS: string[] = ${JSON.stringify(model.fields.filter(f => !f.dbColumn.includes('.') && /char|text|clob|string/i.test(String(f.dataType || ''))).map(f => f.dbColumn))}
+
 export async function get${model.name}List(opts?: { dateField?: string; startDate?: string; endDate?: string; limit?: number; filters?: Record<string, any>; sortBy?: string; sortOrder?: string; offset?: number; withTotal?: boolean }) {
   const conditions: string[] = []
   const params: Record<string, any> = {}
@@ -1359,9 +1375,9 @@ export async function create${model.name}(formData: FormData | Record<string, an
   const columns = keys.map(k => \`"\${k}"\`).join(', ')
   
   ${returnKey && model.fields.some(f => f.isPrimary) ? `// a chave gerada volta para a gravação do documento (mestre + itens) ligar os itens ao pai
-  const created = await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders}) RETURNING "${pk}" INTO :__rid\`, clean)
+  const created = await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders}) RETURNING "${pk}" INTO :__rid\`, { ...clean, __mbTextCols: TEXT_COLS })
   revalidatePath('/${model.name.toLowerCase()}')
-  return created[0] ? { "${pk}": created[0].__rid } : undefined` : `await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders})\`, clean)
+  return created[0] ? { "${pk}": created[0].__rid } : undefined` : `await query(\`INSERT INTO "${model.dbTable}" (\${columns}) VALUES (\${placeholders})\`, { ...clean, __mbTextCols: TEXT_COLS })
   revalidatePath('/${model.name.toLowerCase()}')`}
 }
 
@@ -1379,7 +1395,7 @@ export async function update${model.name}(id: string, formData: FormData | Recor
   const keys = Object.keys(clean)
   const setString = keys.map(k => \`"\${k}" = :\${k}\`).join(', ')
   
-  await query(\`UPDATE "${model.dbTable}" SET \${setString} WHERE "${pk}" = :id\`, { ...clean, id })
+  await query(\`UPDATE "${model.dbTable}" SET \${setString} WHERE "${pk}" = :id\`, { ...clean, id, __mbTextCols: TEXT_COLS })
   revalidatePath('/${model.name.toLowerCase()}')
 }
 
@@ -1700,4 +1716,34 @@ export function removeDeleteWhere(content: string, model: ModelNode): string {
   const end = content.indexOf('\n}\n', at)
   if (end < 0) return content
   return content.slice(0, start) + content.slice(end + 3)
+}
+
+/**
+ * Trava do pai nas ações de um item (itens de um pedido que aguarda aprovação com a trava ligada): o documento já conferia; a ação do item,
+ * que o navegador também chama direto, passa a conferir. Volta como resultado (__bpmError), como o bloqueio de um fluxo: em produção o navegador
+ * não vê a mensagem de um erro lançado.
+ */
+export function applyParentLock(content: string, model: ModelNode, link: { table: string; pk: string; links: { fk: string; parent: string }[] }): string {
+  const M = model.name
+  const plain = "(formData instanceof FormData ? Object.fromEntries(formData.entries()) : (formData || {}))"
+  const refuse = "if (lockMsg) return { success: false, error: lockMsg, __bpmError: lockMsg } as any"
+  const checks: Record<string, string> = {
+    create: '  if (!bpmApplyingApproved()) { const lockMsg = await bpmParentLock(PARENT_LOCK, ' + plain + ', undefined); ' + refuse + ' }\n',
+    // o item pode trocar de pai: confere o pai novo (o que chegou) e o atual (o do banco)
+    update: '  if (!bpmApplyingApproved()) { const lockMsg = (await bpmParentLock(PARENT_LOCK, ' + plain + ', id)) || (await bpmParentLock(PARENT_LOCK, {}, id)); ' + refuse + ' }\n',
+    delete: '  if (!bpmApplyingApproved()) { const lockMsg = await bpmParentLock(PARENT_LOCK, {}, id); ' + refuse + ' }\n',
+  }
+  let out = content
+  for (const kind of ['create', 'update', 'delete']) {
+    const start = out.indexOf('export async function ' + kind + M + '(')
+    if (start < 0) return content // forma inesperada: não mexe
+    const open = out.indexOf('{\n', start)
+    if (open < 0) return content
+    out = out.slice(0, open + 2) + checks[kind] + out.slice(open + 2)
+  }
+  const header = "import { bpmParentLock, bpmApplyingApproved } from '@/lib/bpm/runtime'\n" +
+    '// o pai deste item: enquanto ele aguarda aprovação com a trava ligada, o item não é gravado nem excluído\n' +
+    'const PARENT_LOCK = ' + JSON.stringify(link) + '\n'
+  const m = out.match(/^(['"]use server['"]\n)/)
+  return m ? m[1] + header + out.slice(m[1].length) : header + out
 }
