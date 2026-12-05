@@ -47,7 +47,7 @@ Diga com franqueza o que **não** foi testado (ex.: no navegador, no CLI real, e
 - Arquivos do repositório têm **CRLF** (`autocrlf`): o aviso "LF will be replaced by CRLF" é inofensivo, mas `Edit` de várias linhas pode falhar; releia o arquivo e tente de novo.
 
 ## Release notes da IDE
-- Quando o dono pedir "release notes", siga **`docs/release-notes/README.md`** (modelo, marcadores `=== pt ===` / `=== en ===` / `=== es ===`, regras de redação) e guarde a versão publicada em `docs/release-notes/<versao>.md`. O texto colado no painel vai como está (sem Gemini); o "Release Notes Automático" fica desmarcado *(nov/2026)*.
+- Quando o dono pedir "release notes", siga **`docs/release-notes/README.md`** (modelo, marcadores `=== pt ===` / `=== en ===` / `=== es ===`, regras de redação) e guarde a versão publicada em `docs/release-notes/<versao>.md` a partir da 1.0.0 oficial (as notas das versões de teste 1.0.5 a 1.0.34 foram apagadas). O texto colado no painel vai como está (sem Gemini); o "Release Notes Automático" fica desmarcado *(nov/2026)*.
 - Ordem para gerar release: commit + push → esperar o deploy da Vercel → gerar pelo painel do SuperAdmin.
 
 ## Ambiente Windows
