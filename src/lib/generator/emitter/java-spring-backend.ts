@@ -72,6 +72,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
     files.set(`${basePkg}/entities/${model.name}.java`, generateEntityClass(model, ast, groupId))
     files.set(`${basePkg}/repositories/${model.name}Repository.java`, generateRepositoryInterface(model, ast, groupId, route))
     files.set(`${basePkg}/services/${model.name}Service.java`, generateServiceClass(model, ast, groupId, route))
+    // página e ordenação seguras: uma regra só para todos os serviços
+    files.set(`${basePkg}/services/Paging.java`, javaPagingClass(groupId))
     files.set(`${basePkg}/controllers/${model.name}Controller.java`, generateControllerClass(model, ast, groupId, route))
 
     // Specification (pesquisa dinâmica) — gerada para todos os modelos
@@ -1321,19 +1323,9 @@ export function javaPageHelper(ast: AppAST, model: ModelNode): string {
   const sortEntries = Array.from(sortMap.entries()).map(([k, v]) => `Map.entry("${k}", "${v}")`).join(', ')
   return `    /** Propriedades aceitas em "sort": só colunas da tabela (nunca um nome qualquer vindo do navegador, nem a senha). */
     private static final Map<String, String> SORTABLE = Map.ofEntries(${sortEntries});
-    private static final int MAX_PAGE_SIZE = 200;
 
-    /** Página e tamanho dentro de limites seguros (o tamanho máximo evita pedir a tabela inteira de uma vez) e ordenação só por coluna conhecida. */
     private static Pageable pageOf(int page, int size, String sort) {
-        Sort s = Sort.unsorted();
-        if (sort != null && !sort.isBlank()) {
-            String[] parts = sort.split(",");
-            String prop = SORTABLE.get(parts[0].trim());
-            if (prop != null) {
-                s = (parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())) ? Sort.by(prop).descending() : Sort.by(prop).ascending();
-            }
-        }
-        return PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE), s);
+        return Paging.of(page, size, sort, SORTABLE);
     }
 `
 }
@@ -3022,4 +3014,40 @@ ${modelsRows}
 /** Texto seguro dentro de um elemento XML (pom.xml). */
 function xmlText(v: unknown): string {
   return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** services/Paging.java: página e tamanho dentro de limites seguros e ordenação só pelas colunas que cada serviço declara. */
+function javaPagingClass(groupId: string): string {
+  return `package ${groupId}.services;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+
+import java.util.Map;
+
+/**
+ * Página e ordenação das listas: o tamanho máximo evita pedir a tabela inteira de uma vez, e "sort" só aceita as colunas que o serviço
+ * declara (nunca um nome qualquer vindo do navegador, nem a senha). Formato: "coluna" ou "coluna,desc".
+ */
+public final class Paging {
+
+    public static final int MAX_PAGE_SIZE = 200;
+
+    private Paging() {
+    }
+
+    public static Pageable of(int page, int size, String sort, Map<String, String> sortable) {
+        Sort s = Sort.unsorted();
+        if (sort != null && !sort.isBlank()) {
+            String[] parts = sort.split(",");
+            String prop = sortable.get(parts[0].trim());
+            if (prop != null) {
+                s = (parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())) ? Sort.by(prop).descending() : Sort.by(prop).ascending();
+            }
+        }
+        return PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE), s);
+    }
+}
+`
 }

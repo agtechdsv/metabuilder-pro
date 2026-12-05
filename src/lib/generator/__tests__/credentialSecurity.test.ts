@@ -106,8 +106,12 @@ describe('backend Java exportado: senha fora da API, filtros e ordenação segur
   it('o serviço limita o tamanho da página e só ordena por coluna conhecida', async () => {
     const files = await gen()
     const svc = java(files, 'services/ClientesService.java')
-    expect(svc).toContain('MAX_PAGE_SIZE = 200')
-    expect(svc).toContain('SORTABLE.get(')
+    // a regra mora num lugar só (services/Paging.java); cada serviço declara as colunas que aceita em sort
+    const paging = java(files, 'services/Paging.java')
+    expect(paging).toContain('MAX_PAGE_SIZE = 200')
+    expect(paging).toContain('sortable.get(')
+    expect(svc).toContain('Paging.of(page, size, sort, SORTABLE)')
+    expect(svc).toContain('private static final Map<String, String> SORTABLE')
     expect(svc).not.toContain('Sort.by(sort)')
     expect(svc).toContain('repository.findAll(pageOf(page, size, sort))')
   })

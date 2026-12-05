@@ -12,7 +12,9 @@ const guardTableLists = (ast: AppAST) => ({ writable: writableTables(ast), inter
  *  - limite de tentativas do login;
  *  - ações de uma tabela de verdade (Node com PostgreSQL ou Oracle): sem sessão nada roda, texto continua texto, decimal com ponto, a página só
  *    ordena por coluna da tabela, e a exclusão de um registro em uso é recusada sem apagar nada;
- *  - releitura do cadastro da sessão: uma vez por minuto, sem ciclo (montar as permissões pede a sessão de novo).
+ *  - releitura do cadastro da sessão: uma vez por minuto, sem ciclo (montar as permissões pede a sessão de novo);
+ *  - banco de verdade (opcional): com TEST_DATABASE_URL (PostgreSQL) ou TEST_DB_CONNECTION_STRING/TEST_DB_USER/TEST_DB_PASSWORD (Oracle), lê uma
+ *    página de uma tabela pelas ações do app (só leitura). Sem as variáveis, o teste fica pulado.
  *
  * Não há teste de CRUD contra banco real: exigiria um banco no CI de quem recebe o projeto.
  */
@@ -250,6 +252,35 @@ describe('ações da tabela ${probe.file} (frontend do app Java)', () => {
 `
 }
 
+/** Teste opcional contra um banco de verdade (só leitura): pulado sem as variáveis TEST_*. */
+function dbIntegrationTest(ast: AppAST, probe: NonNullable<ReturnType<typeof probeModel>>): string {
+  const oracle = ast.dbStack === 'oracle'
+  const M = probe.model.name
+  const envCheck = oracle ? "!!(process.env.TEST_DB_CONNECTION_STRING && process.env.TEST_DB_USER)" : '!!process.env.TEST_DATABASE_URL'
+  const envSet = oracle
+    ? "    process.env.DB_CONNECTION_STRING = process.env.TEST_DB_CONNECTION_STRING\n    process.env.DB_USER = process.env.TEST_DB_USER\n    process.env.DB_PASSWORD = process.env.TEST_DB_PASSWORD || ''\n"
+    : '    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL\n'
+  return `import { describe, it, expect, vi } from 'vitest'
+
+// Banco de verdade, só leitura. Rode com:  ${oracle ? 'TEST_DB_CONNECTION_STRING=host:1521/servico TEST_DB_USER=... TEST_DB_PASSWORD=...' : 'TEST_DATABASE_URL=postgres://usuario:senha@host:5432/banco'} npm test
+// Use um banco de testes ou uma cópia: nada é gravado, mas a consulta roda de verdade.
+const USER = { email: 'teste@exemplo.com', attrs: {}, exp: 9999999999, acc: { no: [], ro: [], wt: [], gr: [] } }
+vi.mock('@/lib/session-server', () => ({ getSessionUser: async () => USER }))
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }))
+vi.mock('next/headers', () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }))
+
+describe.skipIf(!(${envCheck}))('banco de verdade (${probe.file}, só leitura)', () => {
+  it('a página vem do banco com o total', async () => {
+${envSet}    const { get${M}Page } = await import('@/app/actions/${probe.file}')
+    const page = await get${M}Page({ page: 1, limit: 5 })
+    expect(Array.isArray(page.rows)).toBe(true)
+    expect(page.rows.length).toBeLessThanOrEqual(5)
+    expect(page.total).toBeGreaterThanOrEqual(page.rows.length)
+  }, 30_000)
+})
+`
+}
+
 /** Releitura do cadastro da sessão: lê uma vez por minuto e não entra em ciclo quando montar as permissões pede a sessão de novo. */
 function sessionRefreshTest(ast: AppAST, hasAccess: boolean): string {
   const emailCol = ast.authConfig?.emailColumn || 'email'
@@ -297,7 +328,10 @@ export function generatedTestFiles(ast: AppAST, files: Map<string, string>, pref
   if (!probe || !files.has(prefix + 'app/actions/' + probe.file + '.ts')) return out
   const blocked = blockedModel(ast, writable)
   const blockedOk = blocked && files.has(prefix + 'app/actions/' + blocked.file + '.ts') ? blocked : null
-  if (kind === 'node' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle')) out.push(['tests/actions.test.ts', actionsTest(ast, probe, login, blockedOk)])
+  if (kind === 'node' && (ast.dbStack === 'postgres' || ast.dbStack === 'oracle')) {
+    out.push(['tests/actions.test.ts', actionsTest(ast, probe, login, blockedOk)])
+    out.push(['tests/db.integration.test.ts', dbIntegrationTest(ast, probe)])
+  }
   if (kind === 'java-frontend' && login) out.push(['tests/actions.test.ts', javaActionsTest(probe)])
   return out
 }
