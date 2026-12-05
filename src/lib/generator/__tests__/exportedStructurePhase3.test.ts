@@ -95,6 +95,8 @@ describe('README do app Node', () => {
       for (const m of readme.matchAll(/npm run ([\w:-]+)/g)) expect(pkg.scripts?.[m[1]], db + ' npm run ' + m[1]).toBeTruthy()
       for (const m of readme.matchAll(/`([^`\s]+)`/g)) {
         const t = m[1]
+        // o package-lock.json nasce do primeiro npm install (o README explica); o resto precisa existir
+        if (t === 'package-lock.json') continue
         if (!/\/|\.(ts|js|md|json)$/.test(t) || t.startsWith('/') || t.includes(' ')) continue
         const exists = files.has(t) || [...files.keys()].some(k => k.startsWith(t.replace(/\/$/, '') + '/'))
         expect(exists, db + ' cita ' + t).toBe(true)

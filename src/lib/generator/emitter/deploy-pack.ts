@@ -429,7 +429,7 @@ export function deployGuide(ast: AppAST, stack: 'node' | 'java'): string {
     ? `**Backend** (JDK 21 na máquina de build):
 \`\`\`bash
 cd backend
-sh ./mvnw -DskipTests package        # Windows: .\\mvnw.cmd -DskipTests package
+sh ./mvnw package        # Windows: .\\mvnw.cmd package
 \`\`\`
 Envie **apenas o arquivo \`backend/target/<nome>.jar\`**: é um arquivo só e roda em qualquer sistema. No servidor: \`java -jar <nome>.jar\`, com \`SPRING_DATASOURCE_URL\`, \`SPRING_DATASOURCE_USERNAME\`, \`SPRING_DATASOURCE_PASSWORD\` e \`JWT_SECRET\` definidos no ambiente (porta ${port}).
 
@@ -442,7 +442,7 @@ Envie **apenas o arquivo \`backend/target/<nome>.jar\`**: é um arquivo só e ro
   const scriptsRow = java ? '' : '| `scripts/` e `db/` (só para criar as tabelas de acesso) | `scripts/` e `db/` |'
   const buildPack = `${backendPack}**${java ? 'Frontend' : 'App'}** (Node.js 22 na máquina de build):
 \`\`\`bash
-${java ? 'cd frontend\n' : ''}npm ci
+${java ? 'cd frontend\n' : ''}npm install                         # com package-lock.json no repositório, use: npm ci
 MB_STANDALONE=1 npm run build      # PowerShell: $env:MB_STANDALONE = "1"; npm run build
 \`\`\`
 Monte a pasta do pacote e envie ao servidor:
@@ -457,13 +457,13 @@ No servidor, dentro da pasta do pacote: \`node server.js\`, com \`PORT=3000\`, \
   const buildOnServer = java
     ? `Envie a Entrega inteira. No servidor (com **JDK 21**, **Node.js 22 LTS** e acesso ao npm e ao Maven Central):
 \`\`\`bash
-cd backend && sh ./mvnw -DskipTests package && cd ..
-cd frontend && npm ci && npm run build
+cd backend && sh ./mvnw package && cd ..
+cd frontend && npm install && npm run build      # com package-lock.json, npm ci no lugar de npm install
 \`\`\`
 Depois suba o backend (\`java -jar backend/target/<nome>.jar\`) e o frontend (\`npm start\` dentro de \`frontend/\`), com as variáveis do ambiente definidas.`
     : `Envie a Entrega inteira. No servidor (com **Node.js 22 LTS** e acesso ao npm):
 \`\`\`bash
-npm ci
+npm install        # com package-lock.json no repositório, use: npm ci
 npm run build
 npm start
 \`\`\`

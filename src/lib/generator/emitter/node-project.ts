@@ -2,6 +2,7 @@ import { AppAST } from '../ast'
 import { finalizeActionGuards } from '../layers/tableGuard'
 import { hoistSharedHelpers } from '../layers/sharedHelpers'
 import { generateNodeReadme } from './node-readme'
+import { applyProjectTooling } from './project-tooling'
 import { generateRoutes } from '../layers/routes'
 import { generateActions } from '../layers/actions'
 import { generateAccessLayer } from '../layers/access'
@@ -69,6 +70,8 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
   finalizeActionGuards(ast, files)
   // funções das telas repetidas em dezenas de arquivos (máscara, datas, fórmulas) num módulo só
   hoistSharedHelpers(files)
+  // EditorConfig, .gitattributes, Prettier, ESLint, scripts typecheck/lint/test, testes sem banco e CI de exemplo
+  applyProjectTooling(ast, files)
   // README montado dos arquivos que existem (o que ele cita existe)
   if (!files.has('README.md')) files.set('README.md', generateNodeReadme(ast, files))
 

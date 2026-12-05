@@ -78,6 +78,12 @@ function materialize(files: Map<string, string>, withNodeModules = true): string
   return dir
 }
 
+/** Apaga a cópia temporária; com MB_KEEP_GEN=1 ela fica (e o caminho é impresso) para olhar o que o compilador reclamou. */
+function cleanup(dir: string) {
+  if (process.env.MB_KEEP_GEN === '1') { console.log('MB_KEEP_GEN: ' + dir); return }
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 function linkNodeModules(dir: string) {
   const target = path.join(process.cwd(), 'node_modules')
   fs.symlinkSync(target, path.join(dir, 'node_modules'), 'junction')
@@ -146,24 +152,24 @@ describe('projeto gerado compila', () => {
       try {
         linkNodeModules(dir)
         expect(typecheck(dir)).toEqual([])
-      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+      } finally { cleanup(dir) }
     }, 300_000)
   }
 
   it('frontend do app Java compila (tsc), sem importar nada que só existe no app Node', async () => {
-    const { files } = await buildProjectSource(world('postgres'), { projectId: 'p1', dbStack: 'postgres', dbConnectionString: conn('postgres'), backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any)
+    const { files } = await buildProjectSource(world('postgres'), { projectId: 'p1', dbStack: 'postgres', dbConnectionString: conn('postgres'), backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateServiceTests: true, generateControllerTests: true } as any)
     const dir = materialize(files)
     try {
       const front = path.join(dir, 'frontend')
       linkNodeModules(front)
       expect(typecheck(front)).toEqual([])
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    } finally { cleanup(dir) }
   }, 300_000)
 
   const mvn = process.env.MB_COMPILE_JAVA === '1'
   for (const db of ['postgres', 'oracle']) {
     it.skipIf(!mvn)(`backend Java (${db}): mvn compile, e nenhum arquivo repetido só pela caixa do nome`, async () => {
-      const { files } = await buildProjectSource(world(db), { projectId: 'p1', dbStack: db as any, dbConnectionString: conn(db), backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any)
+      const { files } = await buildProjectSource(world(db), { projectId: 'p1', dbStack: db as any, dbConnectionString: conn(db), backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateServiceTests: true, generateControllerTests: true } as any)
       const seen = new Map<string, string>()
       for (const p of files.keys()) {
         const k = p.toLowerCase()
@@ -174,10 +180,10 @@ describe('projeto gerado compila', () => {
       try {
         const backend = path.join(dir, 'backend')
         const tools = javaTools()
-        const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'compile'], { cwd: backend, shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
+        const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'test'], { cwd: backend, shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
         expect(`${r.stdout}\n${r.stderr}`.split('\n').filter(l => /ERROR/.test(l)).slice(0, 20)).toEqual([])
         expect(r.status).toBe(0)
-      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+      } finally { cleanup(dir) }
     }, 600_000)
   }
 })
@@ -235,13 +241,13 @@ describe('projeto gerado com toda a segurança ligada compila', () => {
     try {
       linkNodeModules(dir)
       expect(typecheck(dir)).toEqual([])
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    } finally { cleanup(dir) }
   }, 300_000)
 
   const javaFiles = async (db: 'postgres' | 'oracle') => {
     const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
     const { parseMetaBuilderJSON } = await import('../parser')
-    return generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), db, { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
+    return generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), db, { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateServiceTests: true, generateControllerTests: true } as any))
   }
 
   it('frontend do app Java: tsc sem erros', async () => {
@@ -251,7 +257,7 @@ describe('projeto gerado com toda a segurança ligada compila', () => {
       const front = path.join(dir, 'frontend')
       linkNodeModules(front)
       expect(typecheck(front)).toEqual([])
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    } finally { cleanup(dir) }
   }, 300_000)
 
   for (const db of ['postgres', 'oracle'] as const) {
@@ -261,10 +267,10 @@ describe('projeto gerado com toda a segurança ligada compila', () => {
       const dir = materialize(files)
       try {
         const tools = javaTools()
-        const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'compile'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
+        const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'test'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
         expect(`${r.stdout}\n${r.stderr}`.split('\n').filter(l => /ERROR/.test(l)).slice(0, 20)).toEqual([])
         expect(r.status).toBe(0)
-      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+      } finally { cleanup(dir) }
     }, 600_000)
   }
 })
@@ -286,7 +292,7 @@ describe('Oracle em MAIÚSCULAS: nomes Java idiomáticos e o projeto compila', (
   const files = async () => {
     const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
     const { parseMetaBuilderJSON } = await import('../parser')
-    return generateJavaSpringProject(parseMetaBuilderJSON(upperRaw(), 'oracle', { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
+    return generateJavaSpringProject(parseMetaBuilderJSON(upperRaw(), 'oracle', { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true, generateServiceTests: true, generateControllerTests: true } as any))
   }
 
   it('classes PascalCase e atributos camelCase; JSON com os nomes do banco', async () => {
@@ -304,16 +310,76 @@ describe('Oracle em MAIÚSCULAS: nomes Java idiomáticos e o projeto compila', (
       const front = path.join(dir, 'frontend')
       linkNodeModules(front)
       expect(typecheck(front)).toEqual([])
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    } finally { cleanup(dir) }
   }, 300_000)
 
   it.skipIf(process.env.MB_COMPILE_JAVA !== '1')('backend: mvn compile', async () => {
     const dir = materialize(await files())
     try {
       const tools = javaTools()
-      const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'compile'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
+      const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'test'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
       expect(`${r.stdout}\n${r.stderr}`.split('\n').filter(l => /ERROR/.test(l)).slice(0, 20)).toEqual([])
       expect(r.status).toBe(0)
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    } finally { cleanup(dir) }
+  }, 600_000)
+})
+
+/**
+ * As ferramentas que o projeto gerado traz: `npm test` (Vitest, sem banco) e `npm run lint` (ESLint). Rodam com os binários da plataforma
+ * (a pasta temporária usa o node_modules dela). Lint: só ERRO reprova (o código gerado ainda tem avisos de `any` e variável sem uso).
+ */
+function runNodeTool(dir: string, script: string, args: string[]) {
+  return spawnSync(process.execPath, [path.join(dir, 'node_modules', script), ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: '1' } })
+}
+const outputOf = (r: { stdout?: string; stderr?: string }) => `${r.stdout || ''}\n${r.stderr || ''}`
+
+describe('ferramentas do projeto gerado: testes e lint rodam', () => {
+  const variants: Array<[string, () => Promise<{ files: Map<string, string>; dir: string }>]> = [
+    ['app Node (PostgreSQL)', async () => ({ files: (await buildProjectSource(world('postgres'), { projectId: 'p1', dbStack: 'postgres', dbConnectionString: conn('postgres') } as any)).files, dir: '' })],
+    ['app Node (Oracle)', async () => ({ files: (await buildProjectSource(world('oracle'), { projectId: 'p1', dbStack: 'oracle', dbConnectionString: conn('oracle') } as any)).files, dir: '' })],
+    ['app Node com acesso, regra por linha e aprovação', async () => {
+      const { generateNodeProject } = await import('../emitter/node-project')
+      const { parseMetaBuilderJSON } = await import('../parser')
+      return { files: generateNodeProject(parseMetaBuilderJSON(secureRaw(), 'postgres')), dir: '' }
+    }],
+  ]
+  for (const [label, build] of variants) {
+    it(`${label}: npm test e lint passam, e os arquivos de ferramenta existem`, async () => {
+      const { files } = await build()
+      for (const p of ['.editorconfig', '.gitattributes', '.prettierrc.json', 'eslint.config.mjs', 'vitest.config.mts', '.github/workflows/ci.yml', 'tests/table-guard.test.ts']) expect(files.has(p), p).toBe(true)
+      const pkg = JSON.parse(files.get('package.json')!)
+      for (const s of ['typecheck', 'lint', 'test', 'format']) expect(pkg.scripts[s], s).toBeTruthy()
+      const dir = materialize(files)
+      try {
+        linkNodeModules(dir)
+        const t = runNodeTool(dir, 'vitest/vitest.mjs', ['run', '--configLoader', 'native'])
+        expect(outputOf(t).split('\n').filter(l => /FAIL|AssertionError|Error:/.test(l)).slice(0, 10)).toEqual([])
+        expect(t.status).toBe(0)
+        const l = runNodeTool(dir, 'eslint/bin/eslint.js', ['.', '--quiet'])
+        expect(outputOf(l).split('\n').filter(x => /error/.test(x)).slice(0, 10)).toEqual([])
+        expect(l.status).toBe(0)
+        // os testes gerados também passam no verificador de tipos
+        expect(typecheck(dir)).toEqual([])
+      } finally { cleanup(dir) }
+    }, 600_000)
+  }
+
+  it('frontend do app Java: npm test e lint passam', async () => {
+    const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    const files = generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), 'postgres', { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
+    for (const p of ['.editorconfig', '.gitattributes', '.github/workflows/ci.yml', 'frontend/eslint.config.mjs', 'frontend/tests/table-guard.test.ts', 'frontend/tests/actions.test.ts']) expect(files.has(p), p).toBe(true)
+    const dir = materialize(files)
+    try {
+      const front = path.join(dir, 'frontend')
+      linkNodeModules(front)
+      const t = runNodeTool(front, 'vitest/vitest.mjs', ['run', '--configLoader', 'native'])
+      expect(outputOf(t).split('\n').filter(l => /FAIL|AssertionError|Error:/.test(l)).slice(0, 10)).toEqual([])
+      expect(t.status).toBe(0)
+      const l = runNodeTool(front, 'eslint/bin/eslint.js', ['.', '--quiet'])
+      expect(outputOf(l).split('\n').filter(x => /error/.test(x)).slice(0, 10)).toEqual([])
+      expect(l.status).toBe(0)
+      expect(typecheck(front)).toEqual([])
+    } finally { cleanup(dir) }
   }, 600_000)
 })

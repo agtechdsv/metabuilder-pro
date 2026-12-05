@@ -230,6 +230,7 @@ export function generateLoginPage(ast: AppAST, files: Map<string, string>, opts:
     : `<span className="text-xl font-bold text-white">${iconFallback}</span>`
 
   files.set('app/(auth)/login/page.tsx', `import type { Metadata } from 'next'
+import Link from 'next/link'
 
 export const metadata: Metadata = {
   title: '${d.login.title} — ${ast.projectName}',
@@ -313,9 +314,9 @@ ${hasAccess ? `    : error === 'setup'
           </form>
 
           <div className="mt-8 text-center">
-            <a href="/" className="${T.LOGIN_BACK_LINK}">
+            <Link href="/" className="${T.LOGIN_BACK_LINK}">
               ${d.login.back_to_home}
-            </a>
+            </Link>
           </div>
 
           <div className="mt-10 flex items-center justify-center gap-3">

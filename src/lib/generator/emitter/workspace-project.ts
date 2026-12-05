@@ -42,7 +42,7 @@ function portalFiles(ast: WorkspaceAST, ports: Record<string, number>): Map<stri
   f.set('next.config.js', `/** @type {import('next').NextConfig} */\nconst nextConfig = {}\nmodule.exports = nextConfig\n`)
   f.set('postcss.config.js', `module.exports = {\n  plugins: { tailwindcss: {}, autoprefixer: {} },\n}\n`)
   f.set('tailwind.config.ts', `import type { Config } from 'tailwindcss'\nconst config: Config = {\n  darkMode: 'media',\n  content: ['./app/**/*.{js,ts,jsx,tsx,mdx}'],\n  theme: { extend: {} },\n  plugins: [],\n}\nexport default config\n`)
-  f.set('.npmrc', `legacy-peer-deps=true\nprefer-offline=true\naudit=false\nfund=false\n`)
+  f.set('.npmrc', `# React 19: alguns pacotes ainda declaram peer dependency de versões antigas do React\nlegacy-peer-deps=true\n`)
   f.set('.gitignore', `/node_modules\n/.next\n/out\n.DS_Store\n.env*.local\n.env\n`)
   f.set('.env.local', ast.projects.map(p => `${portalProjectEnvName(p.slug)}="http://localhost:${ports[p.slug]}"`).join('\n') + '\n')
   f.set('app/globals.css', generateWorkspaceGlobalCss())

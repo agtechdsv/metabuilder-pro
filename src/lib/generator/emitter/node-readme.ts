@@ -38,6 +38,7 @@ export function generateNodeReadme(ast: AppAST, files: Map<string, string>): str
     '',
     ...Object.keys(scripts).sort().map(s => `- \`npm run ${s}\` — \`${scripts[s]}\``),
     '',
+    ...(has('tests') ? ['## Qualidade', '', '- `npm test` roda os testes em `tests/` (Vitest): sem banco e sem rede, o banco e a sessão são dublês. Cobrem a guarda de sessão e de tabelas, o limite de login e as ações de uma tabela.', '- `npm run typecheck` e `npm run lint` conferem tipos e estilo (o ESLint mostra avisos de `any`; só erro reprova).', ...(has('.github/workflows/ci.yml') ? ['- `.github/workflows/ci.yml` é um CI de exemplo (GitHub Actions): tipos, lint, testes e build a cada push.'] : []), '- **Dependências:** o gerador não instala pacotes, então não há `package-lock.json`. Rode `npm install` uma vez e **versione o `package-lock.json`**: a partir daí, `npm ci` instala exatamente as mesmas versões em todo ambiente.', ''] : []),
     '## Estrutura',
     '',
     ...[

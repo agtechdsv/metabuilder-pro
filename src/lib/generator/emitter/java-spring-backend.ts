@@ -1756,7 +1756,7 @@ sh ./mvnw spring-boot:run
 
 ### Opção 2: Compilar e Rodar o JAR
 \`\`\`bash
-sh ./mvnw clean package -DskipTests
+sh ./mvnw clean package
 java -jar target/*.jar
 \`\`\`
 
@@ -2448,10 +2448,20 @@ class ${model.name}ServiceTest {
 
     @Mock
     private ${model.name}Repository repository;
-
+${javaCascadeDelete(model, ast).fieldCode ? `
+    // a exclusão apaga as linhas filhas por SQL nativo (EntityManager): chamadas encadeadas de mentira
+    @Mock(answer = org.mockito.Answers.RETURNS_DEEP_STUBS)
+    private jakarta.persistence.EntityManager em;
+` : ''}
     @InjectMocks
     private ${model.name}Service service;
-
+${javaCascadeDelete(model, ast).fieldCode ? `
+    // @InjectMocks usa o construtor e não preenche o campo do EntityManager
+    @org.junit.jupiter.api.BeforeEach
+    void injetaEntityManager() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "em", em);
+    }
+` : ''}
     @Test
     @DisplayName("Deve buscar todos os registros paginados")
     void deveBuscarTodosComPaginacao() {
@@ -2495,6 +2505,12 @@ class ${model.name}ServiceTest {
       const mockBeansChildServices = outgoingSubResources.map(out =>
         `    @MockBean\n    private ${groupId}.services.${out.childModelName}Service ${toCamelCase(out.childModelName)}Service;`
       ).join('\n')
+      // o WebMvcTest sobe o filtro JWT e o controlador com o que ele injeta (automações): ficam de mentira, sem banco
+      const extraMocks = [
+        ast.jwtEnabled ? `    @MockBean\n    private ${groupId}.security.JwtUtil jwtUtil;` : '',
+        // o controlador com automações injeta um EntityManager (@PersistenceContext): sem banco, a fábrica é de mentira
+        javaBpmHooked(ast, model) ? `    @MockBean\n    private ${groupId}.bpm.BpmService bpmService;\n\n    @MockBean\n    private jakarta.persistence.EntityManagerFactory entityManagerFactory;` : '',
+      ].filter(Boolean).join('\n\n')
 
       files.set(`${testBasePkg}/controllers/${model.name}ControllerTest.java`, `package ${groupId}.controllers;
 
@@ -2528,7 +2544,7 @@ class ${model.name}ControllerTest {
 
     @MockBean
     private ${model.name}Service service;
-${mockBeansChildServices ? '\n' + mockBeansChildServices : ''}
+${mockBeansChildServices ? '\n' + mockBeansChildServices : ''}${extraMocks ? '\n\n' + extraMocks : ''}
 
     @Test
     @DisplayName("GET /api/${mapping} - Deve retornar lista paginada")
@@ -2545,7 +2561,9 @@ ${mockBeansChildServices ? '\n' + mockBeansChildServices : ''}
     void deveCriarEntidade() throws Exception {
         ${model.name} entity = new ${model.name}();
         when(service.save(any(${model.name}.class))).thenReturn(entity);
-
+${javaBpmHooked(ast, model) ? `        // "Antes de criar": o fluxo (de mentira) deixa passar
+        when(bpmService.before(any(), any(), any(), any())).thenReturn(new ${groupId}.bpm.BpmEngine.SyncResult());
+` : ''}
         mockMvc.perform(post("/api/${mapping}")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
@@ -2582,9 +2600,9 @@ RUN chmod +x ./mvnw
 # Resolve dependências em cache
 RUN sh ./mvnw dependency:go-offline -B
 
-# Copia código-fonte e compila pacote sem testes unitários
+# Copia código-fonte e compila o pacote (os testes rodam aqui: falhou, a imagem não é gerada)
 COPY src ./src
-RUN sh ./mvnw clean package -DskipTests -B
+RUN sh ./mvnw clean package -B
 
 # ── Stage 2: Runtime Image (Lightweight JRE) ──
 FROM eclipse-temurin:${javaVersion}-jre-alpine

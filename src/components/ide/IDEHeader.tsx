@@ -540,13 +540,13 @@ function JavaPanel({ config, onChange, detected, accessAdmin, setAccessAdmin, wo
         <div className="space-y-3">
           <CheckboxRow
             label={t('workspace_components.eject_modal.java.gen_service_tests', 'Gerar Testes Unitários de Service')}
-            description="{Model}ServiceTest.java com @SpringBootTest + JUnit 5 + Mockito"
+            description="{Model}ServiceTest.java com JUnit 5 + Mockito (sem banco)"
             checked={config.testService}
             onChange={v => set('testService', v)}
           />
           <CheckboxRow
             label={t('workspace_components.eject_modal.java.gen_controller_tests', 'Gerar Testes de Controller')}
-            description="{Model}ControllerTest.java com MockMvc"
+            description="{Model}ControllerTest.java com MockMvc (sem banco)"
             checked={config.testController}
             onChange={v => set('testController', v)}
           />
@@ -781,8 +781,8 @@ export function IDEHeader({
     jwtHash: 'bcrypt',
     migrations: false,
     migrationEngine: 'flyway',
-    testService: false,
-    testController: false,
+    testService: true,
+    testController: true,
     dockerfile: true,
     dockerCompose: true,
     envExample: true,

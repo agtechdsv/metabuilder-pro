@@ -15,6 +15,7 @@ import { javaNeedsAccess } from './java-spring-access'
 import { routesNeedExport } from '../layers/export'
 import { applyTableGuard, finalizeActionGuards } from '../layers/tableGuard'
 import { hoistSharedHelpers } from '../layers/sharedHelpers'
+import { applyProjectTooling } from './project-tooling'
 
 
 /**
@@ -44,7 +45,7 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   files.set('frontend/.gitignore', `/node_modules\n/.next/\n/out/\n.env*.local\n.env\n.DS_Store\n`)
 
   // 4. .npmrc
-  files.set('frontend/.npmrc', `legacy-peer-deps=true\nprefer-offline=true\naudit=false\nfund=false\n`)
+  files.set('frontend/.npmrc', `# React 19: alguns pacotes ainda declaram peer dependency de versões antigas do React\nlegacy-peer-deps=true\n`)
 
   // 5. api-client.ts — wrapper de fetch REST
   const withUser = javaNeedsAccess(ast)
@@ -127,6 +128,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   // sessão obrigatória em toda ação de servidor do frontend e guarda de tabelas (por último: protege as ações de todas as camadas)
   finalizeActionGuards(ast, files, 'frontend/')
   hoistSharedHelpers(files, 'frontend/')
+  // ESLint, Prettier, scripts typecheck/lint/test e testes sem backend (o CI e o EditorConfig ficam na raiz do projeto)
+  applyProjectTooling(ast, files, 'frontend/', 'java-frontend')
 
   // 8. tsconfig.json, tailwind, next.config, postcss, etc.
   generateFrontendConfigFiles(ast, files)
@@ -575,6 +578,12 @@ Acesse: **\`http://localhost:3000\`**
 - \`npm run dev\`: Inicia servidor local em modo watch/HMR
 - \`npm run build\`: Cria o build de produção otimizado
 - \`npm run start\`: Executa o build de produção localmente
+- \`npm run typecheck\`: Confere os tipos (TypeScript)
+- \`npm run lint\`: ESLint (os avisos de \`any\` não reprovam; só erro)
+- \`npm test\`: Testes em \`tests/\` (Vitest), sem backend e sem rede: guarda de sessão e de tabelas, limite de login e ações
+- \`npm run format\`: Prettier
+
+Dependências: o gerador não instala pacotes, então não há \`package-lock.json\`. Rode \`npm install\` uma vez e **versione o \`package-lock.json\`**; depois use \`npm ci\`. O CI de exemplo está em \`../.github/workflows/ci.yml\` (raiz do projeto).
 
 ---
 

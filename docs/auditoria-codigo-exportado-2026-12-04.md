@@ -128,3 +128,42 @@ Ficou de fora: quadros (kanban, gantt, mapa...) e o frontend Java ainda carregam
 - Testes: `exportedStructurePhase3` e o projeto Oracle em MAIÚSCULAS no `generatedProjectCompiles` (tsc + mvn).
 
 Ficou para uma próxima rodada (mudam contrato ou exigem teste de tela): CRUD genérico no Java (`CrudService<T,ID>`) e DTOs de entrada; `@Version` (exige coluna nova no banco do cliente); JSON do Oracle igual ao do PG (muda o contrato da API e o frontend); quebrar o `DetailRelationSection` (~3.200 linhas, só com teste de tela).
+
+**Fase 4 — feita no gerador (05/12), sem teste com o app rodando.**
+- Java: testes gerados ligados por padrão (IDE e `buildProjectSource`) e **rodando sem banco**: o teste de compilação agora roda `mvn test` (não só `compile`) em PG, Oracle em maiúsculas e no projeto com acesso/aprovação. Corrigidos os testes gerados que falhavam sem banco: `@MockBean JwtUtil` (filtro JWT), `BpmService` e `EntityManagerFactory` nos controladores com automação, `EntityManager` (cascata) injetado por `ReflectionTestUtils`, "Antes de criar" de mentira. Fora o `-DskipTests` do Dockerfile, do DEPLOY e dos READMEs (a imagem só sai se os testes passam). Ficou `-DskipTests` só no empacotamento da Entrega da IDE (`deliveryBuild.ts`).
+- App Node e frontend Java: `.editorconfig`, `.gitattributes`, `.prettierrc.json`, `eslint.config.mjs` (ESLint 9 + regras do Next; `any` e variável sem uso viram aviso, só erro reprova), scripts `typecheck`, `lint`, `test`, `format`, `vitest.config.mts`, `.npmrc` sem `audit=false`/`prefer-offline`.
+- `tests/` dentro do app (Vitest, sem banco): guarda de sessão e de tabelas, limite de login e ações de uma tabela (sem sessão recusa, texto continua texto, página ordena só por coluna da tabela). O teste de compilação roda `npm test`, `eslint` e `tsc` dentro de projetos gerados (PG, Oracle, com acesso/aprovação e frontend Java).
+- CI de exemplo `.github/workflows/ci.yml` (Node: tipos, lint, testes, build; Java: `mvnw verify` + o mesmo no frontend).
+- Lockfile: o gerador não instala pacotes, então não há `package-lock.json`. DEPLOY e README mandam `npm install` uma vez e versionar o lock (depois `npm ci`); o Dockerfile e o CI já usam `npm ci` quando o lock existe. Versões ainda com `^` (não dá para fixar sem resolver).
+- Login: o link "voltar ao início" virou `<Link>` (erro do ESLint do Next).
+
+Ficou: `react/display-name` e ~1.000 avisos do ESLint (857 `any`, 163 variáveis sem uso) até a Fase 3 final; testes de CRUD contra banco real não foram gerados (precisariam de banco no CI de quem recebe o projeto).
+
+## Pendências para a rodada final (depois da Fase 6)
+
+Juntadas das fases acima. Cada uma precisa de decisão do dono ou de teste que hoje não existe.
+
+**Provar com o app rodando (nada das Fases 1–3 foi testado assim)**
+1. Login: bloqueio após 10 tentativas, e-mail inexistente no mesmo tempo, sair por POST.
+2. Usuário desativado / grupo trocado vale em até 1 minuto (hoje a página dá erro em vez de mandar para o login: o `proxy.ts` ainda confia no cookie).
+3. Ação chamada sem sessão (pelo id, a partir do `/login`) é recusada.
+4. CSP em produção não quebra telas (mapa com o CSS do unpkg, BI, IA).
+5. `backend/local.properties` chega à pasta do projeto pela sincronização da IDE.
+6. Exclusão recusada mostra o aviso na tela.
+7. Flyway num banco vazio de verdade: V1 com FK e V2 do Oracle (bloco PL/SQL).
+
+**Decisões do dono**
+8. Tela sem linha de permissão vale como escrita (regra do Studio). Inverter exige migrar as permissões já gravadas.
+9. Backend Java sem regras de acesso não tem `systemWrite`: a proteção é a do frontend.
+
+**Trabalho que ficou**
+10. Quadros (kanban, gantt, mapa, agenda...) e o frontend Java ainda carregam a tabela inteira; a lista do Node também, quando filtra/ordena por coluna de outra tabela.
+11. Flyway: V1 é um retrato a cada exportação (mudar o esquema quebra o checksum de quem já rodou a V1) → migrações incrementais.
+12. Java: CRUD genérico (`CrudService<T,ID>`) e DTOs de entrada.
+13. `@Version` (precisa de coluna nova no banco do cliente).
+14. JSON do Oracle igual ao do PG (muda o contrato da API e o frontend).
+15. Quebrar o `DetailRelationSection` (~3.200 linhas): só com teste de tela.
+16. Sincronização da IDE não apaga arquivos que deixaram de ser gerados (as cópias antigas de ações ficam na pasta) → Fase 5.
+17. `package-lock.json` real: gerar exige `npm install` (o gerador não roda); versões ainda com `^`.
+18. ~1.000 avisos do ESLint no código gerado (`any`, variáveis sem uso) e `react/display-name` no `DetailRelationSection`.
+19. Testes gerados com banco de verdade (CRUD) — só valem com um banco no CI de quem recebe.
