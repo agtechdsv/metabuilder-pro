@@ -60,6 +60,14 @@ describe('leitura pelo nível da tela (READ_SCREENS)', () => {
     expect(r.usuario_grupo).toEqual(['acesso-usuarios'])
   })
 
+  it('relação gravada com o id do modelo vira o nome da tabela (nunca um uuid como chave)', () => {
+    const ast = AST('postgres', { models: [...AST('postgres').models, { ...model('Produtos', 'produtos', ['nome']), id: 'uuid-prod' }],
+      routes: [{ viewSlug: 'pedidos', modelTable: 'pedidos', gridFields: [], filterFields: [], relationTabs: [], formFields: [{ config: { relation: { targetTable: 'uuid-prod' } } }] }] })
+    const r = readScreens(ast)
+    expect(r.produtos).toEqual(['pedidos'])
+    expect(r['uuid-prod']).toBeUndefined()
+  })
+
   it('sem gestão de acesso, nada (a leitura segue só a sessão)', () => {
     expect(readScreens(AST('postgres', { accessAdmin: undefined }))).toEqual({})
   })

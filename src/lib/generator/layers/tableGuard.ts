@@ -53,8 +53,10 @@ export function readScreens(ast: AppAST): Record<string, string[]> {
   const a = ast.accessAdmin
   if (!a) return {}
   const out = new Map<string, Set<string>>()
+  // a relação de um campo às vezes guarda o id do modelo no lugar do nome da tabela
+  const tableById = new Map<string, string>((ast.models || []).map(m => [String(m.id), String(m.dbTable || m.name)]))
   const add = (t: unknown, slug: string) => {
-    const n = bare(t)
+    const n = bare(tableById.get(String(t)) ?? t)
     if (!n || !slug) return
     const set = out.get(n) ?? new Set<string>()
     set.add(slug)

@@ -855,33 +855,45 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 }
 `
 
-function sessionRefreshSource(fields: Array<{ dbColumn: string }>, emailCol: string, hasAccess: boolean): string {
+export function sessionRefreshSource(fields: Array<{ dbColumn: string }>, emailCol: string, hasAccess: boolean): string {
   return `// ARQUIVO GERADO pelo MetaBuilder — relê o cadastro do usuário da sessão (no máximo uma vez por minuto por usuário).
 import type { SessionUser } from './session'
 import { findAuthUsers } from '@/lib/auth-user'
 ${hasAccess ? "import { loadAccess } from '@/lib/access-control'\n" : ''}import { asSystem } from '@/lib/table-guard'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 const TTL_MS = 60 * 1000
 type Entry = { at: number; active: boolean; acc?: SessionUser['acc'] }
 const g = globalThis as any
 const cache: Map<string, Entry> = (g.__mbSessionRefresh ||= new Map<string, Entry>())
+// uma releitura por usuário de cada vez: os pedidos que chegam juntos esperam a mesma
+const inflight: Map<string, Promise<Entry>> = (g.__mbSessionRefreshInflight ||= new Map<string, Promise<Entry>>())
+// durante a releitura, as ações que montam as permissões pedem o usuário da sessão de novo (regras por linha): ali vale a sessão
+// assinada como está; sem isto, cada pedido relia o cadastro outra vez, sem fim
+const refreshing: AsyncLocalStorage<boolean> = (g.__mbSessionRefreshing ||= new AsyncLocalStorage<boolean>())
 
 ${inactiveFunction(fields)}
 const emailOf = (row: any) => String(row?.['${emailCol}'] ?? row?.['${emailCol.toLowerCase()}'] ?? row?.['${emailCol.toUpperCase()}'] ?? row?.email ?? '').trim().toLowerCase()
 
 export async function refreshSessionUser(user: SessionUser): Promise<SessionUser | null> {
+  if (refreshing.getStore()) return user
   const key = String(user.email || '').trim().toLowerCase()
   const now = Date.now()
   let e = cache.get(key)
   if (!e || now - e.at > TTL_MS) {
     try {
-      e = await asSystem(async () => {
-        const rows: any[] = await findAuthUsers(user.email)
-        const row = (rows || []).find(r => emailOf(r) === key)
-        if (!row || isOff(row)) return { at: now, active: false }
-        return { at: now, active: true${hasAccess ? ', acc: await loadAccess(row)' : ''} }
-      })
-      cache.set(key, e!)
+      let p = inflight.get(key)
+      if (!p) {
+        p = refreshing.run(true, () => asSystem(async (): Promise<Entry> => {
+          const rows: any[] = await findAuthUsers(user.email)
+          const row = (rows || []).find(r => emailOf(r) === key)
+          if (!row || isOff(row)) return { at: now, active: false }
+          return { at: now, active: true${hasAccess ? ', acc: await loadAccess(row)' : ''} }
+        }))
+        inflight.set(key, p)
+        p.then(v => { cache.set(key, v) }, () => {}).finally(() => inflight.delete(key))
+      }
+      e = await p
       if (cache.size > 10000) for (const [k, v] of cache) if (now - v.at > TTL_MS) cache.delete(k)
     } catch {
       // banco fora do ar: segue com a sessão assinada (as próprias ações falham ao consultar o banco)
