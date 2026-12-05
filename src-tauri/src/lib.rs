@@ -496,7 +496,8 @@ fn start_nextjs_dev(app: tauri::AppHandle, state: State<'_, CliState>, project_p
 #[command]
 fn start_npm_install(app: tauri::AppHandle, state: State<'_, CliState>, project_path: String) -> Result<String, String> {
     let mut sidecar_command = app.shell().command("cmd")
-        .args(vec!["/c", "npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps"])
+        // primeiro pelo cache (rápido); se o cache não conhece uma versão nova (ETARGET), de novo consultando o registro do npm
+        .args(vec!["/c", "npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps || npm install --prefer-online --no-audit --no-fund --legacy-peer-deps"])
         .current_dir(&project_path);
 
     // Injetar o Portable Node.js se existir na máquina do cliente
