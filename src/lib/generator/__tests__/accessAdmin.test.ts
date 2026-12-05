@@ -311,7 +311,10 @@ describe('rota /api/ai-db com a gestão de acesso', () => {
     expect(allowed).toContain('clientes')
     // gravar passa pela mesma regra das telas (grupo só de leitura não grava)
     expect(route).toContain("import { assertWriteAllowed } from '@/lib/access-guard'")
-    expect((route.match(/await assertWriteAllowed\(cleanTable\)/g) || []).length).toBe(3)
+    expect((route.match(/await assertWriteAllowed\(t\.name\)/g) || []).length).toBe(3)
+    // a rota relê a sessão e confere o nível da tela (leitura e gravação)
+    expect(route).toContain('await requireActionUser()')
+    expect(route).toContain('await assertTableRead(key)')
     // sem a gestão de acesso, a rota não depende dessa regra
     const r: any = withAi(raw()); delete r.access_admin
     const plain = generateNodeProject(parseMetaBuilderJSON(r, 'postgres')).get('app/api/ai-db/route.ts')!

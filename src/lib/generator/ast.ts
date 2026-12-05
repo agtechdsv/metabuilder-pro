@@ -209,6 +209,8 @@ export interface RelationTab {
   gridFields: ResolvedField[]  // campos da tabela filha visíveis na aba
   formFields?: ResolvedField[] // campos do formulário da tabela filha
   subDetails?: SubRelationDetail[] // sub-detalhes (ex: itens_pedido para pedidos)
+  /** os campos da filha estão no formulário da mãe (mestre-detalhe montado no Studio): a filha é item da mãe e sai junto na exclusão. A aba criada só pela chave estrangeira (pedidos na tela de clientes) não é. */
+  composition?: boolean
   /** ações customizadas configuradas para esta aba (location detail:<modelo>): no topo da aba e em cada linha */
   actionsTop?: CustomActionDef[]
   actionsRow?: CustomActionDef[]

@@ -49,7 +49,7 @@ describe('backend Java: geração do id da entidade', () => {
   })
 })
 
-describe('backend Java: excluir um registro apaga antes as linhas filhas (como o app Node)', () => {
+describe('backend Java: excluir um registro que outra tabela usa é recusado (como o app Node)', () => {
   const rawFk = () => ({
     project: { id: 'p1', name: 'Vendas', slug: 'vendas' },
     models: [
@@ -66,11 +66,12 @@ describe('backend Java: excluir um registro apaga antes as linhas filhas (como o
   const files = generateJavaSpringProject(parseMetaBuilderJSON(rawFk(), 'postgres', { backendStack: 'java-spring', javaGroupId: 'com.vendas' } as any))
   const service = (n: string) => files.get(`backend/src/main/java/com/vendas/services/${n}Service.java`)!
 
-  it('o serviço do pai apaga os filhos que apontam para ele antes de excluir, numa transação', () => {
+  it('o serviço do pai confere, antes de excluir, se há linhas apontando para ele (pedidos não são itens do cliente: sem tela mestre-detalhe)', () => {
     const s = service('Clientes')
     expect(s).toContain('@Transactional')
-    expect(s).toContain('em.createNativeQuery("DELETE FROM \\"pedidos\\" WHERE \\"cliente_id\\" = :id").setParameter("id", id).executeUpdate();')
-    expect(s.indexOf('DELETE FROM')).toBeLessThan(s.indexOf('repository.deleteById(id)'))
+    expect(s).toContain('em.createNativeQuery("SELECT 1 AS em_uso FROM \\"pedidos\\" WHERE \\"cliente_id\\" = :id").setParameter("id", id).setMaxResults(1).getResultList().size() > 0)')
+    expect(s).not.toContain('DELETE FROM')
+    expect(s.indexOf('em_uso')).toBeLessThan(s.indexOf('repository.deleteById(id)'))
   })
 
   it('quem não tem filhos continua só com o deleteById', () => {

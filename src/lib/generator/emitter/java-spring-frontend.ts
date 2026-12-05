@@ -16,6 +16,7 @@ import { routesNeedExport } from '../layers/export'
 import { applyTableGuard, finalizeActionGuards } from '../layers/tableGuard'
 import { hoistSharedHelpers } from '../layers/sharedHelpers'
 import { applyProjectTooling } from './project-tooling'
+import { generateJavaAiDbRoute } from '../layers/ai-db-route'
 
 
 /**
@@ -123,6 +124,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   patchBpmForm(ast, files)
   patchJavaBpmCustomActions(ast, files)
 
+  // telas feitas por IA: a rota /api/ai-db fala com a API do backend (o frontend não acessa o banco)
+  if (ast.routes.some(r => r.isAiGenerated)) files.set('frontend/app/api/ai-db/route.ts', generateJavaAiDbRoute(ast))
   // tela que cita uma tabela fora do projeto (ex.: coluna vendedor_id sem a tabela vendedores): ação de reserva, o build não quebra
   ensureImportedActions(files, 'frontend/')
   // sessão obrigatória em toda ação de servidor do frontend e guarda de tabelas (por último: protege as ações de todas as camadas)

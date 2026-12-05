@@ -133,6 +133,8 @@ export function withToolingPackageJson(pkgText: string): string {
     eslint: '^9',
     'eslint-config-next': '^16.4.0',
     prettier: '^3.3.0',
+    // o Vitest pede o Vite como "peer"; com legacy-peer-deps o npm não o instala sozinho
+    vite: '^8.4.1',
     vitest: '^5.1.2',
   }
   // ordem estável e legível: scripts na ordem de uso

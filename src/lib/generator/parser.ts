@@ -1528,6 +1528,7 @@ function resolveRelationTabs(
       gridFields: childGridFields,
       formFields: childFormFields,
       subDetails,
+      composition: configuredChildFieldIds.length > 0,
     })
   }
 

@@ -1,6 +1,7 @@
 import { AppAST, ModelNode, FieldNode, RouteNode, DbType } from '../ast'
 import { accessStatements } from '../accessAdmin'
-import { credentialColumns, cascadeDeleteStatements, cascadeSql } from '../layers/actions'
+import { generateJavaSystemLogin } from './java-spring-login'
+import { credentialColumns, cascadeDeleteStatements, cascadeSql, compositionLinks, inUseMessage } from '../layers/actions'
 import { generateJavaBpm, javaBpmHooked, javaBpmControllerParts } from './java-spring-bpm'
 import { generateJavaDocument } from './java-spring-document'
 import { javaNeedsAccess, generateJavaAccess, generateJavaAccessTests, generateGuardedServiceClass, jwtFilterWithUser, auditColumnNames } from './java-spring-access'
@@ -93,6 +94,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
 
   // 7. Eject Options Condicionais (JWT, Migrations, Testes, Dockerfile, docker-compose, .env.example)
   if (ast.jwtEnabled) generateJwtFiles(ast, files, basePkg, groupId)
+  // login: a senha é conferida aqui (POST /api/system/login), o hash nunca sai da API
+  generateJavaSystemLogin(ast, files, basePkg, groupId)
   // acesso por linha, tabela fechada e auditoria: o backend aplica as regras do usuário que vem no JWT
   if (javaNeedsAccess(ast)) {
     generateJavaAccess(ast, files, basePkg, groupId)
@@ -1268,15 +1271,17 @@ export function javaCascadeDelete(model: ModelNode, ast: AppAST): { fieldCode: s
   const vazio = { fieldCode: '', imports: [] as string[], bodyCode: '' }
   if (hasCompositePk(model)) return vazio
   // desce também pelos itens e subitens (pedido -> itens -> subitens), até 3 níveis, as mais fundas primeiro
-  const cascata = cascadeDeleteStatements(model, ast.models)
+  // só os itens do registro (abas de detalhe) são apagados; o que apenas aponta para ele recusa a exclusão (409) enquanto houver linhas
+  const cascata = cascadeDeleteStatements(model, ast.models, 3, compositionLinks(ast))
   if (cascata.length === 0) return vazio
   const q = ast.dbStack === 'mysql' ? '`' : '\\"'
   // coluna de auditoria (criado_por/atualizado_por): o registro fica, só a referência ao usuário excluído é anulada
-  const stmts = cascata.map(c => `        em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).executeUpdate();`)
+  const checks = cascata.filter(c => c.block).map(c => `        if (em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).setMaxResults(1).getResultList().size() > 0)\n            throw new ResponseStatusException(HttpStatus.CONFLICT, ${JSON.stringify(inUseMessage(c.table))});`)
+  const stmts = [...checks, ...cascata.filter(c => !c.block).map(c => `        em.createNativeQuery("${cascadeSql(c, q, q, ':id')}").setParameter("id", id).executeUpdate();`)]
   return {
     fieldCode: '    @PersistenceContext\n    private EntityManager em;\n',
-    imports: ['import jakarta.persistence.EntityManager;', 'import jakarta.persistence.PersistenceContext;', 'import org.springframework.transaction.annotation.Transactional;'],
-    bodyCode: '        // exclui antes as linhas filhas (pedidos de um cliente, etc.), como o app Node\n' + stmts.join('\n') + '\n',
+    imports: ['import jakarta.persistence.EntityManager;', 'import jakarta.persistence.PersistenceContext;', 'import org.springframework.transaction.annotation.Transactional;', ...(checks.length ? ['import org.springframework.http.HttpStatus;', 'import org.springframework.web.server.ResponseStatusException;'] : [])],
+    bodyCode: '        // recusa se outra tabela usa o registro; depois exclui os itens dele (itens de um pedido, etc.), como o app Node\n' + stmts.join('\n') + '\n',
   }
 }
 

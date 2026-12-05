@@ -473,7 +473,7 @@ fn start_nextjs_dev(app: tauri::AppHandle, state: State<'_, CliState>, project_p
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
                     let text = String::from_utf8_lossy(&line).to_string();
-                    if text.contains("npm notice") || text.contains("npm WARN") {
+                    if { let l = text.to_lowercase(); l.contains("npm notice") || l.contains("npm warn") } {
                         let _ = app_handle.emit("nextjs-dev-log", text);
                     } else {
                         let _ = app_handle.emit("nextjs-dev-log", format!("ERROR: {}", text));
@@ -497,7 +497,7 @@ fn start_nextjs_dev(app: tauri::AppHandle, state: State<'_, CliState>, project_p
 fn start_npm_install(app: tauri::AppHandle, state: State<'_, CliState>, project_path: String) -> Result<String, String> {
     let mut sidecar_command = app.shell().command("cmd")
         // primeiro pelo cache (rápido); se o cache não conhece uma versão nova (ETARGET), de novo consultando o registro do npm
-        .args(vec!["/c", "npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps || npm install --prefer-online --no-audit --no-fund --legacy-peer-deps"])
+        .args(vec!["/c", "npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps || (echo [Build] O cache do npm desta maquina esta desatualizado: tentando de novo pelo registro do npm... && npm install --prefer-online --no-audit --no-fund --legacy-peer-deps)"])
         .current_dir(&project_path);
 
     // Injetar o Portable Node.js se existir na máquina do cliente
@@ -531,7 +531,7 @@ fn start_npm_install(app: tauri::AppHandle, state: State<'_, CliState>, project_
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
                     let text = String::from_utf8_lossy(&line).to_string();
-                    if text.contains("npm notice") || text.contains("npm WARN") {
+                    if { let l = text.to_lowercase(); l.contains("npm notice") || l.contains("npm warn") } {
                         let _ = app_handle.emit("nextjs-dev-log", text);
                     } else {
                         let _ = app_handle.emit("nextjs-dev-log", format!("ERROR: {}", text));

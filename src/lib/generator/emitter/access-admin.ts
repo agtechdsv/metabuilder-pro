@@ -109,8 +109,9 @@ export const WRITE_GUARD_IMPORT = `import { assertWriteAllowed } from '@/lib/acc
 /** Faz create/update/delete do modelo recusarem usuários que só têm leitura. Serve a qualquer banco e ao frontend Java. */
 export function applyWriteGuard(content: string, model: { name: string; dbTable: string }): string {
   let out = content
-  for (const kind of ['create', 'update', 'delete'] as const) {
-    const start = out.indexOf(`export async function ${kind}${model.name}(`)
+  for (const kind of ['create', 'update', 'delete', 'deleteWhere'] as const) {
+    const fn = kind === 'deleteWhere' ? `delete${model.name}Where` : `${kind}${model.name}`
+    const start = out.indexOf(`export async function ${fn}(`)
     if (start < 0) continue
     const open = out.indexOf('{\n', start)
     if (open < 0) continue

@@ -41,16 +41,8 @@ function authUserLibSource(ast: AppAST, authModel: { dbTable: string; name: stri
   const col = authModel.fields.find(f => String(f.dbColumn).toLowerCase() === emailCol.toLowerCase())?.dbColumn || emailCol
   const table = authModel.dbTable || authModel.name
   const head = '// ARQUIVO GERADO pelo MetaBuilder — só roda no servidor (rota de login). NÃO mover para app/actions: lá o navegador poderia chamar.\n'
-  // frontend do app Java: não existe app/actions/db; o usuário vem da API REST (o login chama como "sistema")
-  if (ast.restBackend) {
-    return head + `import { apiGet } from '@/lib/api-client'
-
-export async function findAuthUsers(email: string): Promise<any[]> {
-  const res: any = await apiGet('/api/${table}', { '${col}': email, size: 5 })
-  return Array.isArray(res) ? res : (res?.content ?? [])
-}
-`
-  }
+  // frontend do app Java: a senha é conferida no backend (o hash nunca sai da API); o cadastro vem pelo e-mail exato
+  if (ast.restBackend) return JAVA_AUTH_USER_SOURCE
   switch (ast.dbStack) {
     case 'supabase':
       return head + `import { createClient } from '@/app/actions/db'
@@ -365,12 +357,15 @@ ${hasAccess ? `    : error === 'setup'
       ast.models.find(m => (m.name || '').toLowerCase().trim() === cleanTable)
     
     if (authModel) {
-      loginApiContent += `import { findAuthUsers } from '@/lib/auth-user'\n`
+      const restLogin = !!ast.restBackend
+      loginApiContent += restLogin ? `import { verifyLogin } from '@/lib/auth-user'\n` : `import { findAuthUsers } from '@/lib/auth-user'\n`
       files.set('lib/auth-user.ts', authUserLibSource(ast, authModel, emailCol))
       // o servidor relê o cadastro (ativo e grupo) a cada minuto: desativar ou mudar o grupo vale sem esperar o fim da sessão de 7 dias
       files.set('lib/session-server.ts', SESSION_SERVER_REFRESH_SOURCE)
       files.set('lib/session-refresh.ts', sessionRefreshSource(authModel.fields, emailCol, hasAccess))
-      if (hashFormat === 'bcrypt') {
+      if (restLogin) {
+        // app Java: quem confere a senha é o backend
+      } else if (hashFormat === 'bcrypt') {
         // hash bcrypt de uma senha aleatória (custo 10, o mesmo do cadastro): só serve para gastar o mesmo tempo quando o e-mail não existe
         loginApiContent += `import bcrypt from 'bcryptjs'\nconst DUMMY_HASH = '$2b$10$eWyk8hpSQFu.UgpnQa5Xgu5Jq/lgfhhRcXJQkMGmk8INIGOXHeNle'\n`
       } else if (hashFormat === 'md5' || hashFormat === 'sha256') {
@@ -389,7 +384,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const rawRes: any = await findAuthUsers(email)
+${restLogin ? "    // app Java: o backend confere a senha e devolve o cadastro (sem o hash); null = e-mail ou senha não conferem\n    const user: any = await verifyLogin(email, password)\n    if (!user) {\n      return NextResponse.redirect(new URL('/login?error=invalid', request.url))\n    }\n" : `    const rawRes: any = await findAuthUsers(email)
     const rows = Array.isArray(rawRes) ? rawRes : (rawRes?.content ?? (rawRes ? [rawRes] : []))
     if (!rows || rows.length === 0 || !rows[0]) {
 ${hashFormat === 'bcrypt' ? '      await bcrypt.compare(password, DUMMY_HASH).catch(() => false) // o mesmo tempo de quem existe: a resposta não revela quais e-mails estão cadastrados\n' : ''}      return NextResponse.redirect(new URL('/login?error=invalid', request.url))
@@ -457,7 +452,7 @@ ${hashFormat === 'bcrypt' ? '      await bcrypt.compare(password, DUMMY_HASH).ca
     if (!isValid) {
       return NextResponse.redirect(new URL('/login?error=invalid', request.url))
     }
-${inactiveUserCheck(authModel.fields)}
+`}${inactiveUserCheck(authModel.fields)}
     const userName = String(
       user['nome'] || 
       user['nome_completo'] || 
@@ -898,3 +893,6 @@ export async function refreshSessionUser(user: SessionUser): Promise<SessionUser
 }
 `
 }
+
+/** lib/auth-user.ts do frontend Java. */
+const JAVA_AUTH_USER_SOURCE = "// ARQUIVO GERADO — só roda no servidor (rota de login e releitura da sessão). NÃO mover para app/actions: lá o navegador poderia chamar.\n// A senha é conferida no backend (POST /api/system/login): o hash nunca sai da API.\nimport { apiGet, apiPost } from '@/lib/api-client'\n\n/** O cadastro pelo e-mail exato (para reler ativo e grupo); vazio se não existe. */\nexport async function findAuthUsers(email: string): Promise<any[]> {\n  const res: any = await apiGet('/api/system/login-user', { email })\n  return res && res.user ? [res.user] : []\n}\n\n/** O usuário (sem o hash) se a senha confere; null se não confere ou não existe. */\nexport async function verifyLogin(email: string, password: string): Promise<any | null> {\n  const res: any = await apiPost('/api/system/login', { email, password })\n  return res && res.valid === true && res.user ? res.user : null\n}\n"

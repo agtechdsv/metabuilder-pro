@@ -44,6 +44,50 @@ export function screenTables(ast: AppAST): Set<string> {
   return out
 }
 
+/**
+ * Gestão de acesso: para cada tabela, as telas (slug) que a usam — a tabela da tela, as abas de itens e subitens, as abas personalizadas,
+ * os níveis do mapa mental e as listas de opções dos campos (relação, combo, autocomplete) — mais as tabelas das telas de gestão.
+ * Sem gestão de acesso: vazio (nenhuma restrição de leitura por tela).
+ */
+export function readScreens(ast: AppAST): Record<string, string[]> {
+  const a = ast.accessAdmin
+  if (!a) return {}
+  const out = new Map<string, Set<string>>()
+  const add = (t: unknown, slug: string) => {
+    const n = bare(t)
+    if (!n || !slug) return
+    const set = out.get(n) ?? new Set<string>()
+    set.add(slug)
+    out.set(n, set)
+  }
+  const lookups = (fields: any[] | undefined, slug: string) => {
+    for (const f of fields || []) {
+      const c = f?.config || {}
+      add(c.relation?.targetTable, slug)
+      add(c.component?.rel_table, slug)
+      add(c.rel_table, slug)
+      add(c.content?.rel_table, slug)
+    }
+  }
+  for (const r of ast.routes || []) {
+    const slug = r.viewSlug
+    add(r.modelTable, slug)
+    lookups(r.gridFields, slug); lookups(r.formFields, slug); lookups(r.filterFields, slug)
+    for (const tab of r.relationTabs || []) {
+      add(tab.relatedTable, slug)
+      lookups(tab.gridFields, slug); lookups(tab.formFields, slug)
+      for (const sub of tab.subDetails || []) { add(sub.relatedTable, slug); lookups((sub as any).gridFields, slug); lookups((sub as any).formFields, slug) }
+    }
+    for (const slot of r.customSlots || []) add(slot.targetModelTable, slug)
+    for (const lvl of (r.mindmapConfig as any)?.levels || []) { add(lvl?.modelTable, slug); add(lvl?.throughTable, slug) }
+  }
+  for (const v of a.views) {
+    if (v.table) add(v.table, v.slug)
+    for (const t of v.tables || []) add(t, v.slug)
+  }
+  return Object.fromEntries([...out].map(([t, s]) => [t, [...s].sort()]).sort(([x], [y]) => String(x).localeCompare(String(y))))
+}
+
 /** Tabelas da gestão de acesso (usuários, grupos, vínculo e permissões): gravadas só pelas telas de gestão (que rodam como sistema). */
 function accessTables(ast: AppAST): Set<string> {
   const a = ast.accessAdmin
@@ -116,9 +160,19 @@ export async function requireActionUser(): Promise<void> {
   if (!user) throw new Error('Sessão expirada. Entre novamente.')
 }
 
+// gestão de acesso: as telas que usam cada tabela (a da tela, abas de itens e listas de opções dos campos). Quem não enxerga nenhuma delas
+// ("nenhum" em todas) não lê a tabela pelas ações — o nível da tela vale também para os dados, não só para a navegação
+const READ_SCREENS: Record<string, string[]> = ${JSON.stringify(readScreens(ast))}
+
 export async function assertTableRead(table: string): Promise<void> {
   if (isSystemContext()) return
-  if (INTERNAL.has(bare(table))) throw new Error('Esta tabela é interna do app e não pode ser consultada.')
+  const t = bare(table)
+  if (INTERNAL.has(t)) throw new Error('Esta tabela é interna do app e não pode ser consultada.')
+  const screens = READ_SCREENS[t]
+  if (!screens || screens.length === 0) return
+  const user: any = await getSessionUser().catch(() => null)
+  const blocked: string[] = (user && user.acc && Array.isArray(user.acc.no)) ? user.acc.no : []
+  if (user && user.acc && screens.every(s => blocked.includes(s))) throw new Error('Seu grupo de acesso não pode consultar estes dados.')
 }
 
 export async function assertTableWrite(table: string): Promise<void> {

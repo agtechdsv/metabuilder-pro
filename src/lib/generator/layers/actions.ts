@@ -51,18 +51,21 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
     // tabela de login: a coluna da senha nunca sai nas leituras (o login usa lib/auth-user.ts, que só roda no servidor)
     const secretCols = credentialColumns(ast, model)
     const appSecretCols = ast.models.flatMap(m => credentialColumns(ast, m))
+    const comp = compositionLinks(ast)
     let actionContent = ast.dbStack === 'supabase'
       ? generateSupabaseActions(model, ast.models, secretCols)
       : ast.dbStack === 'oracle'
-        ? generateOracleActions(model, ast.models, secretCols, documentSaveEnabled(ast))
+        ? generateOracleActions(model, ast.models, secretCols, documentSaveEnabled(ast), comp)
         : ast.dbStack === 'mysql'
-          ? generateMysqlActions(model, ast.models, secretCols)
+          ? generateMysqlActions(model, ast.models, secretCols, comp)
           : ast.dbStack === 'sqlserver'
-            ? generateSqlServerActions(model, ast.models, secretCols)
-            : generatePgActions(model, ast.models, secretCols, appSecretCols)
+            ? generateSqlServerActions(model, ast.models, secretCols, comp)
+            : generatePgActions(model, ast.models, secretCols, appSecretCols, comp)
 
     // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos (antes da gestão de acesso: a conferência de acesso vai por fora)
     actionContent = applyBpmHooks(actionContent, model, ast.bpm)
+    // apagar em massa por filtro só serve ao vínculo usuário-grupo da gestão de acesso; nas demais tabelas seria uma porta sem o "Antes de excluir"
+    if (!isAccessLinkModel(ast, model)) actionContent = removeDeleteWhere(actionContent, model)
     // sessão e tabela: gravar só nas tabelas das telas, ler nada das internas, editar nunca troca a senha
     actionContent = applyTableGuard(actionContent, model, secretCols)
     if (ast.dbStack !== 'postgres' && ast.dbStack !== 'oracle') actionContent = applyStaticTableFlags(actionContent, model)
@@ -661,17 +664,49 @@ export function getReferencingFields(model: ModelNode, allModels: ModelNode[] = 
  * direta ou indiretamente (por `chain`: pedido -> itens -> subitens). `chain` lista as tabelas intermediárias, da mais próxima do registro
  * excluído até a mais próxima de `table`, cada uma com a própria chave e a coluna que aponta para a anterior.
  */
-export interface CascadeStmt { table: string; column: string; audit: boolean; chain: Array<{ table: string; pk: string; column: string }> }
+export interface CascadeStmt { table: string; column: string; audit: boolean; chain: Array<{ table: string; pk: string; column: string }>; /** a tabela aponta para o registro sem ser item dele (ex.: pedidos de um cliente): a exclusão é recusada enquanto houver linhas */ block?: boolean }
 
-/** Instruções na ordem certa para excluir (as mais fundas primeiro). Só desce por tabelas de chave simples, até 3 níveis, sem voltar a uma tabela já vista. */
-export function cascadeDeleteStatements(model: ModelNode, allModels: ModelNode[] = [], maxDepth = 3): CascadeStmt[] {
+/**
+ * Os vínculos mãe -> itens configurados nas telas (abas de detalhe e subdetalhes) e os da gestão de acesso (vínculo usuário-grupo,
+ * permissões do grupo): só por eles a exclusão desce apagando. Chave: "mae|filha|coluna", nomes sem esquema e em minúsculas.
+ */
+export function compositionLinks(ast: AppAST): Set<string> {
+  const bare = (t: unknown) => String(t || '').split('.').pop()!.toLowerCase()
+  const out = new Set<string>()
+  const add = (parent: unknown, child: unknown, col: unknown) => { if (parent && child && col) out.add(bare(parent) + '|' + bare(child) + '|' + String(col).toLowerCase()) }
+  for (const r of ast.routes || []) {
+    for (const tab of r.relationTabs || []) {
+      if (tab.composition) add(r.modelTable, tab.relatedTable, tab.foreignKey)
+      // subdetalhes só existem quando os campos deles estão no formulário da tela
+      for (const sub of tab.subDetails || []) add(tab.relatedTable, sub.relatedTable, sub.foreignKey)
+    }
+  }
+  const a = ast.accessAdmin
+  if (a) {
+    if (a.link.kind === 'table') { add(a.usersTable, a.link.table, a.link.userCol); add(a.groups.table, a.link.table, a.link.roleCol) }
+    add(a.groups.table, a.perms.table, a.perms.roleCol)
+  }
+  return out
+}
+
+/**
+ * Instruções na ordem certa para excluir (as mais fundas primeiro). Só desce por tabelas de chave simples, até 3 níveis, sem voltar a uma tabela já vista.
+ * Com `composition` (ver compositionLinks), só os itens do registro são apagados; uma tabela que apenas aponta para ele (pedidos de um cliente)
+ * vira uma conferência que recusa a exclusão enquanto houver linhas. Sem `composition`, tudo o que aponta é apagado.
+ */
+export function cascadeDeleteStatements(model: ModelNode, allModels: ModelNode[] = [], maxDepth = 3, composition?: Set<string>): CascadeStmt[] {
   const out: CascadeStmt[] = []
   const tableOf = (m: ModelNode) => (m.dbTable || m.name).toLowerCase()
+  const bare = (t: string) => t.split('.').pop()!.toLowerCase()
   const walk = (m: ModelNode, chain: CascadeStmt['chain'], visited: Set<string>) => {
     for (const ref of getReferencingFields(m, allModels)) {
       const refTable = ref.table.toLowerCase()
       // abaixo do primeiro nível, uma tabela já vista (o próprio registro excluído, ou um ciclo) nunca é apagada por esse caminho
       if (chain.length > 0 && visited.has(refTable)) continue
+      if (!ref.audit && composition && !composition.has(bare(tableOf(m)) + '|' + bare(ref.table) + '|' + ref.column.toLowerCase())) {
+        out.push({ table: ref.table, column: ref.column, audit: false, chain, block: true })
+        continue
+      }
       if (!ref.audit && chain.length < maxDepth && !visited.has(refTable)) {
         const child = allModels.find(x => tableOf(x) === refTable)
         const pks = child ? child.fields.filter(f => f.isPrimary) : []
@@ -692,7 +727,18 @@ export function cascadeSql(s: CascadeStmt, open: string, close: string, idParam:
   let inner: string | null = null
   for (const c of s.chain) inner = `SELECT ${q(c.pk)} FROM ${q(c.table)} WHERE ${q(c.column)} ${inner === null ? '= ' + idParam : 'IN (' + inner + ')'}`
   const where = inner === null ? `${q(s.column)} = ${idParam}` : `${q(s.column)} IN (${inner})`
+  if (s.block) return `SELECT 1 AS em_uso FROM ${q(s.table)} WHERE ${where}`
   return s.audit ? `UPDATE ${q(s.table)} SET ${q(s.column)} = NULL WHERE ${where}` : `DELETE FROM ${q(s.table)} WHERE ${where}`
+}
+
+/** Texto do erro quando a exclusão é recusada porque outra tabela usa o registro. */
+export function inUseMessage(table: string): string {
+  return 'Não é possível excluir: o registro está em uso em ' + table.split('.').pop() + '.'
+}
+
+/** Separa as conferências (vão primeiro, antes de apagar qualquer coisa) das limpezas. */
+function splitCascade(stmts: CascadeStmt[]): CascadeStmt[] {
+  return [...stmts.filter(s => s.block), ...stmts.filter(s => !s.block)]
 }
 
 interface SchemaRelationEdge {
@@ -1011,7 +1057,7 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], denyCols: string[] = []) {
+function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], denyCols: string[] = [], composition?: Set<string>) {
   const pk = model.fields.find((f: FieldNode) => f.isPrimary)?.dbColumn || 'id'
   const tableRef = model.dbTable.includes('.')
     ? model.dbTable.split('.').map((p: string) => `"${p}"`).join('.')
@@ -1020,8 +1066,9 @@ function generatePgActions(model: ModelNode, allModels: ModelNode[] = [], secret
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
   const selCols = secretCols.length > 0 ? readableFields(model, secretCols).map(f => `"${f.dbColumn}"`).join(', ') : '*'
 
-  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+  const childCleanups = splitCascade(cascadeDeleteStatements(model, allModels, 3, composition)).map(s => {
     const sql = cascadeSql(s, '"', '"', '$1')
+    if (s.block) return `      if (((await query('${sql} LIMIT 1', [id])).rows || []).length > 0) throw new Error(${JSON.stringify(inUseMessage(s.table))})`
     return `      await tolerate(() => query('${sql}', [id]), 'Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:')`
   }).join('\n')
 
@@ -1219,13 +1266,14 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], returnKey = false) {
+function generateOracleActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], returnKey = false, composition?: Set<string>) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
   const accessTable = (model.dbTable || model.name).split('.').pop() as string
-  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+  const childCleanups = splitCascade(cascadeDeleteStatements(model, allModels, 3, composition)).map(s => {
     const sql = cascadeSql(s, '"', '"', ':id')
+    if (s.block) return `    { const emUso: any = await query('${sql} FETCH FIRST 1 ROWS ONLY', { id }); if ((Array.isArray(emUso) ? emUso : emUso?.rows || []).length > 0) throw new Error(${JSON.stringify(inUseMessage(s.table))}) }`
     return `    await query('${sql}', { id }).catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
@@ -1373,12 +1421,13 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
+function generateMysqlActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], composition?: Set<string>) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
-  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+  const childCleanups = splitCascade(cascadeDeleteStatements(model, allModels, 3, composition)).map(s => {
     const sql = cascadeSql(s, '\\`', '\\`', '?')
+    if (s.block) return `    { const emUso: any = await query('${sql} LIMIT 1', [id]); if ((Array.isArray(emUso) ? emUso : emUso?.rows || []).length > 0) throw new Error(${JSON.stringify(inUseMessage(s.table))}) }`
     return `    await query('${sql}', [id]).catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
@@ -1470,12 +1519,13 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
 `
 }
 
-function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = []) {
+function generateSqlServerActions(model: ModelNode, allModels: ModelNode[] = [], secretCols: string[] = [], composition?: Set<string>) {
   const pk = model.fields.find(f => f.isPrimary)?.dbColumn || 'id'
   const allColumns = readableFields(model, secretCols).map(f => f.dbColumn).join(', ')
   const allowedColsCode = JSON.stringify(readableFields(model, secretCols).map(f => f.dbColumn))
-  const childCleanups = cascadeDeleteStatements(model, allModels).map(s => {
+  const childCleanups = splitCascade(cascadeDeleteStatements(model, allModels, 3, composition)).map(s => {
     const sql = cascadeSql(s, '[', ']', '@cascade_id')
+    if (s.block) return `    if (((await pool.request().input('cascade_id', id).query('${sql.replace('SELECT 1', 'SELECT TOP 1 1')}')).recordset || []).length > 0) throw new Error(${JSON.stringify(inUseMessage(s.table))})`
     return `    await pool.request().input('cascade_id', id).query('${sql}').catch((e) => console.warn('Aviso ao limpar ${s.audit ? 'referências' : 'dependências'} em ${s.table}:', e?.message))`
   }).join('\n')
 
@@ -1635,4 +1685,22 @@ export function defaultOrderSql(model: ModelNode, q: string): string {
   const names = ['criado_em', 'created_at', 'data_criacao', 'dt_criacao', 'data_cadastro', 'createdat', 'inserted_at']
   const created = model.fields.find(f => !f.dbColumn.includes('.') && names.includes(f.dbColumn.toLowerCase()))
   return created ? `${q}${created.dbColumn}${q} DESC NULLS LAST, ${q}${pk}${q} DESC` : `${q}${pk}${q} DESC`
+}
+
+/** A tabela de vínculo usuário-grupo da gestão de acesso (a única que usa a exclusão por filtro). */
+function isAccessLinkModel(ast: AppAST, model: ModelNode): boolean {
+  const link = ast.accessAdmin?.link
+  return !!link && link.kind === 'table' && (link.model === model.name || String(link.table).split('.').pop()!.toLowerCase() === String(model.dbTable).split('.').pop()!.toLowerCase())
+}
+
+/** Tira a ação delete<Modelo>Where (e o comentário dela) do arquivo de ações. */
+export function removeDeleteWhere(content: string, model: ModelNode): string {
+  const sig = 'export async function delete' + model.name + 'Where('
+  const at = content.indexOf(sig)
+  if (at < 0) return content
+  const doc = content.lastIndexOf('/** Exclui só as linhas', at)
+  const start = doc >= 0 && at - doc < 300 ? doc : at
+  const end = content.indexOf('\n}\n', at)
+  if (end < 0) return content
+  return content.slice(0, start) + content.slice(end + 3)
 }

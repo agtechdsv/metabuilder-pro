@@ -55,6 +55,15 @@ const world = (db: string) => fakeSupabase({
     { id: 'v2', slug: 'pedidos', name: 'Pedidos', logic_type: 'pesquisa_cadastro', model_id: 'mp',
       layout_config: { form_fields: ['p3', 'p4', 'i3', 'i4'], details_tab_titles: { mi: 'Itens' } }, buttons_config: btn,
       ui_components: [comp('y1', 'p3', 0), comp('y2', 'p4', 1), comp('d1', 'i3', 20), comp('d2', 'i4', 21)] },
+    // tela de BI: o AnalyticsClient também vai para o frontend do app Java (já quebrou lá sem o teste ver)
+    { id: 'v3', slug: 'dashboard', name: 'Dashboard', logic_type: 'analytics', model_id: 'mp', buttons_config: [], ui_components: [],
+      layout_config: { analytics_config: { widgets: [
+        { id: 'w-kpi', type: 'kpi', title: 'Faturamento', model_id: 'mp', field: 'pedidos.total', calc: 'SUM' },
+        { id: 'w-bar', type: 'bar', title: 'Por cliente', model_id: 'mp', field: '*', calc: 'COUNT', group_by: 'pedidos.cliente_id', drill_records: true },
+      ] } } },
+    // tela feita por IA: leva a rota /api/ai-db (Node: SQL do banco; Java: pela API REST)
+    { id: 'v4', slug: 'painel-ia', name: 'Painel IA', view_type: 'advanced_use_case', model_id: 'mp', buttons_config: [], ui_components: [],
+      layout_config: { generated_by_ai: true, component_code: "'use client'\nexport default function PainelIa() { return <div>Painel</div> }" } },
   ],
   relations: [
     { id: 'r1', from_model_id: 'mp', to_model_id: 'mc', from_field_id: 'p2', to_field_id: 'c1' },
@@ -165,6 +174,31 @@ describe('projeto gerado compila', () => {
       expect(typecheck(front)).toEqual([])
     } finally { cleanup(dir) }
   }, 300_000)
+
+  it('o que o tsc com o node_modules da plataforma não vê: vite declarado, login do Java pelo backend, BI no frontend Java', async () => {
+    const node = (await buildProjectSource(world('postgres'), { projectId: 'p1', dbStack: 'postgres', dbConnectionString: conn('postgres') } as any)).files
+    const java = (await buildProjectSource(world('postgres'), { projectId: 'p1', dbStack: 'postgres', dbConnectionString: conn('postgres'), backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any)).files
+    // o vitest 5 pede o vite como peer, e o .npmrc (legacy-peer-deps) impede o npm de instalá-lo sozinho
+    expect(JSON.parse(node.get('package.json')!).devDependencies.vite).toBeTruthy()
+    expect(JSON.parse(java.get('frontend/package.json')!).devDependencies.vite).toBeTruthy()
+    // a senha nunca sai do backend Java (hash_senha é só de escrita): quem confere é o próprio backend
+    const ctrl = [...java.keys()].find(k => k.endsWith('/controllers/SystemLoginController.java'))
+    expect(ctrl).toBeTruthy()
+    expect(java.get(ctrl!)).toContain('@RequestMapping("/api/system")')
+    const authUser = java.get('frontend/lib/auth-user.ts')!
+    expect(authUser).toContain('/api/system/login')
+    expect(authUser).not.toContain('hash_senha')
+    expect([...java.keys()].some(k => k.startsWith('frontend/') && k.endsWith('AnalyticsClient.tsx'))).toBe(true)
+    // a tela de IA leva a rota nos dois (o tsc acima compila as duas)
+    expect(node.get('app/api/ai-db/route.ts')).toContain('requireActionUser')
+    expect(java.get('frontend/app/api/ai-db/route.ts')).toContain('apiGet')
+    // exclusão: o pedido leva os itens (aba da tela); o cliente com pedidos é recusado, nunca apaga os pedidos
+    const cli = node.get('app/actions/clientes.ts') ?? [...node].find(([k]) => /^app\/actions\/clientes/i.test(k))![1]
+    const ped = node.get('app/actions/pedidos.ts')!
+    expect(ped).toContain('DELETE FROM "itens_pedido" WHERE "pedido_id" = $1')
+    expect(cli).toContain('em uso em pedidos')
+    expect(cli).not.toMatch(/DELETE FROM "pedidos"/)
+  }, 120_000)
 
   const mvn = process.env.MB_COMPILE_JAVA === '1'
   for (const db of ['postgres', 'oracle']) {

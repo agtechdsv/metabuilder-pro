@@ -1275,7 +1275,7 @@ export function generateAnalyticsClient(route: RouteNode, ast: AppAST): string {
   const retryWidget = (_id: string) => {}
   // sem o motor de SQL o painel não exporta (o botão fica fora da tela: o trecho abaixo nunca aparece)
   const exportOpen = false
-  const setExportOpen = (_v: any) => {}
+  const setExportOpen = (_v: boolean | ((o: boolean) => boolean)) => {}
   const exportBusy: string | null = null
   const exportMsg: string | null = null
   const exportDashboard = async (_format: string) => {}
