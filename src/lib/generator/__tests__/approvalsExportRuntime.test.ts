@@ -146,6 +146,7 @@ describe('aprovação no app exportado: o código gerado funcionando (banco e se
     const req = loadApp(files, {
       '@/app/actions/db': { query: async (sql: string, params: any[]) => ({ rows: await db.query(sql, params) }) },
       '@/lib/session-server': { getSessionUser: async () => session },
+      '@/lib/table-guard': { requireActionUser: async () => { if (!session) throw new Error('Sessão expirada. Entre novamente.') } },
       nodemailer: { createTransport: () => ({ sendMail: async (m: any) => { mails.push(m) } }) },
       'node-cron': { schedule: () => ({ stop() {} }) },
     })
@@ -193,11 +194,12 @@ describe('aprovação no app exportado: o código gerado funcionando (banco e se
     expect(denied.error).toMatch(/não é aprovador/)
     expect(db.tasks[0].status).toBe('pending')
 
+    // sem sessão a ação nem roda (a guarda de sessão recusa antes)
     session = null
-    expect(await actions.countApprovals()).toBe(0)
-    const anon = await actions.decideApproval(id, 'approved')
-    expect(anon).toEqual({ ok: false, error: 'Sessão expirada. Entre novamente.' })
-    expect((await actions.listApprovals()).ok).toBe(false)
+    await expect(actions.countApprovals()).rejects.toThrow(/Sessão expirada/)
+    await expect(actions.decideApproval(id, 'approved')).rejects.toThrow(/Sessão expirada/)
+    await expect(actions.listApprovals()).rejects.toThrow(/Sessão expirada/)
+    expect(db.tasks[0].status).toBe('pending')
   })
 
   it('entradas inválidas são recusadas antes de tocar no banco', async () => {

@@ -5,7 +5,7 @@ import { parseMetaBuilderJSON } from '../parser'
 import { generateNodeProject } from '../emitter/node-project'
 import { generateNativeProject } from '../emitter/single-project'
 import { ACCESS_RUNTIME_FILES } from '../biRuntimeFiles.generated'
-import { writeGeneratedAccess } from './generatedAccess'
+import { writeGeneratedAccess, localImports } from './generatedAccess'
 
 // Fatia 4 da segurança: o app exportado aplica as permissões das tabelas e as regras por linha do usuário final, e as actions
 // geradas não aceitam mais nomes de coluna, limite ou operador crus do navegador.
@@ -85,7 +85,7 @@ describe('geração: o que sai no app exportado', () => {
     // sem regra por linha (só a permissão de excluir desligada), MySQL e SQL Server exportam e recusam a exclusão
     const semRegra = raw({ pedidos: { row_policy: null } })
     const my = generateNodeProject(parseMetaBuilderJSON(semRegra, 'mysql')).get('app/actions/pedidos.ts')!
-    expect(my).toMatch(/export async function deletePedidos\(id: string\) \{\n  throw new Error\("Esta tabela não permite excluir registros\."\)/)
+    expect(my).toMatch(/async function deletePedidos__impl\(id: string\) \{\n  throw new Error\("Esta tabela não permite excluir registros\."\)/)
     expect(my).toContain('safeColumn(field)')
     const ms = generateNodeProject(parseMetaBuilderJSON(semRegra, 'sqlserver')).get('app/actions/pedidos.ts')!
     expect(ms).toContain('Esta tabela não permite excluir registros.')
@@ -129,13 +129,13 @@ describe('actions geradas (Postgres): comportamento', () => {
   let aiDb: any
 
   beforeAll(async () => {
-    const ast = parseMetaBuilderJSON({ ...raw(), views: [{ id: 'v1', slug: 'ia', name: 'IA', logic_type: 'ai', model_id: 'm-ped', layout_config: { component_code: 'export default function X(){return null}' } }] }, 'postgres')
+    const ast = parseMetaBuilderJSON({ ...raw(), views: [{ id: 'v1', slug: 'ia', name: 'IA', logic_type: 'ai', model_id: 'm-ped', layout_config: { component_code: 'export default function X(){return null}' } }, { id: 'v2', slug: 'pedidos', name: 'Pedidos', logic_type: 'list', model_id: 'm-ped', layout_config: {} }] }, 'postgres')
     const files = generateNodeProject(ast)
     mkdirSync(dir, { recursive: true })
     writeGeneratedAccess(dir, files)
     writeFileSync(join(dir, 'session.ts'), 'export async function getSessionUser() { return (globalThis as any).__user ?? null }\n')
     writeFileSync(join(dir, 'db.ts'), "export async function query(sql: string, params?: any[]) {\n  (globalThis as any).__sqls.push(sql)\n  return { rows: (globalThis as any).__rows ?? [{ id: 1 }] }\n}\nexport async function runInTransaction(fn: any) { return fn() }\nexport async function tolerate(fn: any, _w: string) { try { await fn() } catch {} }\n")
-    writeFileSync(join(dir, 'pedidos.ts'), files.get('app/actions/pedidos.ts')!)
+    writeFileSync(join(dir, 'pedidos.ts'), localImports(files.get('app/actions/pedidos.ts')!))
     const route = files.get('app/api/ai-db/route.ts')!
     writeFileSync(join(dir, 'route.ts'), route.replace("'@/app/actions/db'", "'./db'").replace("'@/app/actions/access'", "'./access'"))
     g.__sqls = sqls
@@ -163,11 +163,12 @@ describe('actions geradas (Postgres): comportamento', () => {
     expect(last()).not.toContain('vendedor_id')
   })
 
-  it('sem sessão, a tabela com regra fica negada (nenhuma linha), nunca "tudo"', async () => {
+  it('sem sessão, a ação recusa antes de ir ao banco (nunca "tudo")', async () => {
     g.__user = null
     sqls.length = 0
-    await actions.getPedidosList()
-    expect(last()).toContain('WHERE 1 = 0')
+    await expect(actions.getPedidosList()).rejects.toThrow(/Sessão expirada/)
+    await expect(actions.createPedidos({ status: 'novo' })).rejects.toThrow(/Sessão expirada/)
+    expect(sqls).toHaveLength(0)
   })
 
   it('gravação: valor de outro vendedor é recusado; a coluna da regra é preenchida; excluir está desligado na tabela', async () => {

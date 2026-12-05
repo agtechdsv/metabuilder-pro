@@ -194,7 +194,15 @@ export function generateBaseFiles(ast: AppAST, files: Map<string, string>) {
   // next.config.js (Next.js 14 não suporta .ts aqui)
   files.set('next.config.js', `/** @type {import('next').NextConfig} */
 // MB_STANDALONE=1 só no build do Docker (veja o Dockerfile): gera a imagem enxuta. "next start" e o desenvolvimento seguem iguais.
-const nextConfig = process.env.MB_STANDALONE === '1' ? { output: 'standalone' } : {};
+${SECURITY_HEADERS_JS}
+
+const nextConfig = {
+  ...(process.env.MB_STANDALONE === '1' ? { output: 'standalone' } : {}),
+  // cabeçalhos de segurança em todas as respostas (CSP e moldura só em produção)
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }]
+  },
+};
 
 module.exports = nextConfig;
 `)
@@ -382,10 +390,10 @@ export function HeaderControls() {
                 <p className="text-xs text-slate-500 dark:text-neutral-400 truncate mt-0.5">{displayEmail}</p>
               </div>
               <div className="p-1.5">
-                <a href="/api/logout" className="w-full flex items-center gap-2 px-2.5 py-2 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors font-medium">
+                <form action="/api/logout" method="post"><button type="submit" className="w-full flex items-center gap-2 px-2.5 py-2 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors font-medium">
                   <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                   ${d.nav.logout}
-                </a>
+                </button></form>
               </div>
             </div>
           </div>
@@ -650,13 +658,13 @@ export function AppSidebar({ projectName, projectSlug, navItems, isCollapsed: co
           {!isCollapsed && (
             <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
               <span className="text-xs font-bold text-neutral-900 dark:text-white truncate">{displayName}</span>
-              <a href="/api/logout" className="text-[9px] text-neutral-400 hover:text-red-500 text-left transition-colors truncate">${d.nav.logout}</a>
+              <form action="/api/logout" method="post" className="contents"><button type="submit" className="text-[9px] text-neutral-400 hover:text-red-500 text-left transition-colors truncate">${d.nav.logout}</button></form>
             </div>
           )}
           {!isCollapsed && (
-            <a href="/api/logout" title="${d.nav.logout_short}" className="p-1.5 text-neutral-400 hover:text-red-500 transition-colors">
+            <form action="/api/logout" method="post" className="contents"><button type="submit" title="${d.nav.logout_short}" className="p-1.5 text-neutral-400 hover:text-red-500 transition-colors">
               <LogOut className="w-4 h-4" />
-            </a>
+            </button></form>
           )}
         </div>
       </div>
@@ -1137,3 +1145,34 @@ export function useToast() {
 `)
 }
 
+
+/**
+ * Cabeçalhos de segurança do app (next.config): CSP, HSTS, proibição de abrir em moldura de outro site, nosniff.
+ * Só em produção (next start / Docker): no desenvolvimento a IDE mostra o app dentro do próprio navegador interno (moldura) e o
+ * recarregamento ao vivo do Next precisa de eval. Leaflet: o CSS e os ícones do mapa vêm do unpkg; os blocos do mapa, do OpenStreetMap.
+ */
+export const SECURITY_HEADERS_JS = `const isProd = process.env.NODE_ENV === 'production'
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://unpkg.com",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "frame-ancestors 'self'",
+  "form-action 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+].join('; ')
+const securityHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
+  ...(isProd ? [
+    { key: 'Content-Security-Policy', value: csp },
+    { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+    // vale só quando o app é servido em HTTPS (o navegador ignora em http)
+    { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+  ] : []),
+]`

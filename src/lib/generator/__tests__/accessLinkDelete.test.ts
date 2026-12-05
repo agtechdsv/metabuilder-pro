@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { OPEN_TABLE_GUARD } from './generatedAccess'
 import ts from 'typescript'
 import { parseMetaBuilderJSON } from '../parser'
 import { generateNodeProject } from '../emitter/node-project'
@@ -41,6 +42,7 @@ const run = (src: string, stubs: Record<string, any>) => {
   const code = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   const m: any = { exports: {} }
   new Function('module', 'exports', 'require', code)(m, m.exports, (id: string) => {
+    if (id === '@/lib/table-guard') return OPEN_TABLE_GUARD
     if (!(id in stubs)) throw new Error('módulo não previsto: ' + id)
     return stubs[id]
   })
@@ -97,7 +99,7 @@ describe('gestão de acesso: trocar o grupo não apaga o vínculo dos outros usu
     const src = files.get('app/actions/usuarios.ts')!
     expect(src).toContain("const clean = (await secureWrite({ action: 'update'")
     // as colunas do SET vêm do resultado do secureWrite (onde a auditoria foi aplicada)
-    const apartirDoUpdate = src.slice(src.indexOf('export async function updateUsuarios'))
+    const apartirDoUpdate = src.slice(src.indexOf('async function updateUsuarios__impl'))
     expect(apartirDoUpdate.indexOf("const clean = (await secureWrite({ action: 'update'")).toBeLessThan(apartirDoUpdate.indexOf('const keys = Object.keys(clean)'))
   })
 

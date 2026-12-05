@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { OPEN_TABLE_GUARD } from './generatedAccess'
 import ts from 'typescript'
 import { buildProjectSource } from '../projectSource'
 
@@ -36,6 +37,7 @@ function load(src: string, mods: Record<string, any>) {
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText
   const m: any = { exports: {} }
   new Function('module', 'exports', 'require', js)(m, m.exports, (name: string) => {
+    if (name === '@/lib/table-guard') return OPEN_TABLE_GUARD
     if (!(name in mods)) throw new Error('módulo não previsto: ' + name)
     return mods[name]
   })

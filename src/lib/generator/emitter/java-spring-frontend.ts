@@ -5,14 +5,15 @@ import { addApprovalsNavigation } from '../layers/approvals'
 import { addDownloadsNavigation } from '../layers/downloads'
 import { patchBpmForm } from '../layers/bpm'
 import { finalizeHelpFeedback } from '../layers/helpFeedback'
-import { generateActions } from '../layers/actions'
+import { generateActions, credentialColumns, ensureImportedActions } from '../layers/actions'
 import { generateComponents } from '../layers/components'
 import { generateLoginPage, generateDownloadsPage } from './auth-flow'
-import { generateBaseFiles } from './base-files'
+import { generateBaseFiles, SECURITY_HEADERS_JS } from './base-files'
 import { generateAccessAdmin, applyWriteGuard } from './access-admin'
 import { toPascalCase } from '../layers/routes/helpers'
 import { javaNeedsAccess } from './java-spring-access'
 import { routesNeedExport } from '../layers/export'
+import { applyTableGuard, finalizeActionGuards } from '../layers/tableGuard'
 
 
 /**
@@ -56,6 +57,8 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
     if (ast.accessAdmin) actionContent = applyWriteGuard(actionContent, model)
     // automações (BPM): a mensagem de um "Antes de..." que bloqueia volta como resultado (o Next esconde a de um erro lançado)
     if (javaBpmHooked(ast, model)) actionContent = applyJavaBpmRestWrappers(actionContent, model)
+    // sessão e tabela (o backend confere de novo): gravar só nas tabelas das telas, nada das tabelas internas
+    actionContent = applyTableGuard(actionContent, model, credentialColumns(ast, model))
     const fileKeys = new Set<string>()
     if (model.dbTable) {
       fileKeys.add(model.dbTable.toLowerCase().trim())
@@ -90,11 +93,7 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
 
   // com regras de acesso no backend: o login (lê o cadastro do usuário e o grupo) e as telas de gestão de acesso chamam a API como "sistema"
   if (withUser) {
-    const login = tempFiles.get('app/api/login/route.ts')
-    if (login && login.includes('export async function POST(request: Request) {')) {
-      tempFiles.set('app/api/login/route.ts', "import { asSystem } from '@/lib/api-client'\n" + login.replace('export async function POST(request: Request) {', 'async function handleLogin(request: Request) {') +
-        '\nexport async function POST(request: Request) {\n  return asSystem(() => handleLogin(request))\n}\n')
-    }
+    // (o login já roda como sistema: generateLoginPage o envolve com o asSystem de lib/table-guard, o mesmo contexto do api-client)
     const admin = tempFiles.get('app/actions/access-admin.ts')
     if (admin) {
       const names: string[] = []
@@ -121,6 +120,11 @@ export function generateJavaFrontend(ast: AppAST, files: Map<string, string>, jw
   // automações (BPM): o formulário mostra a mensagem do bloqueio e o botão ligado a fluxo chama a API
   patchBpmForm(ast, files)
   patchJavaBpmCustomActions(ast, files)
+
+  // tela que cita uma tabela fora do projeto (ex.: coluna vendedor_id sem a tabela vendedores): ação de reserva, o build não quebra
+  ensureImportedActions(files, 'frontend/')
+  // sessão obrigatória em toda ação de servidor do frontend e guarda de tabelas (por último: protege as ações de todas as camadas)
+  finalizeActionGuards(ast, files, 'frontend/')
 
   // 8. tsconfig.json, tailwind, next.config, postcss, etc.
   generateFrontendConfigFiles(ast, files)
@@ -461,7 +465,13 @@ function generateFrontendConfigFiles(ast: AppAST, files: Map<string, string>): v
   // next.config.ts
   files.set('frontend/next.config.ts', `import type { NextConfig } from 'next'
 
+${SECURITY_HEADERS_JS}
+
 const nextConfig: NextConfig = {
+  // cabeçalhos de segurança em todas as respostas (CSP e moldura só em produção)
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }]
+  },
   // MB_STANDALONE=1 só no build do Docker (veja o Dockerfile): gera a imagem enxuta. \`next start\` e o desenvolvimento seguem iguais.
   ...(process.env.MB_STANDALONE === '1' ? { output: 'standalone' as const } : {}),
   // O servidor do frontend chama o Spring Boot pela URL de API_URL (ou NEXT_PUBLIC_API_URL em desenvolvimento)

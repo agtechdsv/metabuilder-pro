@@ -35,6 +35,8 @@ export function isDeliverable(relPath: string, includeSecrets: boolean): boolean
   const name = parts[parts.length - 1]
   if (name === '.DS_Store' || name.endsWith('.log')) return false
   if (!includeSecrets && /^\.env(\..*)?$/.test(name) && name !== '.env.example') return false
+  // backend Java: banco e chave JWT do desenvolvimento (o application.properties só lê variáveis)
+  if (!includeSecrets && name === 'local.properties') return false
   return true
 }
 

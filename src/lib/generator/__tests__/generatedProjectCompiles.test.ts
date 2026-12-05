@@ -181,3 +181,90 @@ describe('projeto gerado compila', () => {
     }, 600_000)
   }
 })
+
+/**
+ * Projeto com TODA a segurança ligada: gestão de acesso (grupos do banco legado), regra por linha, auditoria e aprovação.
+ * É o caminho do backend Java "com regras" (AccessRules, serviços guardados, JwtFilter com usuário) e das guardas do app Node.
+ */
+const POLICY = { rules: [{ id: 'r1', column: 'vendedor_id', op: 'eq', source: 'user.attr', attr: 'vendedor_id', bypass: { source: 'user.group', values: ['Administrador'] } }] }
+const secureRaw = () => ({
+  project: { id: 'p1', name: 'Vendas', slug: 'vendas' },
+  auth_config: { auth_type: 'database', table_name: 'usuarios', email_column: 'email', password_column: 'hash_senha', hash_format: 'bcrypt' },
+  models: [
+    { id: 'm-ped', db_table_name: 'pedidos', display_name: 'Pedidos', db_schema_name: 'public', can_delete: false, row_policy: POLICY },
+    { id: 'm-cli', db_table_name: 'clientes', display_name: 'Clientes', db_schema_name: 'public' },
+    { id: 'm-usr', db_table_name: 'usuarios', display_name: 'Usuarios', db_schema_name: 'public' },
+    { id: 'm-per', db_table_name: 'perfis', display_name: 'Perfis', db_schema_name: 'public' },
+    { id: 'm-pu', db_table_name: 'perfis_usuarios', display_name: 'PerfisUsuarios', db_schema_name: 'public' },
+    { id: 'm-at', db_table_name: 'mb_approval_tasks', display_name: 'MbApprovalTasks', db_schema_name: 'public' },
+  ],
+  fields: [
+    f('f1', 'm-ped', 'id', 'integer', true), f('f2', 'm-ped', 'status', 'varchar'), f('f3', 'm-ped', 'vendedor_id', 'integer'), f('f4', 'm-ped', 'criado_em', 'timestamp'), f('f5', 'm-ped', 'criado_por', 'varchar'),
+    f('f6', 'm-cli', 'id', 'integer', true), f('f7', 'm-cli', 'nome', 'varchar'),
+    f('f8', 'm-usr', 'id', 'integer', true), f('f9', 'm-usr', 'email', 'varchar'), f('f10', 'm-usr', 'hash_senha', 'varchar'), f('f11', 'm-usr', 'nome_completo', 'varchar'), f('f12', 'm-usr', 'ativo', 'boolean'),
+    f('f13', 'm-per', 'id', 'integer', true), f('f14', 'm-per', 'nome', 'varchar'),
+    f('f15', 'm-pu', 'id', 'integer', true), f('f16', 'm-pu', 'usuario_id', 'integer'), f('f17', 'm-pu', 'perfil_id', 'integer'),
+    f('f18', 'm-at', 'id', 'varchar', true), f('f19', 'm-at', 'assignees', 'text'), f('f20', 'm-at', 'status', 'varchar'),
+  ],
+  relations: [],
+  views: [
+    { id: 'v-ped', slug: 'pedidos', name: 'Pedidos', logic_type: 'pesquisa_cadastro', model_id: 'm-ped', layout_config: {} },
+    { id: 'v-cli', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'm-cli', layout_config: {} },
+  ],
+  bpm_workflows: [{ id: 'w1', name: 'Aprova pedido', is_active: true, flow_data: {
+    nodes: [
+      { id: 't', type: 'trigger', data: { triggerType: ['BEFORE_UPDATE'], triggerModelId: 'm-ped' } },
+      { id: 'a', type: 'approval', data: { approvalTitle: 'Pedido {{pedidos.id}}', emailGroupsUsers: { Administrador: 'all' }, approvalMode: 'retain' } },
+    ],
+    edges: [{ source: 't', target: 'a' }] } }],
+  access_admin: {
+    enabled: true,
+    ui: { sync_legacy_groups: true, db_groups_table: 'perfis', db_groups_name_column: 'nome', db_user_groups_type: 'n_to_n', db_user_roles_table: 'perfis_usuarios', db_user_roles_user_id_column: 'usuario_id', db_user_roles_role_id_column: 'perfil_id', db_display_name_column: 'nome_completo' },
+    roles: [{ id: '1', name: 'Administrador' }, { id: '2', name: 'Vendedor' }],
+    permissions: [{ role_id: '2', view_id: 'v-cli', can_read: true, can_write: false }],
+    userRoles: [],
+  },
+})
+
+describe('projeto gerado com toda a segurança ligada compila', () => {
+  it('app Node (PostgreSQL): tsc sem erros', async () => {
+    const { generateNodeProject } = await import('../emitter/node-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    const files = generateNodeProject(parseMetaBuilderJSON(secureRaw(), 'postgres'))
+    const dir = materialize(files)
+    try {
+      linkNodeModules(dir)
+      expect(typecheck(dir)).toEqual([])
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 300_000)
+
+  const javaFiles = async (db: 'postgres' | 'oracle') => {
+    const { generateJavaSpringProject } = await import('../emitter/java-spring-project')
+    const { parseMetaBuilderJSON } = await import('../parser')
+    return generateJavaSpringProject(parseMetaBuilderJSON(secureRaw(), db, { backendStack: 'java-spring', javaGroupId: 'com.vendas', jwtEnabled: true } as any))
+  }
+
+  it('frontend do app Java: tsc sem erros', async () => {
+    const files = await javaFiles('postgres')
+    const dir = materialize(files)
+    try {
+      const front = path.join(dir, 'frontend')
+      linkNodeModules(front)
+      expect(typecheck(front)).toEqual([])
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }, 300_000)
+
+  for (const db of ['postgres', 'oracle'] as const) {
+    it.skipIf(process.env.MB_COMPILE_JAVA !== '1')(`backend Java (${db}) com regras: mvn compile`, async () => {
+      const files = await javaFiles(db)
+      expect(files.get('backend/src/main/resources/mb-access.json'), 'o backend precisa sair com as regras').toBeTruthy()
+      const dir = materialize(files)
+      try {
+        const tools = javaTools()
+        const r = spawnSync('"' + tools.mvn + '"', ['-o', '-B', '-q', 'compile'], { cwd: path.join(dir, 'backend'), shell: true, encoding: 'utf8', env: { ...process.env, ...(tools.javaHome ? { JAVA_HOME: tools.javaHome } : {}) } })
+        expect(`${r.stdout}\n${r.stderr}`.split('\n').filter(l => /ERROR/.test(l)).slice(0, 20)).toEqual([])
+        expect(r.status).toBe(0)
+      } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+    }, 600_000)
+  }
+})

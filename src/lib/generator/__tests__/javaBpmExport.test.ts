@@ -178,7 +178,8 @@ describe('app Java exportado: automações (BPM)', () => {
     // frontend: as ações falam com a API, as telas são as mesmas do app Node
     const actions = files.get('frontend/app/actions/approvals.ts')!
     expect(actions).toContain("call('/api/bpm/approvals/decide'")
-    expect(actions).not.toMatch(/export async function \w+\([^)]*(actor|user|role|email)/i)
+    expect(actions).not.toMatch(/async function \w+__impl\([^)]*(actor|user|role|email)/i)
+    for (const m of actions.matchAll(/^export async function \w+\(([^)]*)\)/gm)) expect(m[1]).toMatch(/^\.\.\.args: Parameters<typeof \w+__impl>$/)
     expect(files.get('frontend/app/(protected)/minhas-tarefas/TasksClient.tsx')).toContain("from '@/app/actions/approvals'")
     expect(files.get('frontend/app/(protected)/layout.tsx')).toContain('"id": "minhas-tarefas"')
     expect(files.get('frontend/app/components/AppSidebar.tsx')).toContain('pendingApprovals')

@@ -99,7 +99,9 @@ export function exportFileName(title: string, ext: string, now: Date = new Date(
 }
 
 const csvField = (v: string | number): string => {
-  const s = String(v)
+  let s = String(v)
+  // quem abre o CSV no Excel não deve ter uma fórmula executada a partir de dado de tabela (=, +, -, @ no início de um texto)
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s
   return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

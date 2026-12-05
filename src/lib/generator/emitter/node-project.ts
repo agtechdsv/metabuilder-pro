@@ -1,4 +1,5 @@
 import { AppAST } from '../ast'
+import { finalizeActionGuards } from '../layers/tableGuard'
 import { generateRoutes } from '../layers/routes'
 import { generateActions } from '../layers/actions'
 import { generateAccessLayer } from '../layers/access'
@@ -61,6 +62,9 @@ export function generateNodeProject(ast: AppAST): Map<string, string> {
 
   // 5. Pacote de produção: Dockerfile, compose com HTTPS, .env.example, rota de saúde e guia DEPLOY.md
   addNodeDeployPack(ast, files)
+
+  // 6. Sessão obrigatória em toda ação de servidor e guarda de tabelas (por último: protege as ações de todas as camadas)
+  finalizeActionGuards(ast, files)
 
   return files
 }

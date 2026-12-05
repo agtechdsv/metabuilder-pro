@@ -317,7 +317,9 @@ ${guard ? "import { getSessionUser } from '@/lib/session-server'\n" : ''}
 export const dynamic = 'force-dynamic'
 
 const csvCell = (v: unknown) => {
-  const s = v === null || v === undefined ? '' : String(v)
+  let s = v === null || v === undefined ? '' : String(v)
+  // quem abre o CSV no Excel não deve ter uma fórmula executada a partir de dado de tabela (=, +, -, @ no início de um texto)
+  if (typeof v !== 'number' && /^[=+\\-@\\t\\r]/.test(s)) s = "'" + s
   return /[",\\r\\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
 }
 

@@ -134,9 +134,10 @@ describe('modelo repetido não quebra o app exportado (autocomplete e ai-db)', (
     })
     const { files } = await buildProjectSource(dup, { projectId: 'p1' })
     const ac = files.get('app/actions/autocomplete.ts')!
-    expect((ac.match(/^import \{ getMbRolePermissions/gm) || []).length).toBe(1)
-    expect((ac.match(/"mb_role_permissions": \{ list/g) || []).length).toBe(1)
-    expect((ac.match(/"mb_role_permissions": \[/g) || []).length).toBe(1)
+    // mb_role_permissions sem tela é tabela interna: fica fora da busca (o navegador escolhe a tabela); clientes entra uma vez
+    expect((ac.match(/^import \{ getMbRolePermissions/gm) || []).length).toBe(0)
+    expect((ac.match(/"mb_role_permissions"/g) || []).length).toBe(0)
+    expect((ac.match(/"clientes": \{ list/g) || []).length).toBe(1)
     const ai = files.get('app/api/ai-db/route.ts')
     if (ai) expect((ai.match(/"mb_role_permissions"/g) || []).length).toBe(1)
     expect(syntax(ac)).toBe(true)

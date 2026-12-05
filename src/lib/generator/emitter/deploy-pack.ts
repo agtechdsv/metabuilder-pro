@@ -382,7 +382,7 @@ export function addJavaDeployPack(ast: AppAST, files: Map<string, string>, backe
   files.set('frontend/Dockerfile', nextDockerfile({ dir: 'frontend', port: 3000, publicArgs: [], comment: 'Dockerfile — frontend Next.js (consome a API Spring Boot)' }))
   files.set('frontend/.dockerignore', NEXT_DOCKERIGNORE)
   if (!files.has('backend/Dockerfile')) files.set('backend/Dockerfile', backendDockerfile)
-  files.set('backend/.dockerignore', `target\n.git\n.env\n.env.*\n!.env.example\n*.log\n`)
+  files.set('backend/.dockerignore', `target\n.git\n.env\n.env.*\n!.env.example\nlocal.properties\n*.log\n`)
   files.set('docker-compose.prod.yml', javaCompose(ast))
   files.set('Caddyfile', caddyfile('frontend:3000'))
   files.set('.env.example', javaEnvExample(ast))

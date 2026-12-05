@@ -242,6 +242,8 @@ export default async function LoginPage({ searchParams }: { searchParams?: Promi
     ? '${d.login.err_invalid}'
     : error === 'inactive'
     ? '${d.login.err_inactive}'
+    : error === 'locked'
+    ? '${d.login.err_locked}'
     : error === 'credentials'
     ? '${d.login.err_credentials}'
     : error === 'server'
@@ -364,8 +366,12 @@ ${hasAccess ? `    : error === 'setup'
     if (authModel) {
       loginApiContent += `import { findAuthUsers } from '@/lib/auth-user'\n`
       files.set('lib/auth-user.ts', authUserLibSource(ast, authModel, emailCol))
+      // o servidor relê o cadastro (ativo e grupo) a cada minuto: desativar ou mudar o grupo vale sem esperar o fim da sessão de 7 dias
+      files.set('lib/session-server.ts', SESSION_SERVER_REFRESH_SOURCE)
+      files.set('lib/session-refresh.ts', sessionRefreshSource(authModel.fields, emailCol, hasAccess))
       if (hashFormat === 'bcrypt') {
-        loginApiContent += `import bcrypt from 'bcryptjs'\n`
+        // hash bcrypt de uma senha aleatória (custo 10, o mesmo do cadastro): só serve para gastar o mesmo tempo quando o e-mail não existe
+        loginApiContent += `import bcrypt from 'bcryptjs'\nconst DUMMY_HASH = '$2b$10$eWyk8hpSQFu.UgpnQa5Xgu5Jq/lgfhhRcXJQkMGmk8INIGOXHeNle'\n`
       } else if (hashFormat === 'md5' || hashFormat === 'sha256') {
         loginApiContent += `import crypto from 'crypto'\n`
       }
@@ -385,7 +391,7 @@ export async function POST(request: Request) {
     const rawRes: any = await findAuthUsers(email)
     const rows = Array.isArray(rawRes) ? rawRes : (rawRes?.content ?? (rawRes ? [rawRes] : []))
     if (!rows || rows.length === 0 || !rows[0]) {
-      return NextResponse.redirect(new URL('/login?error=invalid', request.url))
+${hashFormat === 'bcrypt' ? '      await bcrypt.compare(password, DUMMY_HASH).catch(() => false) // o mesmo tempo de quem existe: a resposta não revela quais e-mails estão cadastrados\n' : ''}      return NextResponse.redirect(new URL('/login?error=invalid', request.url))
     }
     
     // Procura o usuário exato pelo e-mail caso a API tenha retornado uma lista de registros
@@ -643,13 +649,24 @@ function isHttps(request: Request): boolean {
   return proto.split(',')[0].trim() === 'https'
 }
 `
+  // o login lê o cadastro do usuário e as permissões ANTES de existir a sessão: roda como o próprio servidor (as ações exigem sessão)
+  if (loginApiContent.includes('export async function POST(request: Request) {')) {
+    loginApiContent = "import { asSystem } from '@/lib/table-guard'\nimport { clientKey, loginBlocked, loginFailed, loginSucceeded } from '@/lib/login-limit'\n" +
+      loginApiContent.replace('export async function POST(request: Request) {', 'async function handleLogin(request: Request) {') + LOGIN_POST_WRAPPER
+    files.set('lib/login-limit.ts', LOGIN_LIMIT_SOURCE)
+  }
   files.set('app/api/login/route.ts', loginApiContent)
 
   // app/api/logout/route.ts â€” limpa o cookie de sessão
   files.set('app/api/logout/route.ts', `import { NextResponse } from 'next/server'
 
+// Sair é POST (o formulário do menu): um link ou imagem de outro site não consegue deslogar ninguém. GET só volta ao início.
 export async function GET(request: Request) {
-  const response = NextResponse.redirect(new URL('/login', request.url))
+  return NextResponse.redirect(new URL('/', request.url))
+}
+
+export async function POST(request: Request) {
+  const response = NextResponse.redirect(new URL('/login', request.url), 303)
   response.cookies.delete('mb_session')
   response.cookies.delete('mb_user')
   response.cookies.delete('mb_acc')
@@ -734,4 +751,149 @@ export const config = {
 
 export function generateDownloadsPage(ast: AppAST, files: Map<string, string>) {
   generateDownloadsLayer(ast, files)
+}
+
+/**
+ * Rota de login: limite de tentativas (por conta e por endereço) e o login rodando como o próprio servidor.
+ * A contagem olha só o resultado (redirecionamento para /login?error=invalid|inactive é falha), então vale para banco, LDAP e login gerenciado.
+ */
+const LOGIN_POST_WRAPPER = `
+export async function POST(request: Request) {
+  // a conta tentada (o corpo é lido de uma cópia: a rota lê o original)
+  let account = ''
+  try { account = String((await request.clone().formData()).get('email') || '') } catch { /* corpo inválido: a rota responde */ }
+  const key = clientKey(request)
+  if (loginBlocked(key, account)) return NextResponse.redirect(new URL('/login?error=locked', request.url))
+  const res = await asSystem(() => handleLogin(request))
+  const location = res.headers.get('location') || ''
+  if (location.includes('/login?error=invalid') || location.includes('/login?error=inactive')) loginFailed(key, account)
+  else if (!location.includes('/login?')) loginSucceeded(key, account)
+  return res
+}
+`
+
+const LOGIN_LIMIT_SOURCE = `// ARQUIVO GERADO pelo MetaBuilder — limite de tentativas de login (na memória do servidor).
+// 10 senhas erradas para a mesma conta, ou 30 vindas do mesmo endereço, em 15 minutos: o login fica bloqueado até o fim da janela.
+// Com mais de uma instância do app, cada uma conta as suas (o limite continua valendo, multiplicado pelo número de instâncias).
+const WINDOW_MS = 15 * 60 * 1000
+const MAX_PER_ACCOUNT = 10
+const MAX_PER_ADDRESS = 30
+
+type Entry = { count: number; since: number }
+const g = globalThis as any
+const store: Map<string, Entry> = (g.__mbLoginLimit ||= new Map<string, Entry>())
+
+/** Endereço de quem tenta (atrás do Caddy/proxy vem em x-forwarded-for; o primeiro é o do cliente). */
+export function clientKey(request: Request): string {
+  const fwd = request.headers.get('x-forwarded-for')
+  return 'ip:' + ((fwd ? fwd.split(',')[0] : request.headers.get('x-real-ip')) || 'local').trim().slice(0, 64)
+}
+
+const accountKey = (account: string) => 'acct:' + String(account || '').trim().toLowerCase().slice(0, 200)
+
+function current(key: string, now: number): Entry | null {
+  const e = store.get(key)
+  if (!e) return null
+  if (now - e.since > WINDOW_MS) { store.delete(key); return null }
+  return e
+}
+
+function bump(key: string, now: number) {
+  const e = current(key, now)
+  if (e) e.count++
+  else store.set(key, { count: 1, since: now })
+  // não deixa o mapa crescer sem fim (muitos endereços diferentes)
+  if (store.size > 50000) for (const [k, v] of store) if (now - v.since > WINDOW_MS) store.delete(k)
+}
+
+export function loginBlocked(address: string, account: string): boolean {
+  const now = Date.now()
+  return (current(address, now)?.count ?? 0) >= MAX_PER_ADDRESS || (!!account && (current(accountKey(account), now)?.count ?? 0) >= MAX_PER_ACCOUNT)
+}
+
+export function loginFailed(address: string, account: string): void {
+  const now = Date.now()
+  bump(address, now)
+  if (account) bump(accountKey(account), now)
+}
+
+/** Entrou: zera a contagem da conta (a do endereço segue valendo até o fim da janela). */
+export function loginSucceeded(_address: string, account: string): void {
+  if (account) store.delete(accountKey(account))
+}
+`
+
+/** Função do app que diz se o cadastro do usuário está desligado (mesma leitura das colunas ativo/inativo do login). */
+function inactiveFunction(fields: Array<{ dbColumn: string }>): string {
+  const names = fields.map(f => String(f.dbColumn))
+  const find = (cands: string[]) => names.find(n => cands.includes(n.toLowerCase()))
+  const positive = find(['ativo', 'is_active', 'active', 'habilitado', 'enabled', 'situacao_ativa'])
+  const negative = find(['inativo', 'is_inactive', 'inactive', 'bloqueado', 'is_blocked', 'blocked', 'desativado', 'disabled'])
+  if (!positive && !negative) return 'function isOff(_user: any): boolean {\n  return false\n}\n'
+  const col = (positive || negative)!
+  const camel = col.replace(/_([a-z0-9])/g, (_m, c) => c.toUpperCase())
+  return `function isOff(user: any): boolean {
+  const v: any = user?.['${col}'] ?? user?.['${col.toLowerCase()}'] ?? user?.['${col.toUpperCase()}'] ?? user?.['${camel}']
+  const t = String(v ?? '').trim().toLowerCase()
+  ${positive
+    ? "return v === false || ['0', 'false', 'f', 'n', 'não', 'nao', 'no', 'inativo', 'inactive'].includes(t)"
+    : "return v === true || ['1', 'true', 't', 's', 'sim', 'y', 'yes', 'ativo', 'active'].includes(t)"}
+}
+`
+}
+
+/** lib/session-server.ts com a revalidação do cadastro (login pelo banco): desativar o usuário ou mudar o grupo vale em até 1 minuto. */
+const SESSION_SERVER_REFRESH_SOURCE = `// ARQUIVO GERADO pelo MetaBuilder — usuário da sessão assinada, para uso em ações de servidor e rotas.
+// A sessão assinada vale 7 dias; por isso o servidor relê o cadastro a cada minuto: usuário desativado perde o acesso e as permissões
+// do grupo (gestão de acesso) passam a valer sem precisar sair e entrar de novo.
+import { cookies } from 'next/headers'
+import { SESSION_COOKIE, verifySession, type SessionUser } from './session'
+
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const store = await cookies()
+  const user = await verifySession(store.get(SESSION_COOKIE)?.value)
+  if (!user) return null
+  // import na hora: o cadastro é lido pelas ações do app, que também usam esta função (sem ciclo de módulos ao carregar)
+  const { refreshSessionUser } = await import('./session-refresh')
+  return refreshSessionUser(user)
+}
+`
+
+function sessionRefreshSource(fields: Array<{ dbColumn: string }>, emailCol: string, hasAccess: boolean): string {
+  return `// ARQUIVO GERADO pelo MetaBuilder — relê o cadastro do usuário da sessão (no máximo uma vez por minuto por usuário).
+import type { SessionUser } from './session'
+import { findAuthUsers } from '@/lib/auth-user'
+${hasAccess ? "import { loadAccess } from '@/lib/access-control'\n" : ''}import { asSystem } from '@/lib/table-guard'
+
+const TTL_MS = 60 * 1000
+type Entry = { at: number; active: boolean; acc?: SessionUser['acc'] }
+const g = globalThis as any
+const cache: Map<string, Entry> = (g.__mbSessionRefresh ||= new Map<string, Entry>())
+
+${inactiveFunction(fields)}
+const emailOf = (row: any) => String(row?.['${emailCol}'] ?? row?.['${emailCol.toLowerCase()}'] ?? row?.['${emailCol.toUpperCase()}'] ?? row?.email ?? '').trim().toLowerCase()
+
+export async function refreshSessionUser(user: SessionUser): Promise<SessionUser | null> {
+  const key = String(user.email || '').trim().toLowerCase()
+  const now = Date.now()
+  let e = cache.get(key)
+  if (!e || now - e.at > TTL_MS) {
+    try {
+      e = await asSystem(async () => {
+        const rows: any[] = await findAuthUsers(user.email)
+        const row = (rows || []).find(r => emailOf(r) === key)
+        if (!row || isOff(row)) return { at: now, active: false }
+        return { at: now, active: true${hasAccess ? ', acc: await loadAccess(row)' : ''} }
+      })
+      cache.set(key, e!)
+      if (cache.size > 10000) for (const [k, v] of cache) if (now - v.at > TTL_MS) cache.delete(k)
+    } catch {
+      // banco fora do ar: segue com a sessão assinada (as próprias ações falham ao consultar o banco)
+      return user
+    }
+  }
+  if (!e!.active) return null
+  return e!.acc ? { ...user, acc: e!.acc } : user
+}
+`
 }

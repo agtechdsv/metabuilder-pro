@@ -20,7 +20,8 @@ const world = (dbType: string) => fakeSupabase({
     f('a', 'mc', 'id', 'integer', { is_primary_key: true, is_nullable: false }),
     f('b', 'mc', 'nome', 'varchar', { is_nullable: false }),
   ] }],
-  ui_views: [], relations: [], project_enumerations: [], project_auth_config: { auth_type: 'none', ui_config: {} },
+  ui_views: [{ id: 'v1', slug: 'clientes', name: 'Clientes', logic_type: 'pesquisa_cadastro', model_id: 'mc', layout_config: {}, ui_components: [] }],
+  relations: [], project_enumerations: [], project_auth_config: { auth_type: 'none', ui_config: {} },
 })
 const syntaxErrors = (src: string, name: string) => (ts.transpileModule(src, { fileName: name, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics || []).map(d => String(d.messageText))
 const gen = async (dbType: string, opts: Record<string, unknown> = {}) =>

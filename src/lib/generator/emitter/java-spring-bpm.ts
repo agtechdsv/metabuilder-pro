@@ -291,7 +291,10 @@ export function javaBpmControllerParts(groupId: string, model: ModelNode, pkColu
       'import java.util.Objects;',
       'import java.util.Set;',
     ],
-    field: '    private final BpmService bpm;',
+    field: '    private final BpmService bpm;\n' +
+      '    // a proposta de edição é montada numa entidade DESANEXADA: se o fluxo bloquear ou reter para aprovação, nada é gravado no commit da transação\n' +
+      '    @jakarta.persistence.PersistenceContext\n' +
+      '    private jakarta.persistence.EntityManager bpmEm;',
     helpers: `
     // ── Automações (BPM): gatilhos da tabela ${table} ──
     private static final String BPM_TABLE = ${javaString(table)};
@@ -330,6 +333,8 @@ ${blocked('bpmBefore')}        bpmApply(entity, bpmRow, bpmBefore.data);
         ObjectNode patch = ((ObjectNode) body).deepCopy();
 ${patchRemovals.map(c => `        patch.remove("${c}");`).join('\n')}
         Map<String, Object> bpmOld = bpmMap(existing.get());
+        // desanexa antes de aplicar a proposta: dentro da transação do documento, a entidade alterada seria gravada no commit mesmo com o fluxo retendo
+        if (bpmEm.contains(existing.get())) bpmEm.detach(existing.get());
         mapper.readerForUpdating(existing.get()).readValue(patch);
         Map<String, Object> bpmNew = bpmMap(existing.get());
         BpmEngine.SyncResult bpmBefore = bpm.before(BPM_TABLE, "UPDATE", bpmNew, bpmOld);

@@ -1,6 +1,7 @@
 import type { AppAST, ModelNode, RouteNode } from '../ast'
 import { tableAccessConfigs } from '../layers/access'
 import { isTableClosed } from '../../rowPolicy/policy'
+import { screenTables, isEngineTable } from '../layers/tableGuard'
 import {
   getIncomingFks, getPkFields, getPkJavaType, hasCompositePk, getEffectivePkField,
   javaParseExpr, toCamelCase, toJavaType, javaCascadeDelete, javaPageHelper,
@@ -33,6 +34,21 @@ function systemTables(ast: AppAST): Set<string> {
   return new Set([a.perms.table, ...(a.groups.synthetic ? [a.groups.table] : []), ...(a.link.kind === 'table' && a.link.synthetic ? [a.link.table] : [])].map(lastSeg))
 }
 
+/**
+ * Tabelas que só o próprio app grava (o usuário final pode ler, mas nunca gravar pela API): usuários, grupos, vínculo usuário-grupo e
+ * permissões da gestão de acesso, e as tabelas das automações/aprovações. Se uma tela do projeto usa a tabela, ela segue a regra da tela.
+ * Sem isso, qualquer pessoa logada trocaria a senha de outra conta ou entraria no grupo administrador pela API.
+ */
+function systemWriteTables(ast: AppAST): Set<string> {
+  const screens = screenTables(ast)
+  const out = new Set<string>()
+  const a = ast.accessAdmin
+  if (a) for (const t of [a.usersTable, a.groups.table, a.perms.table, ...(a.link.kind === 'table' ? [a.link.table] : [])]) out.add(lastSeg(t))
+  for (const m of ast.models) if (isEngineTable(m.dbTable)) out.add(lastSeg(m.dbTable))
+  for (const t of [...out]) if (screens.has(t) && !isEngineTable(t)) out.delete(t)
+  return out
+}
+
 /** Colunas de auditoria da tabela (nomes das colunas no banco). */
 export function auditColumnNames(model: ModelNode): string[] {
   return Object.values(model.audit?.columns || {}).filter((c): c is string => !!c)
@@ -45,9 +61,10 @@ export function auditColumnNames(model: ModelNode): string[] {
 export function generateJavaAccess(ast: AppAST, files: Map<string, string>, basePkg: string, groupId: string): void {
   const pkg = `${basePkg}/access`
   const sys = systemTables(ast)
+  const sysWrite = systemWriteTables(ast)
 
   files.set('backend/src/main/resources/mb-access.json', JSON.stringify({
-    tables: tableAccessConfigs(ast).map(c => ({ ...c, table: lastSeg(c.table), closed: !!c.closed, systemOnly: sys.has(lastSeg(c.table)), policy: c.policy ?? null, audit: c.audit ?? null })),
+    tables: tableAccessConfigs(ast).map(c => ({ ...c, table: lastSeg(c.table), closed: !!c.closed, systemOnly: sys.has(lastSeg(c.table)), systemWrite: sysWrite.has(lastSeg(c.table)), policy: c.policy ?? null, audit: c.audit ?? null })),
   }, null, 2) + '\n')
 
   files.set(`${pkg}/CurrentUser.java`, currentUserJava(groupId, !!ast.jwtEnabled))
@@ -112,9 +129,12 @@ public class JwtFilter extends OncePerRequestFilter {
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
-            if (jwtUtil.validateToken(token)) {
+            Claims claims = jwtUtil.validateToken(token) ? jwtUtil.extractClaims(token) : null;
+            // token sem usuário (nem e-mail, nem marcado como chamada interna) não autentica: nunca vale como "sem restrição"
+            boolean system = claims != null && Boolean.TRUE.equals(claims.get("sys", Boolean.class));
+            String email = claims == null ? null : claims.get("email", String.class);
+            if (claims != null && (system || (email != null && !email.isBlank()))) {
                 // o principal leva o usuário final (e-mail, nome, colunas do cadastro) para as regras de acesso das tabelas
-                Claims claims = jwtUtil.extractClaims(token);
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
                                 CurrentUser.from(claims),
@@ -169,6 +189,12 @@ ${jwt ? `
     public static CurrentUser current() {
         Authentication a = SecurityContextHolder.getContext().getAuthentication();
         return a != null && a.getPrincipal() instanceof CurrentUser u ? u : null;
+    }
+
+    /** A requisição é uma chamada interna do app (login, gestão de acesso)? */
+    public static boolean isSystem() {
+        CurrentUser u = current();
+        return u != null && u.system();
     }
 
     /** Valor do usuário para uma fonte de regra (user.email, user.name ou user.attr); null se faltar ou estiver vazio. */
@@ -325,7 +351,7 @@ public class AccessRules {
     public record AuditCols(String createdAt, String createdBy, String updatedAt, String updatedBy) {}
     public record By(String source, String attr) {}
     public record Audit(AuditCols columns, By by) {}
-    public record TableCfg(String table, boolean canCreate, boolean canUpdate, boolean canDelete, Policy policy, Audit audit, boolean closed, boolean systemOnly) {}
+    public record TableCfg(String table, boolean canCreate, boolean canUpdate, boolean canDelete, Policy policy, Audit audit, boolean closed, boolean systemOnly, boolean systemWrite) {}
     public record Config(List<TableCfg> tables) {}
 
     /** Condição já resolvida para o usuário (valores dele). */
@@ -572,8 +598,24 @@ public class AccessEnforcer {
         return rules.resolve(table, CurrentUser.current());
     }
 
+    /** Tabela que só o próprio app grava (usuários, grupos, permissões, automações): o usuário final nunca grava nela. */
+    private void checkSystemWrite(AccessRules.Resolved r) {
+        if (r.cfg() != null && r.cfg().systemWrite() && !CurrentUser.isSystem()) {
+            throw new AccessDenied("Esta tabela só pode ser alterada pela gestão de acesso do app.");
+        }
+    }
+
+    /** Exclusão: a permissão de excluir da tabela, a tabela negada e as tabelas só do sistema. */
+    public void checkDelete(String table) {
+        AccessRules.Resolved r = resolve(table);
+        if (!r.canDelete()) throw new AccessDenied("Esta tabela não permite excluir registros.");
+        if (r.denied()) throw new AccessDenied("Você não tem acesso aos registros desta tabela.");
+        checkSystemWrite(r);
+    }
+
     public <T> void checkWrite(String table, boolean insert, T entity, EntityAccess<T> acc) {
         AccessRules.Resolved r = resolve(table);
+        checkSystemWrite(r);
         if (insert && !r.canCreate()) throw new AccessDenied("Esta tabela não permite criar registros.");
         if (!insert && !r.canUpdate()) throw new AccessDenied("Esta tabela não permite editar registros.");
         if (r.denied()) throw new AccessDenied("Você não tem acesso aos registros desta tabela.");
@@ -788,6 +830,7 @@ ${hasGrid ? `
 
     @Transactional
     public void delete(${pkType} id) {
+        access.checkDelete(TABLE);
 ${cascade.bodyCode}        repository.deleteById(id);
     }
 

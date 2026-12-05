@@ -31,7 +31,7 @@ const world = (over: Record<string, any> = {}) => fakeSupabase({
 const gen = async (extra: Record<string, unknown> = {}) =>
   (await buildProjectSource(world(), { projectId: 'p1', backendStack: 'java-spring', javaGroupId: 'com.vendas', dbStack: 'postgres', dbConnectionString: 'postgresql://crm:p%40ss@localhost:5432/crm', jwtEnabled: true, ...extra } as any)).files
 const java = (files: Map<string, string>, p: string) => files.get(`backend/src/main/java/com/vendas/${p}`)!
-const secretOf = (files: Map<string, string>) => /jwt\.secret=\$\{JWT_SECRET:([^}]+)\}/.exec(files.get('backend/src/main/resources/application.properties')!)![1]
+const secretOf = (files: Map<string, string>) => /^jwt\.secret=(.+)$/m.exec(files.get('backend/local.properties')!)![1]
 
 describe('backend Java gerado', () => {
   it('coluna de chave estrangeira é um atributo comum (JSON e gravação); a relação é só leitura e fora do JSON', async () => {
@@ -106,15 +106,22 @@ describe('backend Java gerado', () => {
     expect(ora).toContain('flyway-database-oracle')
   })
 
-  it('application.properties: sem validar o esquema, senha decodificada, URL do SQL Server e Oracle', async () => {
-    const props = (await gen()).get('backend/src/main/resources/application.properties')!
+  it('application.properties sem segredos (só variáveis); local.properties com o banco decodificado, URL do SQL Server e Oracle', async () => {
+    const f2 = await gen()
+    const props = f2.get('backend/src/main/resources/application.properties')!
     expect(props).toContain('spring.jpa.hibernate.ddl-auto=none')
-    expect(props).toContain('spring.datasource.password=p@ss')
-    const sql = (await gen({ dbStack: 'sqlserver', dbConnectionString: 'Server=h,1433;Database=vendas;User Id=sa;Password=x1' })).get('backend/src/main/resources/application.properties')!
+    expect(props).toContain('spring.config.import=optional:file:./local.properties')
+    expect(props).toContain('spring.datasource.password=${SPRING_DATASOURCE_PASSWORD:}')
+    expect(props).toContain('jwt.secret=${JWT_SECRET:}')
+    expect(props).not.toContain('p@ss')
+    const local = (f: Map<string, string>) => f.get('backend/local.properties')!
+    expect(local(f2)).toContain('spring.datasource.password=p@ss')
+    const sql = local(await gen({ dbStack: 'sqlserver', dbConnectionString: 'Server=h,1433;Database=vendas;User Id=sa;Password=x1' }))
     expect(sql).toContain('jdbc:sqlserver://h:1433;databaseName=vendas;')
     expect(sql).toContain('spring.datasource.username=sa')
-    const ora = (await gen({ dbStack: 'oracle', dbConnectionString: 'oracle://crm:pw@192.168.0.201:1521/FREEPDB1' })).get('backend/src/main/resources/application.properties')!
-    expect(ora).toContain('jdbc:oracle:thin:@//192.168.0.201:1521/FREEPDB1')
+    const ora = await gen({ dbStack: 'oracle', dbConnectionString: 'oracle://crm:pw@192.168.0.201:1521/FREEPDB1' })
+    expect(local(ora)).toContain('jdbc:oracle:thin:@//192.168.0.201:1521/FREEPDB1')
+    expect(ora.get('backend/src/main/resources/application.properties')).not.toContain('192.168.0.201')
   })
 
   it('JWT: o frontend assina com o MESMO segredo do backend e a API não emite token em /login', async () => {

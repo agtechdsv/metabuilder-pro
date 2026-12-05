@@ -1,4 +1,4 @@
-import { writeGeneratedAccess } from './generatedAccess'
+import { writeGeneratedAccess, localImports } from './generatedAccess'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -44,7 +44,7 @@ const VENDEDOR = { id: 'r1', field: 'pedidos.vendedor_id', op: 'eq', source: 'us
 async function load(dir: string, analytics: Record<string, any>, tweakRegistry?: (s: string) => string) {
   const files = generateNodeProject(parseMetaBuilderJSON(raw(analytics), 'postgres'))
   mkdirSync(dir, { recursive: true })
-  const bi = files.get('app/actions/bi.ts')!.replace("'@/lib/session-server'", "'./session'")
+  const bi = localImports(files.get('app/actions/bi.ts')!)
   writeFileSync(join(dir, 'bi.ts'), bi)
   const registry = files.get('app/actions/bi-registry.ts')!
   writeFileSync(join(dir, 'bi-registry.ts'), tweakRegistry ? tweakRegistry(registry) : registry)
@@ -75,18 +75,18 @@ describe('ação gerada: acesso por linha (RLS), cache e tempo limite', () => {
   })
   afterAll(() => { rmSync(root, { recursive: true, force: true }); delete g.__user; delete g.__hang })
 
-  it('sem regras o painel funciona como antes (mesmo sem usuário)', async () => {
-    g.__user = null
+  it('sem regras o painel funciona como antes (qualquer usuário logado)', async () => {
+    g.__user = { email: 'qualquer@x.com', attrs: {} }
     sqls.length = 0
     const r = await timed.getBiWidgetsData(['w-kpi'])
     expect(r['w-kpi'].error).toBeUndefined()
   })
 
-  it('RLS: sem sessão nega e não consulta o banco', async () => {
+  it('sem sessão: a ação recusa antes de consultar o banco (com ou sem RLS)', async () => {
     g.__user = null
     sqls.length = 0
-    const r = await rls.getBiWidgetsData(['w-kpi'])
-    expect(r['w-kpi'].error).toMatch(/Entre no sistema/)
+    await expect(rls.getBiWidgetsData(['w-kpi'])).rejects.toThrow(/Sessão expirada/)
+    await expect(timed.getBiWidgetsData(['w-kpi'])).rejects.toThrow(/Sessão expirada/)
     expect(sqls).toHaveLength(0)
   })
 
@@ -160,7 +160,7 @@ describe('ação gerada: acesso por linha (RLS), cache e tempo limite', () => {
   })
 
   it('cache: a segunda chamada igual não vai ao banco; "fresh" renova', async () => {
-    g.__user = null
+    g.__user = { email: 'qualquer@x.com', attrs: {} }
     sqls.length = 0
     const a = await cached.getBiWidgetsData(['w-kpi'])
     const n = sqls.length
@@ -186,7 +186,7 @@ describe('ação gerada: acesso por linha (RLS), cache e tempo limite', () => {
   })
 
   it('tempo limite: consulta que trava vira "tempo esgotado" e o painel pode tentar de novo', async () => {
-    g.__user = null
+    g.__user = { email: 'qualquer@x.com', attrs: {} }
     g.__hang = true
     const r = await timed.getBiWidgetsData(['w-kpi'], { period: null })
     g.__hang = false

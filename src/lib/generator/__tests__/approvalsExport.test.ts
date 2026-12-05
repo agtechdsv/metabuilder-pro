@@ -227,7 +227,8 @@ describe('aprovação no app Node exportado: arquivos gerados', () => {
     const { files } = await build('postgres', [APPROVAL_FLOW])
     const actions = files.get('app/actions/approvals.ts')!
     // as ações públicas não têm parâmetro de ator, usuário, perfil ou e-mail
-    expect(actions).not.toMatch(/export async function \w+\([^)]*(actor|user|role|email)/i)
+    expect(actions).not.toMatch(/async function \w+__impl\([^)]*(actor|user|role|email)/i)
+    for (const m of actions.matchAll(/^export async function \w+\(([^)]*)\)/gm)) expect(m[1]).toMatch(/^\.\.\.args: Parameters<typeof \w+__impl>$/)
     // todo approvalOp usa o ator da sessão
     const calls = actions.match(/approvalOp\(/g) || []
     expect(calls.length).toBeGreaterThanOrEqual(5)

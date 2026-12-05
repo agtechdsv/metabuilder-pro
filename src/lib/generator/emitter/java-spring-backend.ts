@@ -45,6 +45,8 @@ export function generateSpringBootBackend(ast: AppAST, files: Map<string, string
 
   // 2. application.properties
   files.set('backend/src/main/resources/application.properties', generateApplicationProperties(ast, jwtSecret))
+  // credenciais do desenvolvimento: arquivo local, fora do Git e da imagem Docker (application.properties só lê variáveis)
+  files.set('backend/local.properties', generateLocalProperties(ast, jwtSecret))
 
   // 3. Application.java (main class)
   files.set(`${basePkg}/Application.java`, generateMainClass(ast, groupId))
@@ -542,16 +544,32 @@ function propValue(v: string): string {
   return v.replace(/\\/g, '\\\\').replace(/\r?\n/g, '')
 }
 
+/** backend/local.properties: banco e chave JWT do desenvolvimento (fora do Git; em produção valem as variáveis de ambiente). */
+function generateLocalProperties(ast: AppAST, jwtSecret: string): string {
+  const { jdbcUrl, username, password } = buildDatasource(ast)
+  return [
+    '# ARQUIVO GERADO pelo MetaBuilder — segredos do DESENVOLVIMENTO. Não vai para o Git (.gitignore) nem para a imagem Docker (.dockerignore).',
+    '# Em produção use as variáveis de ambiente SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD e JWT_SECRET.',
+    jdbcUrl ? `spring.datasource.url=${propValue(jdbcUrl)}` : '# spring.datasource.url=jdbc:postgresql://localhost:5432/nome_do_banco',
+    username ? `spring.datasource.username=${propValue(username)}` : '# spring.datasource.username=PREENCHER',
+    password ? `spring.datasource.password=${propValue(password)}` : '# spring.datasource.password=PREENCHER',
+    ...(ast.jwtEnabled ? [`jwt.secret=${jwtSecret}`] : []),
+    '',
+  ].join('\n')
+}
+
 function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
   const port = ast.javaPort ?? 8080
   const javaVersion = ast.javaVersion ?? 21
   const { jdbcUrl, username, password } = buildDatasource(ast)
 
+  // credenciais FORA do arquivo versionado: em produção vêm das variáveis de ambiente; no desenvolvimento, de backend/local.properties
+  // (gerado com os dados do projeto e ignorado pelo Git). Este arquivo só diz de onde vêm.
   const datasourceLines = jdbcUrl
     ? [
-        `spring.datasource.url=${propValue(jdbcUrl)}`,
-        `spring.datasource.username=${username ? propValue(username) : '# PREENCHER: usuário do banco'}`,
-        `spring.datasource.password=${password ? propValue(password) : '# PREENCHER: senha do banco'}`,
+        `spring.datasource.url=\${SPRING_DATASOURCE_URL:}`,
+        `spring.datasource.username=\${SPRING_DATASOURCE_USERNAME:}`,
+        `spring.datasource.password=\${SPRING_DATASOURCE_PASSWORD:}`,
       ]
     : [
         `# PREENCHER: configure a URL JDBC do banco de dados`,
@@ -572,6 +590,11 @@ function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
   })()
 
   const lines: string[] = [
+    `# ── Segredos ──`,
+    `# Banco e JWT_SECRET nunca ficam neste arquivo (ele vai para o Git). Em produção: variáveis de ambiente (veja .env.example).`,
+    `# No desenvolvimento: local.properties, na pasta backend/ (gerado pela exportação, fora do Git; ele vale por cima deste arquivo).`,
+    `spring.config.import=optional:file:./local.properties`,
+    ``,
     `# ── Servidor ──`,
     `server.port=${port}`,
     ``,
@@ -622,9 +645,9 @@ function generateApplicationProperties(ast: AppAST, jwtSecret: string): string {
     lines.push(
       ``,
       `# ── JWT Security ──`,
-      `# Chave gerada para ESTE projeto na exportação (a mesma está em frontend/.env.local como JWT_SECRET: o frontend assina com ela cada chamada à API).`,
-      `# Em produção defina a variável de ambiente JWT_SECRET nos dois lados (e não publique estes arquivos).`,
-      `jwt.secret=\${JWT_SECRET:${jwtSecret}}`,
+      `# A chave gerada para ESTE projeto fica em local.properties (desenvolvimento) e em frontend/.env.local: o frontend assina com ela cada chamada à API.`,
+      `# Em produção defina a variável de ambiente JWT_SECRET nos dois lados. Sem chave, o backend não sobe.`,
+      `jwt.secret=\${JWT_SECRET:}`,
       `jwt.expiration-ms=\${JWT_EXPIRATION_MS:86400000}`
     )
   }
@@ -1420,6 +1443,9 @@ ${[...pkColumns, ...(guarded ? auditCols : [])].map(c => `        patch.remove("
         mapper.readerForUpdating(existing.get()).readValue(patch);
         return ResponseEntity.ok(service.${guarded ? 'update' : 'save'}(existing.get()));
 `)
+  // a senha só muda pela gestão de acesso (chamada interna): editar o registro pela API com o usuário final nunca a troca
+  const secretRemovals = guarded ? credentialColumns(ast, model).map(c => '        if (!' + groupId + '.access.CurrentUser.isSystem()) patch.remove("' + c + '");\n').join('') : ''
+  const updateBodyFinal = secretRemovals ? updateBody.replace('        ObjectNode patch = ((ObjectNode) body).deepCopy();\n', (m) => m + secretRemovals) : updateBody
   // com regras: só apaga o que o usuário enxerga (fora do acesso, é como se não existisse)
   const deleteBody = deleteGuard || (bpmParts ? bpmParts.deleteBody(keyExpr, guarded) : `${guarded ? `        if (service.findById(${keyExpr}).isEmpty()) return ResponseEntity.notFound().build();\n` : ''}        service.delete(${keyExpr});
         return ResponseEntity.noContent().build();
@@ -1486,7 +1512,7 @@ ${createBody}    }
     public ResponseEntity<?> update(
             @PathVariable ${pathType} id,
             @RequestBody JsonNode body) throws Exception {
-${updateBody}    }
+${updateBodyFinal}    }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<?> delete(@PathVariable ${pathType} id)${bpmParts ? ' throws Exception' : ''} {

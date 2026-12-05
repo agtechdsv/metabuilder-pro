@@ -1,6 +1,8 @@
 import type { AppAST } from '../../ast'
 import { approvalsEnabledFor } from '../approvals'
 import { bpmTableName } from '../../bpmExport'
+import { writableTables } from '../tableGuard'
+import { credentialColumns } from '../actions'
 
 /**
  * Gravação atômica do documento (mestre + itens + subitens) no app exportado (H1, fatia 3).
@@ -134,12 +136,14 @@ export async function saveDocument(_input: { ops: any[] }): Promise<any> {
     return
   }
 
-  // um modelo por tabela (a mesma tabela pode vir duas vezes) e por nome de arquivo de ação
+  // um modelo por tabela (a mesma tabela pode vir duas vezes) e por nome de arquivo de ação. Só as tabelas das telas:
+  // o navegador escolhe a tabela de cada operação, e uma tabela interna (mb_approval_tasks...) ou de usuários nunca pode entrar no documento
   const seen = new Set<string>()
+  const writable = new Set(writableTables(ast))
   const models = ast.models.filter(m => {
     if (!m.dbTable) return false
     const t = m.dbTable.split('.').pop()!.toLowerCase()
-    if (seen.has(t)) return false
+    if (seen.has(t) || !writable.has(t)) return false
     seen.add(t)
     return true
   })
@@ -220,9 +224,14 @@ ${appr ? "      if (rootTask) await bpmAttachHeldOps(rootTask, ops)\n" : ''}    
 
 /** App Java: a ponte para o endpoint transacional do backend (POST /api/documents); converte os valores como as ações de cada tabela. */
 function javaDocumentAction(ast: AppAST): string {
+  // só as tabelas das telas entram no documento (o navegador escolhe a tabela de cada operação)
+  const writable = new Set(writableTables(ast))
   const types: Record<string, Record<string, string>> = {}
+  const secrets: Record<string, string[]> = {}
   for (const m of ast.models) {
-    if (!m.dbTable) continue
+    if (!m.dbTable || !writable.has(m.dbTable.split('.').pop()!.toLowerCase())) continue
+    const sc = credentialColumns(ast, m)
+    if (sc.length) { secrets[m.dbTable.split('.').pop()!.toLowerCase()] = sc; secrets[m.name.toLowerCase()] = sc }
     const cols: Record<string, string> = {}
     for (const f of m.fields) if (!f.dbColumn.includes('.')) cols[f.dbColumn] = (f.dataType || '').toLowerCase().replace(/\(.*\)/, '').trim()
     types[m.dbTable.split('.').pop()!.toLowerCase()] = cols
@@ -231,8 +240,11 @@ function javaDocumentAction(ast: AppAST): string {
   return `'use server'
 // ARQUIVO GERADO pelo MetaBuilder — grava o documento (mestre + itens + subitens) numa transação do backend: tudo ou nada.
 import { apiPost } from '@/lib/api-client'
-
+import { assertTableWrite, stripSecretColumns } from '@/lib/table-guard'
+${ast.accessAdmin ? "import { assertWriteAllowed } from '@/lib/access-guard'\n" : ''}
 const TYPES: Record<string, Record<string, string>> = ${JSON.stringify(types)}
+// coluna da senha: editar pelo documento nunca a troca (como nas ações de cada tabela)
+const SECRETS: Record<string, string[]> = ${JSON.stringify(secrets)}
 const INTEGER_TYPES = new Set(['integer', 'int', 'int4', 'int8', 'bigint', 'smallint'])
 const NUMERIC_TYPES = new Set([...INTEGER_TYPES, 'number', 'numeric', 'decimal', 'float', 'real', 'double', 'double precision'])
 const REF = /^__mbref__\\d+$/
@@ -262,7 +274,18 @@ export async function saveDocument(input: { ops: any[] }): Promise<{ ok: true; i
   try {
     const ops = Array.isArray(input?.ops) ? input.ops : []
     if (ops.length === 0) return { ok: true, ids: {} }
-    const body = ops.map((o: any) => ({ ref: o.ref, kind: o.kind, table: o.table, id: o.id, data: normalize(o.table, o.data) }))
+    if (ops.length > 5000) return { ok: false, error: 'Documento grande demais.' }
+    // cada operação passa pela guarda da tabela (sessão, tabela das telas e permissão do grupo) ANTES de ir ao backend
+    for (const o of ops) {
+      const t = String(o?.table || '').split('.').pop()!.toLowerCase()
+      if (!TYPES[t] || (o.kind !== 'create' && o.kind !== 'update')) return { ok: false, error: 'Operação inválida no documento.' }
+      await assertTableWrite(t)
+${ast.accessAdmin ? '      await assertWriteAllowed(t)\n' : ''}    }
+    const body = ops.map((o: any) => {
+      const t = String(o.table).split('.').pop()!.toLowerCase()
+      const data = o.kind === 'update' && SECRETS[t] ? stripSecretColumns(o.data, SECRETS[t]) : o.data
+      return { ref: o.ref, kind: o.kind, table: o.table, id: o.id, data: normalize(o.table, data) }
+    })
     const res: any = await apiPost('/api/documents', { ops: body })
     return { ok: true, ids: res?.ids || {}, ...(res?.held ? { held: String(res.held), saved: Number(res.saved ?? 0) } : {}) }
   } catch (e: any) {

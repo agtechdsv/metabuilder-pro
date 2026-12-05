@@ -1,4 +1,5 @@
 import type { AppAST, ResolvedField } from '../ast'
+import { internalTables } from './tableGuard'
 import { credentialColumns } from './actions'
 import { getGeneratorDictionary } from '../i18n'
 
@@ -68,10 +69,12 @@ const ACTION = (ast: AppAST) => {
   // (e uma tabela por chave: duas chaves iguais no objeto SOURCES também não compilam)
   const seen = new Set<string>()
   const seenTable = new Set<string>()
+  // tabelas internas (aprovações, automações, mb_* sem tela) nunca servem de busca: o navegador escolhe a tabela
+  const internal = new Set(internalTables(ast))
   const models = ast.models.filter(m => {
     if (!m.dbTable) return false
     const n = m.name.toLowerCase(), t = m.dbTable.split('.').pop()!.toLowerCase()
-    if (seen.has(n) || seenTable.has(t)) return false
+    if (seen.has(n) || seenTable.has(t) || internal.has(t)) return false
     seen.add(n); seenTable.add(t)
     return true
   })

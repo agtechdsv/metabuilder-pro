@@ -3,6 +3,7 @@ import { getPkFields, hasCompositePk, getPkJavaType, getEffectivePkField, javaPa
 import { javaApprovalsEnabled } from './java-spring-bpm'
 import { childLockLinks } from '../layers/components/document-batch'
 import { bpmTableName } from '../bpmExport'
+import { writableTables } from '../layers/tableGuard'
 
 /**
  * Gravação atômica do documento (mestre + itens + subitens) no backend Java: POST /api/documents recebe a lista de operações do formulário
@@ -11,11 +12,13 @@ import { bpmTableName } from '../bpmExport'
  * pelo id que o banco gerou. Uma automação "só gravar após aprovar" (202) retém o registro e os dependentes dele não são gravados.
  */
 export function generateJavaDocument(ast: AppAST, files: Map<string, string>, basePkg: string, groupId: string): void {
+  // só as tabelas das telas: o corpo do pedido escolhe a tabela de cada operação (nunca usuários, vínculos de grupo ou tabelas internas)
+  const writable = new Set(writableTables(ast))
   const seen = new Set<string>()
   const models = ast.models.filter(m => {
     if (!m.dbTable) return false
     const t = m.dbTable.split('.').pop()!.toLowerCase()
-    if (seen.has(t)) return false
+    if (seen.has(t) || !writable.has(t)) return false
     seen.add(t)
     return true
   })

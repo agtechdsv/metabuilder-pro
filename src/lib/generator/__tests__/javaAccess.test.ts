@@ -76,7 +76,8 @@ describe('backend Java com acesso por linha, tabela fechada e auditoria', () => 
     expect(api).toContain('getSessionUser')
     const login = f2.get('frontend/app/api/login/route.ts')!
     expect(login).toContain('async function handleLogin(request: Request)')
-    expect(login).toContain('return asSystem(() => handleLogin(request))')
+    expect(login).toContain('const res = await asSystem(() => handleLogin(request))')
+    expect(login).toContain("import { asSystem } from '@/lib/table-guard'")
     const admin = f2.get('frontend/app/actions/access-admin.ts')!
     expect(admin).toContain("import { asSystem } from '@/lib/api-client'")
     const names = [...admin.matchAll(/\nexport async function (\w+)\(\.\.\.args/g)].map(m => m[1])

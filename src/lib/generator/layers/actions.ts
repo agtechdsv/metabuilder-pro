@@ -3,6 +3,7 @@ import { toPascalCase } from './routes/helpers'
 import { applyWriteGuard } from '../emitter/access-admin'
 import { applyBpmHooks } from './bpm'
 import { documentSaveEnabled } from './components/document-batch'
+import { applyTableGuard } from './tableGuard'
 
 
 /**
@@ -62,6 +63,8 @@ export function generateActions(ast: AppAST, files: Map<string, string>) {
 
     // automações (BPM): só as tabelas que algum fluxo escuta ganham os ganchos (antes da gestão de acesso: a conferência de acesso vai por fora)
     actionContent = applyBpmHooks(actionContent, model, ast.bpm)
+    // sessão e tabela: gravar só nas tabelas das telas, ler nada das internas, editar nunca troca a senha
+    actionContent = applyTableGuard(actionContent, model, secretCols)
     if (ast.dbStack !== 'postgres' && ast.dbStack !== 'oracle') actionContent = applyStaticTableFlags(actionContent, model)
     // gestão de acesso: quem só tem leitura nas telas da tabela não grava (qualquer banco)
     if (ast.accessAdmin) actionContent = applyWriteGuard(actionContent, model)
@@ -1504,4 +1507,50 @@ export async function delete${model.name}Where(filters: Record<string, any>) {
   }
 }
 `
+}
+
+/** Ação de reserva para uma tabela/relação que a tela importa mas o projeto não modela: lê vazio e não grava nada. */
+export function missingActionStub(actionName: string): string {
+  const pascalName = toPascalCase(actionName) || 'Record'
+  return `'use server'
+// ARQUIVO GERADO pelo MetaBuilder — a tela cita esta tabela, mas ela não está entre as tabelas do projeto: lê vazio e não grava.
+
+export async function get${pascalName}List(opts?: any) {
+  return []
+}
+
+export async function get${pascalName}ById(id: string) {
+  return null
+}
+
+export async function get${pascalName}ByField(field: string, value: any) {
+  return []
+}
+
+export async function create${pascalName}(formData: any) {
+  return null
+}
+
+export async function update${pascalName}(id: string, formData: any) {
+  return
+}
+
+export async function delete${pascalName}(id: string) {
+  return
+}
+`
+}
+
+/** Toda ação importada por uma tela (sob `prefix`) existe: as que faltam ganham a ação de reserva (o build não quebra). */
+export function ensureImportedActions(files: Map<string, string>, prefix: string): void {
+  const re = /from\s+['"]@\/app\/actions\/([^'"]+)['"]/g
+  const needed = new Set<string>()
+  for (const [p, src] of files) {
+    if (!p.startsWith(prefix + 'app/') && !p.startsWith(prefix + 'components/')) continue
+    for (const m of src.matchAll(re)) if (m[1] && m[1] !== 'db') needed.add(m[1])
+  }
+  for (const name of needed) {
+    const p = prefix + 'app/actions/' + name + '.ts'
+    if (!files.has(p)) files.set(p, missingActionStub(name))
+  }
 }

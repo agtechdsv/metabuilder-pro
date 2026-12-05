@@ -22,7 +22,9 @@ describe('backend Java: chave JWT', () => {
   it('nenhum arquivo leva a chave padrão antiga; a de application.properties é única por exportação', () => {
     const a = generate(), b = generate()
     for (const [path, text] of a) expect(text, path).not.toContain('minha-chave-secreta')
-    const key = (f: Map<string, string>) => /jwt\.secret=\$\{JWT_SECRET:([^}]+)\}/.exec(f.get('backend/src/main/resources/application.properties')!)?.[1]
+    // a chave fica em local.properties (fora do Git); application.properties só lê a variável
+    expect(a.get('backend/src/main/resources/application.properties')).toContain('jwt.secret=${JWT_SECRET:}')
+    const key = (f: Map<string, string>) => /^jwt\.secret=(.+)$/m.exec(f.get('backend/local.properties')!)?.[1]
     expect(key(a)).toBeTruthy()
     expect(key(a)!.length).toBeGreaterThanOrEqual(32)
     expect(key(a)).not.toBe(key(b))

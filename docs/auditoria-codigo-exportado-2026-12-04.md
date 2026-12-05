@@ -91,3 +91,17 @@ SQL sempre parametrizado com colunas permitidas; sessão HMAC em cookie httpOnly
 **Fase 6 — reauditoria** (Opus Alto, eventualmente Ultracode) para medir as notas novas.
 
 Pendências da auditoria de 02/12 que já estavam resolvidas no gerador (não reapareceram): redirecionamento aberto, usuário inativo no login, tabelas de acesso na rota `ai-db`, filtro com ponto pela coluna da senha, POST Java com `id` sobrescrevendo, Swagger aberto.
+
+## Andamento
+
+**Fase 0 — feita (commit faa6a314).** Build do Node e dos frontends Java, Oracle sem classes duplicadas, Next 16.4.6, healthcheck, `.gitignore`, `sh ./mvnw`, regex do `document-batch`; teste `generatedProjectCompiles` (tsc sempre; `mvn compile` com `MB_COMPILE_JAVA=1`).
+
+**Fase 1 — feita no gerador (04/12), sem teste com o app rodando.**
+- `lib/table-guard.ts` (gerador: `layers/tableGuard.ts`): toda ação `'use server'` exige a sessão (o login e a gestão de acesso rodam como sistema); gravar só nas tabelas das telas; tabelas internas (`mb_approval_*`, `mb_bpm_*`, `mb_*` sem tela) nunca lidas nem gravadas pelo navegador; editar nunca troca a senha. Vale no Node e no frontend Java.
+- `saveDocument` (Node e Java) e `searchOptions` só com as tabelas das telas; o documento do frontend Java passa pela guarda antes do backend.
+- Java: `systemWrite` no `mb-access.json` (usuários, grupos, vínculo, permissões e tabelas das automações), `checkDelete` (permissão de excluir), `JwtFilter` recusa token sem e-mail e sem `sys`, senha removida do PATCH fora de chamada interna, proposta de edição numa entidade desanexada (o "só gravar após aprovar" não grava mais no commit do documento), credenciais e `jwt.secret` em `backend/local.properties` (fora do Git, da imagem Docker e da Entrega).
+- Login: limite de tentativas (10 por conta / 30 por endereço em 15 min), bcrypt de mentira para e-mail inexistente; sair por POST; cadastro relido a cada minuto (usuário desativado perde o acesso; o grupo novo vale sem novo login).
+- CSV com proteção contra fórmula (export e BI); cabeçalhos CSP/HSTS/X-Frame-Options/nosniff no `next.config` (CSP e moldura só em produção, a IDE mostra o app em moldura no desenvolvimento).
+- Teste `exportedSecurityAttacks`: as explorações do relatório rodando contra o código gerado.
+
+Ficou de fora (decisão do dono): "tela sem linha de permissão vale como escrita" continua (é a regra do Studio; inverter exige migrar as permissões já gravadas); o `Referer` continua só como restrição extra (a guarda por tabela não depende dele). Backend Java sem regras de acesso (`javaNeedsAccess` falso) não tem `systemWrite`: a proteção é a do frontend, o único que tem o JWT_SECRET.
