@@ -253,16 +253,15 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
               </button>
             </div>
 
+            {/* exclusão recusada (registro em uso, permissão, automação): fica só o motivo e o botão Fechar */}
             {errorMsg && (
-              <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl text-rose-600 dark:text-rose-400 text-xs flex items-center gap-3 animate-in fade-in">
+              <div role="alert" className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl text-rose-600 dark:text-rose-400 text-xs flex items-center gap-3 animate-in fade-in">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span className="font-medium flex-1">{errorMsg}</span>
-                <button type="button" onClick={() => setErrorMsg(null)} className="hover:opacity-75">
-                  <X className="w-3.5 h-3.5" />
-                </button>
               </div>
             )}
 
+            {!errorMsg && (
             <div className="flex items-center gap-4 p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-600 dark:text-red-400">
               <div className="p-2 bg-red-500/20 rounded-xl shrink-0">
                 <AlertCircle className="w-6 h-6" />
@@ -274,6 +273,7 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
                 </p>
               </div>
             </div>
+            )}
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -281,8 +281,9 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
                 onClick={handleClose}
                 className="px-6 py-3 rounded-xl text-xs font-bold uppercase tracking-widest text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all"
               >
-                ${d.form.cancel}
+                {errorMsg ? '${d.nav.close}' : '${d.form.cancel}'}
               </button>
+              {!errorMsg && (
               <button
                 type="button"
                 disabled={isPending}
@@ -292,6 +293,7 @@ export function DeleteButton({ id, recordName, iconOnly, className, onDelete }: 
                 {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                 {isPending ? '${d.delete_modal.deleting}' : '${d.delete_modal.confirm_delete}'}
               </button>
+              )}
             </div>
           </div>
         </div>,

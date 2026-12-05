@@ -211,6 +211,10 @@ describe('projeto gerado compila', () => {
     expect(java.get('frontend/app/api/ai-db/route.ts')).toContain('apiGet')
     // exclusão: o pedido (com "Em cascata") leva os itens; o cliente (sem) com pedidos é recusado, nunca apaga os pedidos
     const cli = node.get('app/actions/clientes.ts') ?? [...node].find(([k]) => /^app\/actions\/clientes/i.test(k))![1]
+    // exclusão recusada: o modal mostra só o motivo e "Fechar" (sem o "Você tem certeza?" e sem o botão de confirmar)
+    const delBtn = node.get('components/ui/delete-button.tsx')!
+    expect(delBtn).toContain("{errorMsg ? 'Fechar' : 'Cancelar'}")
+    expect(delBtn.match(/\{!errorMsg && \(/g)).toHaveLength(2)
     const ped = node.get('app/actions/pedidos.ts')!
     expect(ped).toContain('DELETE FROM "itens_pedido" WHERE "pedido_id" = $1')
     expect(cli).toContain('relacionamentos ativos com a tabela pedidos')
